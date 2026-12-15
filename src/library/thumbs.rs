@@ -21,6 +21,16 @@ pub enum Picture {
     Guest,
 }
 
+impl Picture {
+    /// A profile's picture: own files are made into thumbnails like covers.
+    pub fn of(avatar: &crate::store::records::Avatar) -> Picture {
+        match avatar {
+            crate::store::records::Avatar::Builtin(n) => Picture::Avatar(*n),
+            crate::store::records::Avatar::File(path) => Picture::Cover(path.clone()),
+        }
+    }
+}
+
 /// A finished thumbnail: `THUMB_SIZE` squared RGBA pixels, or `None` when
 /// the cover can't be read (the list then draws a placeholder).
 pub struct Thumb {

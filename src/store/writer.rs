@@ -21,6 +21,8 @@ pub enum Write {
     Profile(Profile),
     Performance(Performance),
     Lineup([Option<Seat>; 4]),
+    /// A profile and everything sung with it.
+    DeleteProfile(super::records::ProfileId),
     /// A song's hash and its lyric timing in ms.
     LyricOffset(String, i32),
     /// The settings file, and what to write to it.
@@ -53,6 +55,7 @@ impl Writer {
                         (Write::Profile(p), Some(db)) => db.save_profile(p, now()),
                         (Write::Performance(p), Some(db)) => db.add_performance(p),
                         (Write::Lineup(l), Some(db)) => db.save_lineup(l),
+                        (Write::DeleteProfile(id), Some(db)) => db.delete_profile(*id),
                         (Write::LyricOffset(hash, ms), Some(db)) => db.save_lyric_offset(hash, *ms),
                     };
                     if let Err(error) = done {

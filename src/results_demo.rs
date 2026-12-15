@@ -89,6 +89,7 @@ fn info(players: usize) -> ResultsInfo {
         scoring_off: false,
         players: (0..players.clamp(1, 4))
             .map(|i| PlayerInfo {
+                can_save: i == 1,
                 name: names[i].to_owned(),
                 picture: Some(if i == 3 {
                     Picture::Guest
@@ -120,18 +121,22 @@ pub fn run(players: usize) -> Result<()> {
     let mut screen = ResultsScreen::new(theme, sample(players), info(players), &mut text);
     let mut last_frame = Instant::now();
     loop {
-        let mut actions = Vec::new();
+        let mut presses = Vec::new();
         for event in app.events.poll_iter() {
             if matches!(event, Event::Quit { .. }) {
                 return Ok(());
             }
-            actions.extend(input.handle(&event).map(|p| p.action));
+            presses.extend(input.handle(&event));
         }
-        actions.extend(input.repeats().map(|p| p.action));
+        presses.extend(input.repeats());
         let now = Instant::now();
         let dt = (now - last_frame).as_secs_f64();
         last_frame = now;
-        match screen.update(&actions, dt) {
+        // The demo saves nothing: a guest's name is just shown.
+        if let Some(save) = screen.take_save() {
+            screen.saved(save.player, &save.name, Picture::Avatar(0), &mut text);
+        }
+        match screen.update(&presses, ("", false), dt) {
             ResultsNext::Stay => {}
             ResultsNext::NextSong | ResultsNext::ChangePlayers => return Ok(()),
             // Again from the start, to watch the count once more.

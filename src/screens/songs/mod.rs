@@ -707,31 +707,43 @@ impl SongsScreen {
             .chars()
             .map(|c| text.layout(&c.to_string(), key))
             .collect();
-        keys.push(text.layout(strings::SPACE, wide));
-        keys.push(text.layout(strings::DELETE, wide));
+        keys.push(text.layout(strings::tr(strings::SPACE), wide));
+        keys.push(text.layout(strings::tr(strings::DELETE), wide));
         let strip = style(s.strip_size, s.strip_weight).with_line_height(s.strip_size);
         self.laid = Some(Laid {
-            title: text.layout(strings::SONGS, style(s.title_size, s.title_weight)),
+            title: text.layout(
+                strings::tr(strings::SONGS),
+                style(s.title_size, s.title_weight),
+            ),
             placeholder: text.layout(
-                strings::SEARCH_PLACEHOLDER,
+                strings::tr(strings::SEARCH_PLACEHOLDER),
                 style(s.search_size, s.item_weight),
             ),
-            clear: text.layout(strings::CLEAR, style(s.small_size, s.item_weight)),
+            clear: text.layout(
+                strings::tr(strings::CLEAR),
+                style(s.small_size, s.item_weight),
+            ),
             chips: FILTERS
                 .iter()
                 .map(|f| text.layout(f.label(), chip))
                 .collect(),
             keys,
             surprise: text.layout(
-                strings::SURPRISE_ME,
+                strings::tr(strings::SURPRISE_ME),
                 style(s.surprise_size, s.surprise_weight),
             ),
-            sing: text.layout(strings::SING, style(s.sing_size, s.sing_weight)),
+            sing: text.layout(
+                strings::tr(strings::SING),
+                style(s.sing_size, s.sing_weight),
+            ),
             not_sung: text.layout(
-                strings::NOT_SUNG_YET,
+                strings::tr(strings::NOT_SUNG_YET),
                 style(s.footer_score_size, s.item_weight),
             ),
-            duet: text.layout(strings::DUET, style(s.duet_size, s.duet_weight)),
+            duet: text.layout(
+                strings::tr(strings::DUET),
+                style(s.duet_size, s.duet_weight),
+            ),
             strip: Section::all()
                 .into_iter()
                 .map(|sec| (sec, text.layout(&sec.label(), strip)))
@@ -771,14 +783,17 @@ impl SongsScreen {
             let big = style(s.empty_size, s.item_weight);
             let small = style(s.footer_meta_size, s.item_weight);
             self.changing.message = Some(if self.loading {
-                (text.layout(strings::LOOKING_FOR_SONGS, big), None)
+                (
+                    text.layout(strings::tr(strings::LOOKING_FOR_SONGS), big),
+                    None,
+                )
             } else if self.entries.is_empty() {
                 (
                     text.layout(&strings::no_songs(&self.folders), big),
-                    Some(text.layout(strings::NO_SONGS_HELP, small)),
+                    Some(text.layout(strings::tr(strings::NO_SONGS_HELP), small)),
                 )
             } else {
-                (text.layout(strings::NO_MATCH, big), None)
+                (text.layout(strings::tr(strings::NO_MATCH), big), None)
             });
         }
         let selected = self.selected_entry();
@@ -790,10 +805,10 @@ impl SongsScreen {
             meta.extend(song.genre.clone());
             meta.extend(song.language.clone());
             if song.duet {
-                meta.push(strings::DUET.to_owned());
+                meta.push(strings::tr(strings::DUET).to_owned());
             }
             if song.has_video {
-                meta.push(strings::VIDEO.to_owned());
+                meta.push(strings::tr(strings::VIDEO).to_owned());
             }
             let max = self.size.0 / 2.0;
             self.changing.footer = Some((
@@ -1395,9 +1410,9 @@ fn draw_stars(
 
 fn difficulty_name(difficulty: Difficulty) -> &'static str {
     match difficulty {
-        Difficulty::Easy => strings::DIFFICULTY_EASY,
-        Difficulty::Medium => strings::DIFFICULTY_MEDIUM,
-        Difficulty::Hard => strings::DIFFICULTY_HARD,
+        Difficulty::Easy => strings::tr(strings::DIFFICULTY_EASY),
+        Difficulty::Medium => strings::tr(strings::DIFFICULTY_MEDIUM),
+        Difficulty::Hard => strings::tr(strings::DIFFICULTY_HARD),
     }
 }
 

@@ -310,26 +310,34 @@ impl PauseMenu {
         let v = self.values;
         let ask = self.ask.map(|ask| {
             let (title, yes) = match ask.choice {
-                Choice::Restart => (strings::ASK_RESTART, strings::RESTART),
-                Choice::ChangePlayers => (strings::ASK_PLAYERS, strings::CHANGE_PLAYERS),
-                Choice::Resume | Choice::Quit => (strings::ASK_QUIT, strings::QUIT),
+                Choice::Restart => (
+                    strings::tr(strings::ASK_RESTART),
+                    strings::tr(strings::RESTART),
+                ),
+                Choice::ChangePlayers => (
+                    strings::tr(strings::ASK_PLAYERS),
+                    strings::tr(strings::CHANGE_PLAYERS),
+                ),
+                Choice::Resume | Choice::Quit => {
+                    (strings::tr(strings::ASK_QUIT), strings::tr(strings::QUIT))
+                }
             };
             let said = if self.scoring {
-                strings::SCORE_LOST
+                strings::tr(strings::SCORE_LOST)
             } else {
-                strings::NO_SCORE_LOST
+                strings::tr(strings::NO_SCORE_LOST)
             };
             let ask_button = TextStyle::new(p.ask_button_size, p.ask_button_weight);
             (
                 text.layout(title, TextStyle::new(p.ask_title_size, p.ask_title_weight)),
                 text.layout(said, TextStyle::new(p.ask_text_size, p.sub_weight)),
-                text.layout(strings::CANCEL, ask_button),
+                text.layout(strings::tr(strings::CANCEL), ask_button),
                 text.layout(yes, ask_button),
             )
         });
         self.laid = Some(Laid {
             title: text.layout(
-                strings::PAUSED,
+                strings::tr(strings::PAUSED),
                 TextStyle::new(p.title_size, p.title_weight),
             ),
             song: text.layout(&self.song, sub),
@@ -341,23 +349,27 @@ impl PauseMenu {
                 .map(|b| text.layout(button_label(*b), button))
                 .collect(),
             labels: [
-                strings::BACKGROUND,
-                strings::DIMMING,
-                strings::SPARKLES,
-                strings::ORIGINAL_SINGER,
-                strings::LYRIC_TIMING,
+                strings::tr(strings::BACKGROUND),
+                strings::tr(strings::DIMMING),
+                strings::tr(strings::SPARKLES),
+                strings::tr(strings::ORIGINAL_SINGER),
+                strings::tr(strings::LYRIC_TIMING),
             ]
             .iter()
             .map(|l| text.layout(l, label))
             .collect(),
-            backgrounds: [strings::VIDEO, strings::PICTURE, strings::PLAIN]
-                .iter()
-                .map(|l| text.layout(l, control))
-                .collect(),
+            backgrounds: [
+                strings::tr(strings::VIDEO),
+                strings::tr(strings::PICTURE),
+                strings::tr(strings::PLAIN),
+            ]
+            .iter()
+            .map(|l| text.layout(l, control))
+            .collect(),
             sparkles: [
-                strings::SPARKLES_FULL,
-                strings::SPARKLES_SUBTLE,
-                strings::SPARKLES_OFF,
+                strings::tr(strings::SPARKLES_FULL),
+                strings::tr(strings::SPARKLES_SUBTLE),
+                strings::tr(strings::SPARKLES_OFF),
             ]
             .iter()
             .map(|l| text.layout(l, control))
@@ -576,7 +588,7 @@ impl PauseMenu {
                 choice: Choice::Quit,
                 yes: false,
             });
-            self.draw_ask(list, text, (title, said, cancel, yes), ask.yes);
+            draw_ask(&self.theme, list, text, (title, said, cancel, yes), ask.yes);
         }
         let mid = list.height - p.hints_bottom - w.key_height / 2.0;
         self.hints
@@ -620,68 +632,69 @@ impl PauseMenu {
         }
         widgets::centred(list, text, value, rect, ui.text);
     }
+}
 
-    fn draw_ask(
-        &self,
-        list: &mut DrawList,
-        text: &mut Text,
-        (title, said, cancel, yes): (&TextBlock, &TextBlock, &TextBlock, &TextBlock),
-        yes_focused: bool,
-    ) {
-        let theme = &self.theme;
-        let p = &theme.pause;
-        let ui = &theme.ui;
-        let top = list.top_offset();
-        // A second veil: the menu steps back behind the question.
-        list.rect(0.0, 0.0, list.width, list.height, &Shape::filled(p.veil));
-        let x = (list.width - p.ask_width) / 2.0;
-        let y = top + p.ask_top;
-        let inner = p.ask_width - 2.0 * p.ask_padding;
-        let height = 2.0 * p.ask_padding
-            + title.height
-            + p.ask_text_gap
-            + said.height
-            + p.ask_buttons_gap * 2.0
-            + p.ask_button_height;
-        if p.outline > 0.0 {
-            let ring = Rect::new(x, y, p.ask_width, height).grown(p.outline);
-            let shape = Shape::rounded(p.outline_color, ui.card_radius + p.outline);
-            list.rect(ring.x, ring.y, ring.w, ring.h, &shape);
-        }
-        let card = Shape::rounded(ui.card, ui.card_radius);
-        list.rect(x, y, p.ask_width, height, &card);
-        let mut ty = y + p.ask_padding;
-        text.draw(
-            list,
-            title,
-            x + (p.ask_width - title.width) / 2.0,
-            ty,
-            |_| ui.text,
+/// A question with two buttons, Cancel and Yes, over a veil: used by the
+/// pause menu and the settings (delete a profile).
+pub fn draw_ask(
+    theme: &Theme,
+    list: &mut DrawList,
+    text: &mut Text,
+    (title, said, cancel, yes): (&TextBlock, &TextBlock, &TextBlock, &TextBlock),
+    yes_focused: bool,
+) {
+    let p = &theme.pause;
+    let ui = &theme.ui;
+    let top = list.top_offset();
+    // A second veil: the menu steps back behind the question.
+    list.rect(0.0, 0.0, list.width, list.height, &Shape::filled(p.veil));
+    let x = (list.width - p.ask_width) / 2.0;
+    let y = top + p.ask_top;
+    let inner = p.ask_width - 2.0 * p.ask_padding;
+    let height = 2.0 * p.ask_padding
+        + title.height
+        + p.ask_text_gap
+        + said.height
+        + p.ask_buttons_gap * 2.0
+        + p.ask_button_height;
+    if p.outline > 0.0 {
+        let ring = Rect::new(x, y, p.ask_width, height).grown(p.outline);
+        let shape = Shape::rounded(p.outline_color, ui.card_radius + p.outline);
+        list.rect(ring.x, ring.y, ring.w, ring.h, &shape);
+    }
+    let card = Shape::rounded(ui.card, ui.card_radius);
+    list.rect(x, y, p.ask_width, height, &card);
+    let mut ty = y + p.ask_padding;
+    text.draw(
+        list,
+        title,
+        x + (p.ask_width - title.width) / 2.0,
+        ty,
+        |_| ui.text,
+    );
+    ty += title.height + p.ask_text_gap;
+    text.draw(list, said, x + (p.ask_width - said.width) / 2.0, ty, |_| {
+        ui.text_soft
+    });
+    ty += said.height + p.ask_buttons_gap * 2.0;
+    let bw = (inner - p.ask_buttons_gap) / 2.0;
+    for (i, label) in [cancel, yes].into_iter().enumerate() {
+        let focused = (i == 1) == yes_focused;
+        let (fill, ink) = if focused {
+            (ui.accent, ui.accent_text)
+        } else {
+            (ui.chip, ui.text)
+        };
+        let bx = x + p.ask_padding + i as f32 * (bw + p.ask_buttons_gap);
+        let rect = Rect::new(bx, ty, bw, p.ask_button_height);
+        list.rect(
+            rect.x,
+            rect.y,
+            rect.w,
+            rect.h,
+            &Shape::rounded(fill, p.button_radius),
         );
-        ty += title.height + p.ask_text_gap;
-        text.draw(list, said, x + (p.ask_width - said.width) / 2.0, ty, |_| {
-            ui.text_soft
-        });
-        ty += said.height + p.ask_buttons_gap * 2.0;
-        let bw = (inner - p.ask_buttons_gap) / 2.0;
-        for (i, label) in [cancel, yes].into_iter().enumerate() {
-            let focused = (i == 1) == yes_focused;
-            let (fill, ink) = if focused {
-                (ui.accent, ui.accent_text)
-            } else {
-                (ui.chip, ui.text)
-            };
-            let bx = x + p.ask_padding + i as f32 * (bw + p.ask_buttons_gap);
-            let rect = Rect::new(bx, ty, bw, p.ask_button_height);
-            list.rect(
-                rect.x,
-                rect.y,
-                rect.w,
-                rect.h,
-                &Shape::rounded(fill, p.button_radius),
-            );
-            widgets::centred(list, text, label, rect, ink);
-        }
+        widgets::centred(list, text, label, rect, ink);
     }
 }
 
@@ -696,10 +709,10 @@ pub struct MenuOptions {
 
 fn button_label(choice: Choice) -> &'static str {
     match choice {
-        Choice::Resume => strings::RESUME,
-        Choice::Restart => strings::RESTART_SONG,
-        Choice::ChangePlayers => strings::CHANGE_PLAYERS,
-        Choice::Quit => strings::QUIT_TO_SONGS,
+        Choice::Resume => strings::tr(strings::RESUME),
+        Choice::Restart => strings::tr(strings::RESTART_SONG),
+        Choice::ChangePlayers => strings::tr(strings::CHANGE_PLAYERS),
+        Choice::Quit => strings::tr(strings::QUIT_TO_SONGS),
     }
 }
 

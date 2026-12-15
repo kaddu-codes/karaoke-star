@@ -4,6 +4,8 @@
 use crate::gpu::draw::{DrawList, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
 use crate::input::glyphs::{self, Glyph, Symbols};
+use crate::store::settings::Language;
+use crate::strings;
 use crate::theme::Theme;
 
 pub struct HintBar {
@@ -11,11 +13,12 @@ pub struct HintBar {
     laid: Option<Laid>,
 }
 
-/// The key caps and words, laid out for these symbols and this theme
-/// (by name); laid out again when either changes.
+/// The key caps and words, laid out for these symbols, this theme (by
+/// name) and this language; laid out again when one changes.
 struct Laid {
     symbols: Symbols,
     theme: String,
+    language: Language,
     hints: Vec<(TextBlock, TextBlock)>,
 }
 
@@ -112,10 +115,9 @@ impl HintBar {
 
     fn lay_out(&mut self, text: &mut Text, theme: &Theme, symbols: Symbols) {
         let w = &theme.widgets;
-        let fresh = self
-            .laid
-            .as_ref()
-            .is_some_and(|l| l.symbols == symbols && l.theme == theme.name);
+        let fresh = self.laid.as_ref().is_some_and(|l| {
+            l.symbols == symbols && l.theme == theme.name && l.language == strings::language()
+        });
         if !fresh {
             let key = TextStyle::new(w.key_size, w.key_weight).with_line_height(w.key_height);
             let label = TextStyle::new(w.hint_size, w.hint_weight);
@@ -125,13 +127,14 @@ impl HintBar {
                 .map(|(g, words)| {
                     (
                         text.layout(glyphs::glyph(*g, symbols), key),
-                        text.layout(words, label),
+                        text.layout(strings::tr(words), label),
                     )
                 })
                 .collect();
             self.laid = Some(Laid {
                 symbols,
                 theme: theme.name.clone(),
+                language: strings::language(),
                 hints,
             });
         }

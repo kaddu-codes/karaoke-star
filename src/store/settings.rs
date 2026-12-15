@@ -2,6 +2,7 @@
 //! field has a default, so a file from an older version, or one edited by
 //! hand with keys left out, still loads.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -23,6 +24,54 @@ pub struct Settings {
     pub sound: Sound,
     pub singing: Singing,
     pub controls: Controls,
+    pub mics: Mics,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    English,
+    German,
+}
+
+/// The Microphones section.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Mics {
+    /// SPEC section 6: how late the mics hear, in ms.
+    pub delay_ms: u16,
+    /// The first two mics trade places: P1's becomes P2's.
+    pub swap: bool,
+    /// Sensitivity in percent by mic name; missing ones are `SENSITIVITY`.
+    pub sensitivity: BTreeMap<String, u8>,
+}
+
+impl Default for Mics {
+    fn default() -> Self {
+        Mics {
+            delay_ms: 120,
+            swap: false,
+            sensitivity: BTreeMap::new(),
+        }
+    }
+}
+
+/// A mic's sensitivity when it has none of its own.
+pub const SENSITIVITY: u8 = 60;
+
+impl Mics {
+    pub fn sensitivity_of(&self, mic: &str) -> u8 {
+        self.sensitivity.get(mic).copied().unwrap_or(SENSITIVITY)
+    }
+}
+
+/// How loud a voice must be at this sensitivity (RMS, 0 to 1). The
+/// default 60% is the pitch detector's own -40 dB; each 20% more hears
+/// voices 10 dB quieter. Pure.
+pub fn min_level(sensitivity: u8) -> f32 {
+    let steps = (f32::from(SENSITIVITY) - f32::from(sensitivity.min(100))) / 20.0;
+    crate::audio::pitch::DEFAULT_MIN_LEVEL * 10f32.powf(steps * 0.5)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -134,6 +183,7 @@ impl Symbols {
 pub struct Controls {
     pub symbols: Symbols,
     pub swap_ab: bool,
+    pub language: Language,
 }
 
 /// A percent setting as a volume from 0 to 1.
@@ -154,6 +204,7 @@ impl Default for Settings {
             sound: Sound::default(),
             singing: Singing::default(),
             controls: Controls::default(),
+            mics: Mics::default(),
         }
     }
 }
@@ -210,6 +261,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn sensitivity_moves_the_threshold_by_10_db_per_20_percent() {
+        let default = crate::audio::pitch::DEFAULT_MIN_LEVEL;
+        assert!((min_level(SENSITIVITY) - default).abs() < 1e-6);
+        assert!((min_level(80) - default / 10f32.sqrt()).abs() < 1e-6);
+        assert!(min_level(0) > min_level(100));
+        assert_eq!(Mics::default().sensitivity_of("any"), SENSITIVITY);
+    }
+
+    #[test]
     fn saves_and_loads_and_survives_a_broken_file() {
         let dir =
             std::env::temp_dir().join(format!("karaoke-star-settings-{}", std::process::id()));
@@ -244,6 +304,10 @@ mod tests {
         all.singing.guest_difficulty = Difficulty::Hard;
         all.controls.symbols = Symbols::PlayStation;
         all.controls.swap_ab = true;
+        all.controls.language = Language::German;
+        all.mics.delay_ms = 90;
+        all.mics.swap = true;
+        all.mics.sensitivity.insert("USB Mic".to_owned(), 80);
         all.save(&path).expect("saves");
         assert_eq!(Settings::load(&path), all);
         // A section with keys left out keeps their defaults.

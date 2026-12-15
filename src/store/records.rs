@@ -4,6 +4,7 @@
 //! Pure.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 use crate::scoring::{Difficulty, Outcome};
 
@@ -13,10 +14,39 @@ pub type ProfileId = i64;
 pub struct Profile {
     pub id: ProfileId,
     pub name: String,
-    /// A built-in picture's number (`avatars::AVATARS`). Own pictures come
-    /// with the settings screen (milestone 10b).
-    pub avatar: usize,
+    pub avatar: Avatar,
     pub difficulty: Difficulty,
+}
+
+/// A profile's picture.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Avatar {
+    /// A built-in animal's number (`avatars::render`).
+    Builtin(usize),
+    /// A picture from the pictures folder.
+    File(PathBuf),
+}
+
+impl Avatar {
+    /// As stored in the database: "builtin:3" or "file:/path".
+    pub fn code(&self) -> String {
+        match self {
+            Avatar::Builtin(n) => format!("builtin:{n}"),
+            Avatar::File(path) => format!("file:{}", path.display()),
+        }
+    }
+
+    /// Unknown codes give the first animal.
+    pub fn from_code(code: &str) -> Avatar {
+        if let Some(path) = code.strip_prefix("file:") {
+            return Avatar::File(PathBuf::from(path));
+        }
+        Avatar::Builtin(
+            code.strip_prefix("builtin:")
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0),
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,12 +138,19 @@ impl Records {
 
     /// Why a new profile can't have this name, if it can't.
     pub fn name_problem(&self, name: &str) -> Option<NameProblem> {
+        self.rename_problem(name, None)
+    }
+
+    /// As `name_problem`, for renaming profile `except`: its own name, in
+    /// other capitals, is fine.
+    pub fn rename_problem(&self, name: &str, except: Option<ProfileId>) -> Option<NameProblem> {
         let name = name.trim();
         if name.is_empty() {
             Some(NameProblem::Empty)
         } else if self
             .profiles
             .iter()
+            .filter(|p| Some(p.id) != except)
             .any(|p| p.name.to_lowercase() == name.to_lowercase())
         {
             Some(NameProblem::Taken)
@@ -126,16 +163,59 @@ impl Records {
     /// there is one left.
     pub fn new_profile(&self, name: &str, avatar_count: usize) -> Profile {
         let id = self.profiles.iter().map(|p| p.id).max().unwrap_or(0) + 1;
-        let taken = |a: usize| self.profiles.iter().filter(|p| p.avatar == a).count();
+        let taken = |a: usize| {
+            self.profiles
+                .iter()
+                .filter(|p| p.avatar == Avatar::Builtin(a))
+                .count()
+        };
         let avatar = (0..avatar_count.max(1))
             .min_by_key(|&a| (taken(a), a))
             .unwrap_or(0);
         Profile {
             id,
             name: name.trim().to_owned(),
-            avatar,
+            avatar: Avatar::Builtin(avatar),
             difficulty: Difficulty::Medium,
         }
+    }
+
+    /// Deletes a profile, its performances and its seat in the line-up
+    /// (SPEC section 10).
+    pub fn delete_profile(&mut self, id: ProfileId) {
+        self.profiles.retain(|p| p.id != id);
+        self.performances.retain(|p| p.profile_id != id);
+        for seat in &mut self.lineup {
+            if *seat == Some(Seat::Profile(id)) {
+                *seat = None;
+            }
+        }
+    }
+
+    /// A profile's stars by metal: whole stars of its best on each song,
+    /// counted at that best's difficulty. Easy, Medium, Hard: bronze,
+    /// silver and gold.
+    pub fn star_counts(&self, id: ProfileId) -> [u32; 3] {
+        let mut songs: Vec<&str> = self
+            .performances
+            .iter()
+            .filter(|p| p.profile_id == id)
+            .map(|p| p.song_hash.as_str())
+            .collect();
+        songs.sort_unstable();
+        songs.dedup();
+        let mut counts = [0; 3];
+        for song in songs {
+            if let Some(best) = self.best(id, song) {
+                let metal = match best.difficulty {
+                    Difficulty::Easy => 0,
+                    Difficulty::Medium => 1,
+                    Difficulty::Hard => 2,
+                };
+                counts[metal] += crate::scoring::stars(best.score).floor() as u32;
+            }
+        }
+        counts
     }
 
     /// A profile's best on a song.
@@ -275,6 +355,19 @@ mod tests {
     }
 
     #[test]
+    fn stars_count_by_metal_and_deleting_takes_everything() {
+        let mut r = records();
+        assert_eq!(r.star_counts(1), [0, 0, 2]);
+        assert_eq!(r.star_counts(2), [5, 0, 0]);
+        r.lineup = [Some(Seat::Profile(2)), Some(Seat::Profile(1)), None, None];
+        r.delete_profile(2);
+        assert_eq!(r.profiles.len(), 1);
+        assert!(r.performances.iter().all(|p| p.profile_id == 1));
+        assert_eq!(r.lineup[0], None);
+        assert_eq!(r.lineup[1], Some(Seat::Profile(1)));
+    }
+
+    #[test]
     fn harder_beats_more_points() {
         let r = records();
         assert_eq!(r.best(1, "song").map(|p| p.score), Some(4000));
@@ -289,15 +382,24 @@ mod tests {
     fn new_profiles_get_free_ids_and_pictures() {
         let r = records();
         assert_eq!(r.profiles[0].id, 1);
-        assert_eq!((r.profiles[1].id, r.profiles[1].avatar), (2, 1));
+        assert_eq!(
+            (r.profiles[1].id, r.profiles[1].avatar.clone()),
+            (2, Avatar::Builtin(1))
+        );
         let third = r.new_profile("  Lena ", 8);
         assert_eq!(
             (third.id, third.avatar, third.name.as_str()),
-            (3, 2, "Lena")
+            (3, Avatar::Builtin(2), "Lena")
         );
         assert_eq!(r.name_problem("JO"), Some(NameProblem::Taken));
         assert_eq!(r.name_problem("  "), Some(NameProblem::Empty));
         assert_eq!(r.name_problem("Sam"), None);
+        for avatar in [Avatar::Builtin(5), Avatar::File(PathBuf::from("/p/me.jpg"))] {
+            assert_eq!(Avatar::from_code(&avatar.code()), avatar);
+        }
+        assert_eq!(Avatar::from_code("rubbish"), Avatar::Builtin(0));
+        assert_eq!(r.rename_problem("MIKA", Some(1)), None);
+        assert_eq!(r.rename_problem("Mika", Some(2)), Some(NameProblem::Taken));
         let names: Vec<&str> = r
             .profiles_by_name()
             .iter()

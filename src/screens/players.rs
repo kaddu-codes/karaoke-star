@@ -24,17 +24,15 @@ use crate::scoring::Difficulty;
 use crate::screens::covers::Covers;
 use crate::screens::sing::SingerSetup;
 use crate::screens::sing::singers::default_part;
-use crate::store::records::{NameProblem, Records, Seat};
+use crate::store::records::{Records, Seat};
 use crate::store::writer::{Write, Writer};
 use crate::strings;
 use crate::theme::{Rgba, Theme};
 use crate::ui::hints::HintBar;
+use crate::ui::name_dialog::{DialogEvent, NameDialog};
 use crate::ui::text_cache::TextCache;
 use crate::ui::widgets::{self, ButtonKind};
 use crate::ui::{Rect, focus};
-
-/// The longest name, in letters.
-const MAX_NAME: usize = 20;
 
 /// What the screen wants after an update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,37 +71,10 @@ struct Card {
     level: f32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Key {
-    Letter(char),
-    Space,
-    Delete,
-    Done,
-}
-
-/// The name dialog's keys: (key, row, column, columns wide).
-fn name_keys() -> Vec<(Key, usize, usize, usize)> {
-    let mut out = Vec::new();
-    for (row, letters) in ["ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ-.", "1234567890"]
-        .iter()
-        .enumerate()
-    {
-        for (col, c) in letters.chars().enumerate() {
-            out.push((Key::Letter(c), row, col, 1));
-        }
-    }
-    out.push((Key::Space, 4, 0, 4));
-    out.push((Key::Delete, 4, 4, 3));
-    out.push((Key::Done, 4, 7, 3));
-    out
-}
-
+/// The name dialog for a new singer on card `slot`.
 struct Dialog {
     slot: usize,
-    name: String,
-    /// Index into `name_keys()`.
-    key: usize,
-    problem: Option<NameProblem>,
+    keys: NameDialog,
 }
 
 /// Who sings, for the singing screen, and what to remember.
@@ -329,10 +300,8 @@ impl PlayersScreen {
                 card.level = level;
             }
         }
-        if self.dialog.is_some() {
-            for c in typed.chars().filter(|c| !c.is_control()) {
-                self.type_char(c, false);
-            }
+        if let Some(dialog) = &mut self.dialog {
+            dialog.keys.typed(typed);
         }
         for press in presses {
             let next = if self.dialog.is_some() {
@@ -373,9 +342,11 @@ impl PlayersScreen {
                 if let Some(slot) = slot {
                     self.dialog = Some(Dialog {
                         slot,
-                        name: String::new(),
-                        key: 0,
-                        problem: None,
+                        keys: NameDialog::new(
+                            strings::tr(strings::NEW_SINGER),
+                            strings::tr(strings::NAME_HELP),
+                            "",
+                        ),
                     });
                 }
             }
@@ -466,27 +437,6 @@ impl PlayersScreen {
         }
     }
 
-    fn type_char(&mut self, c: char, on_screen: bool) {
-        let Some(dialog) = &mut self.dialog else {
-            return;
-        };
-        if dialog.name.chars().count() >= MAX_NAME {
-            return;
-        }
-        if c == ' ' && (dialog.name.is_empty() || dialog.name.ends_with(' ')) {
-            return;
-        }
-        // The on-screen keys are capitals: a name starts with one, and
-        // each word after a space or a dash.
-        let c = if on_screen && !(dialog.name.is_empty() || dialog.name.ends_with([' ', '-'])) {
-            c.to_lowercase().next().unwrap_or(c)
-        } else {
-            c
-        };
-        dialog.name.push(c);
-        dialog.problem = None;
-    }
-
     fn on_dialog(
         &mut self,
         action: Action,
@@ -494,53 +444,27 @@ impl PlayersScreen {
         records: &mut Records,
         writer: &Writer,
     ) {
-        let keys = name_keys();
-        let rects = self.key_rects();
+        let area = self.dialog_area();
         let Some(dialog) = &mut self.dialog else {
             return;
         };
-        match action {
-            // On a real keyboard, Enter is done and Escape cancels; the
-            // keys are for controllers.
-            Action::Confirm if from_keyboard => self.finish(records, writer),
-            Action::Back if from_keyboard => self.dialog = None,
-            Action::Confirm => match keys.get(dialog.key).map(|k| k.0) {
-                Some(Key::Letter(c)) => self.type_char(c, true),
-                Some(Key::Space) => self.type_char(' ', true),
-                Some(Key::Delete) => {
-                    dialog.name.pop();
-                    dialog.problem = None;
-                }
-                Some(Key::Done) => self.finish(records, writer),
-                None => {}
-            },
-            Action::Back if dialog.name.is_empty() => self.dialog = None,
-            Action::Back | Action::Erase => {
-                dialog.name.pop();
-                dialog.problem = None;
-            }
-            Action::Search => self.type_char(' ', true),
-            Action::Pause => self.finish(records, writer),
-            action => {
-                if let Some(direction) = action.direction()
-                    && let Some(to) = focus::nearest(&rects, dialog.key, direction)
-                {
-                    dialog.key = to;
-                }
-            }
+        match dialog.keys.handle(action, from_keyboard, &self.theme, area) {
+            DialogEvent::Stay => {}
+            DialogEvent::Cancel => self.dialog = None,
+            DialogEvent::Done(name) => self.finish(&name, records, writer),
         }
     }
 
     /// Makes the profile and puts it on the card, unless the name won't do.
-    fn finish(&mut self, records: &mut Records, writer: &Writer) {
+    fn finish(&mut self, name: &str, records: &mut Records, writer: &Writer) {
         let Some(dialog) = &mut self.dialog else {
             return;
         };
-        if let Some(problem) = records.name_problem(&dialog.name) {
-            dialog.problem = Some(problem);
+        if let Some(problem) = records.name_problem(name) {
+            dialog.keys.set_problem(problem);
             return;
         }
-        let profile = records.new_profile(&dialog.name, avatars::COUNT);
+        let profile = records.new_profile(name, avatars::COUNT);
         let seat = Seat::Profile(profile.id);
         writer.send(Write::Profile(profile.clone()));
         records.profiles.push(profile);
@@ -578,10 +502,11 @@ impl PlayersScreen {
                     benched.push((slot, mic));
                     continue;
                 }
-                Seat::Guest => strings::GUEST.to_owned(),
-                Seat::Profile(id) => records
-                    .profile(id)
-                    .map_or_else(|| strings::GUEST.to_owned(), |p| p.name.clone()),
+                Seat::Guest => strings::tr(strings::GUEST).to_owned(),
+                Seat::Profile(id) => records.profile(id).map_or_else(
+                    || strings::tr(strings::GUEST).to_owned(),
+                    |p| p.name.clone(),
+                ),
             };
             let difficulty = match card.seat {
                 Seat::Profile(id) => records
@@ -692,45 +617,9 @@ impl PlayersScreen {
         )
     }
 
-    fn dialog_rect(&self) -> Rect {
-        let l = &self.theme.lineup;
-        let s = &self.theme.songs;
-        let keys_h = 5.0 * s.key_height + 4.0 * s.key_gap;
-        let h = 2.0 * l.dialog_padding
-            + (l.dialog_title_size * 1.3).ceil()
-            + (l.dialog_help_size * 1.4).ceil()
-            + l.field_gap
-            + l.field_height
-            + l.field_gap
-            + keys_h;
-        let w = l.dialog_width.min(self.size.0 - 2.0 * l.padding);
-        Rect::new(
-            (self.size.0 - w) / 2.0,
-            (self.size.1 - l.footer_height - h) / 2.0,
-            w,
-            h,
-        )
-    }
-
-    fn key_rects(&self) -> Vec<Rect> {
-        let l = &self.theme.lineup;
-        let s = &self.theme.songs;
-        let d = self.dialog_rect();
-        let columns = l.keyboard_columns.max(1) as f32;
-        let inner = d.w - 2.0 * l.dialog_padding;
-        let key_w = (inner - s.key_gap * (columns - 1.0)) / columns;
-        let top = d.y + d.h - l.dialog_padding - (5.0 * s.key_height + 4.0 * s.key_gap);
-        name_keys()
-            .into_iter()
-            .map(|(_, row, col, span)| {
-                Rect::new(
-                    d.x + l.dialog_padding + col as f32 * (key_w + s.key_gap),
-                    top + row as f32 * (s.key_height + s.key_gap),
-                    span as f32 * key_w + (span as f32 - 1.0) * s.key_gap,
-                    s.key_height,
-                )
-            })
-            .collect()
+    /// The name dialog is centred above the footer.
+    fn dialog_area(&self) -> (f32, f32) {
+        (self.size.0, self.size.1 - self.theme.lineup.footer_height)
     }
 }
 
@@ -757,8 +646,9 @@ impl PlayersScreen {
             }
         }
         self.draw_footer(list, text, symbols);
-        if self.dialog.is_some() {
-            self.draw_dialog(list, text, symbols, records);
+        let area = self.dialog_area();
+        if let Some(dialog) = &mut self.dialog {
+            dialog.keys.draw(list, text, &self.theme, area);
         }
         list.cover_uploads.extend(uploads);
     }
@@ -775,7 +665,7 @@ impl PlayersScreen {
         let ui = &theme.ui;
         let title = self.cache.get(
             text,
-            strings::WHO_SINGS,
+            strings::tr(strings::WHO_SINGS),
             TextStyle::new(l.title_size, l.title_weight),
         );
         let title_y = l.title_top + (l.song_cover - title.height) / 2.0;
@@ -805,7 +695,11 @@ impl PlayersScreen {
         }
         let room = list.width / 2.5;
         let sub = if self.song.duet {
-            format!("{}, {}", self.song.artist, strings::DUET.to_lowercase())
+            format!(
+                "{}, {}",
+                self.song.artist,
+                strings::tr(strings::DUET).to_lowercase()
+            )
         } else {
             self.song.artist.clone()
         };
@@ -915,7 +809,7 @@ impl PlayersScreen {
         let picture = match card.seat {
             Seat::Profile(id) => records
                 .profile(id)
-                .map_or(Picture::Guest, |p| Picture::Avatar(p.avatar)),
+                .map_or(Picture::Guest, |p| Picture::of(&p.avatar)),
             Seat::Guest | Seat::Out => Picture::Guest,
         };
         let opacity = if card.seat == Seat::Out {
@@ -957,9 +851,9 @@ impl PlayersScreen {
         let name = match card.seat {
             Seat::Profile(id) => records
                 .profile(id)
-                .map_or(strings::GUEST, |p| p.name.as_str()),
-            Seat::Guest => strings::GUEST,
-            Seat::Out => strings::SITTING_OUT,
+                .map_or(strings::tr(strings::GUEST), |p| p.name.as_str()),
+            Seat::Guest => strings::tr(strings::GUEST),
+            Seat::Out => strings::tr(strings::SITTING_OUT),
         };
         let room = inner_w - 2.0 * l.arrow_size - 2.0 * l.row_gap;
         let block = self
@@ -979,11 +873,11 @@ impl PlayersScreen {
         );
         let note = match card.seat {
             Seat::Profile(id) => records.best(id, &self.song.hash).map_or_else(
-                || strings::FIRST_TIME.to_owned(),
+                || strings::tr(strings::FIRST_TIME).to_owned(),
                 |p| strings::best_here(p.score),
             ),
-            Seat::Guest => strings::SCORE_NOT_SAVED.to_owned(),
-            Seat::Out => strings::MIC_IGNORED.to_owned(),
+            Seat::Guest => strings::tr(strings::SCORE_NOT_SAVED).to_owned(),
+            Seat::Out => strings::tr(strings::MIC_IGNORED).to_owned(),
         };
         let block = self.cache.fitted(
             text,
@@ -1000,11 +894,15 @@ impl PlayersScreen {
         if card.seat != Seat::Out {
             let mut rows: Vec<(Spot, &str, String)> = Vec::new();
             if self.song.duet {
-                rows.push((Spot::Part, strings::SINGS, strings::part(part as u8 + 1)));
+                rows.push((
+                    Spot::Part,
+                    strings::tr(strings::SINGS),
+                    strings::part(part as u8 + 1),
+                ));
             }
             rows.push((
                 Spot::Level,
-                strings::DIFFICULTY,
+                strings::tr(strings::DIFFICULTY),
                 difficulty_name(difficulty).to_owned(),
             ));
             for (spot, label, value) in rows {
@@ -1102,7 +1000,7 @@ impl PlayersScreen {
         y += tag_h + l.empty_gap;
         let help = self.cache.fitted(
             text,
-            strings::PLUG_IN_MIC,
+            strings::tr(strings::PLUG_IN_MIC),
             TextStyle::new(l.empty_size, l.note_weight),
             r.w - 2.0 * l.head_padding,
         );
@@ -1137,7 +1035,7 @@ impl PlayersScreen {
         let dialog_open = self.dialog.is_some();
         let label = self.cache.get(
             text,
-            strings::BACK_TO_SONGS,
+            strings::tr(strings::BACK_TO_SONGS),
             TextStyle::new(l.back_size, l.back_weight),
         );
         let back = Rect::new(back.x, back.y, label.width + 2.0 * l.back_padding, back.h);
@@ -1153,7 +1051,7 @@ impl PlayersScreen {
         );
         let label = self.cache.get(
             text,
-            strings::START,
+            strings::tr(strings::START),
             TextStyle::new(l.start_size, l.start_weight),
         );
         let w = label.width + 2.0 * l.start_padding;
@@ -1194,104 +1092,13 @@ impl PlayersScreen {
             (l.padding, list.height - l.hints_mid),
         );
     }
-
-    fn draw_dialog(
-        &mut self,
-        list: &mut DrawList,
-        text: &mut Text,
-        _symbols: Symbols,
-        _records: &Records,
-    ) {
-        let keys = name_keys();
-        let rects = self.key_rects();
-        let d = self.dialog_rect();
-        let theme = &self.theme;
-        let l = &theme.lineup;
-        let s = &theme.songs;
-        let ui = &theme.ui;
-        let Some(dialog) = &self.dialog else { return };
-        let footer_top = list.height - l.footer_height;
-        list.rect(0.0, 0.0, list.width, footer_top, &Shape::filled(l.dim));
-        list.rect(d.x, d.y, d.w, d.h, &Shape::rounded(ui.card, ui.card_radius));
-        let x = d.x + l.dialog_padding;
-        let mut y = d.y + l.dialog_padding;
-        let title = self.cache.get(
-            text,
-            strings::NEW_SINGER,
-            TextStyle::new(l.dialog_title_size, l.title_weight),
-        );
-        text.draw(list, title, x, y, |_| ui.text);
-        y += (l.dialog_title_size * 1.3).ceil();
-        let (help, ink) = match dialog.problem {
-            Some(NameProblem::Taken) => (strings::NAME_TAKEN, l.problem),
-            _ => (strings::NAME_HELP, ui.text_soft),
-        };
-        let block = self.cache.get(
-            text,
-            help,
-            TextStyle::new(l.dialog_help_size, l.note_weight),
-        );
-        text.draw(list, block, x, y, |_| ink);
-        y += (l.dialog_help_size * 1.4).ceil() + l.field_gap;
-
-        let field = Rect::new(x, y, d.w - 2.0 * l.dialog_padding, l.field_height);
-        list.rect(
-            field.x,
-            field.y,
-            field.w,
-            field.h,
-            &Shape::rounded(l.fill, l.arrow_radius),
-        );
-        let mid = field.y + field.h / 2.0;
-        let mut caret_x = field.x + l.row_padding;
-        if !dialog.name.is_empty() {
-            let block = self.cache.get(
-                text,
-                &dialog.name,
-                TextStyle::new(l.field_size, l.name_weight),
-            );
-            text.draw(list, block, caret_x, mid - block.height / 2.0, |_| ui.text);
-            caret_x += block.width + l.caret_width;
-        }
-        let caret_h = l.field_size * 1.1;
-        list.rect(
-            caret_x,
-            mid - caret_h / 2.0,
-            l.caret_width,
-            caret_h,
-            &Shape::filled(ui.text),
-        );
-
-        for (i, ((key, ..), rect)) in keys.iter().zip(&rects).enumerate() {
-            if i == dialog.key {
-                widgets::focus_ring(list, theme, *rect, s.key_radius, 1.0);
-            }
-            list.rect(
-                rect.x,
-                rect.y,
-                rect.w,
-                rect.h,
-                &Shape::rounded(s.key_fill, s.key_radius),
-            );
-            let (label, size) = match key {
-                Key::Letter(c) => (c.to_string(), s.key_size),
-                Key::Space => (strings::SPACE.to_owned(), s.key_wide_size),
-                Key::Delete => (strings::DELETE.to_owned(), s.key_wide_size),
-                Key::Done => (strings::DONE.to_owned(), s.key_wide_size),
-            };
-            let block = self
-                .cache
-                .get(text, &label, TextStyle::new(size, s.key_weight));
-            widgets::centred(list, text, block, *rect, ui.text);
-        }
-    }
 }
 
 fn difficulty_name(difficulty: Difficulty) -> &'static str {
     match difficulty {
-        Difficulty::Easy => strings::DIFFICULTY_EASY,
-        Difficulty::Medium => strings::DIFFICULTY_MEDIUM,
-        Difficulty::Hard => strings::DIFFICULTY_HARD,
+        Difficulty::Easy => strings::tr(strings::DIFFICULTY_EASY),
+        Difficulty::Medium => strings::tr(strings::DIFFICULTY_MEDIUM),
+        Difficulty::Hard => strings::tr(strings::DIFFICULTY_HARD),
     }
 }
 
@@ -1357,6 +1164,7 @@ fn draw_dashed(list: &mut DrawList, r: Rect, radius: f32, line: f32, dash: f32, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::records::NameProblem;
     use std::path::PathBuf;
 
     fn song(duet: bool) -> LibrarySong {
@@ -1503,36 +1311,32 @@ mod tests {
             &Writer::none(),
         );
         assert_eq!(
-            s.dialog.as_ref().and_then(|d| d.problem),
+            s.dialog.as_ref().and_then(|d| d.keys.problem()),
             Some(NameProblem::Taken)
         );
-        // With the controller: B deletes, then L, E, N... on the keys.
+        // With the controller: B deletes, then L, E, N, A on the keys.
         press(&mut s, Action::Back, &mut r);
         press(&mut s, Action::Back, &mut r);
-        for key in ["L", "E", "N", "A"] {
-            let at = name_keys()
-                .iter()
-                .position(|(k, ..)| *k == Key::Letter(key.chars().next().unwrap_or('A')))
-                .unwrap_or(0);
-            if let Some(d) = &mut s.dialog {
-                d.key = at;
-            }
-            press(&mut s, Action::Confirm, &mut r);
+        let area = s.dialog_area();
+        let typing = s
+            .dialog
+            .as_ref()
+            .map(|d| crate::ui::name_dialog::presses_for(&d.keys, "lena", &s.theme, area))
+            .unwrap_or_default();
+        for action in typing {
+            press(&mut s, action, &mut r);
         }
-        assert_eq!(s.dialog.as_ref().map(|d| d.name.as_str()), Some("Lena"));
+        assert_eq!(
+            s.dialog.as_ref().map(|d| d.keys.name.as_str()),
+            Some("Lena")
+        );
         press(&mut s, Action::Pause, &mut r);
         assert!(s.dialog.is_none());
         let lena = r.profiles.iter().find(|p| p.name == "Lena").map(|p| p.id);
         assert_eq!(lena, Some(3));
         assert_eq!(s.card(1).map(|c| c.seat), Some(Seat::Profile(3)));
-        // Moving on the keys: right from J wraps to nothing, down to T.
-        press(&mut s, Action::Random, &mut r);
-        if let Some(d) = &mut s.dialog {
-            d.key = 9;
-        }
-        press(&mut s, Action::Down, &mut r);
-        assert_eq!(s.dialog.as_ref().map(|d| d.key), Some(19));
         // B on an empty name closes it.
+        press(&mut s, Action::Random, &mut r);
         press(&mut s, Action::Back, &mut r);
         assert!(s.dialog.is_none());
     }

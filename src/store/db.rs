@@ -12,7 +12,7 @@ use rusqlite::{Connection, params};
 
 use crate::library::LibrarySong;
 use crate::scoring::{Difficulty, Outcome};
-use crate::store::records::{Performance, Profile, Records, Seat};
+use crate::store::records::{Avatar, Performance, Profile, Records, Seat};
 
 /// Each step brings the database from the version before it to its own
 /// number. Never change a step once released: add a new one.
@@ -208,18 +208,6 @@ fn difficulty_of(code: i64) -> Difficulty {
     }
 }
 
-/// Built-in pictures are stored as "builtin:<number>", so own files can
-/// be stored as paths later (milestone 10b).
-fn avatar_code(avatar: usize) -> String {
-    format!("builtin:{avatar}")
-}
-
-fn avatar_of(code: &str) -> usize {
-    code.strip_prefix("builtin:")
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(0)
-}
-
 fn count(n: u32) -> i64 {
     i64::from(n)
 }
@@ -239,7 +227,7 @@ impl Database {
             Ok(Profile {
                 id: row.get(0)?,
                 name: row.get(1)?,
-                avatar: avatar_of(&row.get::<_, String>(2)?),
+                avatar: Avatar::from_code(&row.get::<_, String>(2)?),
                 difficulty: difficulty_of(row.get(3)?),
             })
         })?;
@@ -311,7 +299,7 @@ impl Database {
             params![
                 profile.id,
                 profile.name,
-                avatar_code(profile.avatar),
+                profile.avatar.code(),
                 difficulty_code(profile.difficulty),
                 now
             ],
@@ -342,6 +330,19 @@ impl Database {
                 p.sung_at
             ],
         )?;
+        Ok(())
+    }
+
+    /// Deletes a profile; its performances go with it (`ON DELETE
+    /// CASCADE`), and so does its place in the line-up.
+    pub fn delete_profile(&mut self, id: i64) -> Result<()> {
+        let tx = self.connection.transaction()?;
+        tx.execute("DELETE FROM profiles WHERE id = ?1", params![id])?;
+        tx.execute(
+            "DELETE FROM lineup WHERE seat = ?1",
+            params![Seat::Profile(id).code()],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -450,6 +451,27 @@ mod tests {
         db.save_lyric_offset("abc", -75).expect("changes");
         db.save_lyric_offset("zero", 0).expect("saves");
         records.lyric_offsets.insert("abc".to_owned(), -75);
+        // A second profile, deleted with its score and seat.
+        let jo = Profile {
+            id: 9,
+            name: "Jo".to_owned(),
+            avatar: Avatar::File(PathBuf::from("/pictures/jo.png")),
+            difficulty: Difficulty::Easy,
+        };
+        db.save_profile(&jo, 3).expect("saves");
+        let mut theirs = performance.clone();
+        theirs.profile_id = 9;
+        db.add_performance(&theirs).expect("adds");
+        db.save_lineup(&[
+            Some(Seat::Profile(mika.id)),
+            Some(Seat::Guest),
+            None,
+            Some(Seat::Profile(9)),
+        ])
+        .expect("saves");
+        assert_eq!(db.records().expect("reads").profiles[1], jo);
+        db.delete_profile(9).expect("deletes");
+        let lineup = [Some(Seat::Profile(mika.id)), Some(Seat::Guest), None, None];
         records.profiles.push(harder);
         records.performances.push(performance);
         records.lineup = lineup;

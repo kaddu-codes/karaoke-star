@@ -14,7 +14,7 @@
 
 use std::io::Read as _;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -166,6 +166,8 @@ pub struct Mic {
     _device: AudioDevice,
     /// The latest loudness, for a level meter.
     level: f32,
+    /// The quietest voice heard, as `f32` bits: the worker reads it.
+    min_level: Arc<AtomicU32>,
 }
 
 impl Mic {
@@ -199,6 +201,8 @@ impl Mic {
         let (sender, results) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
+        let min_level = Arc::new(AtomicU32::new(DEFAULT_MIN_LEVEL.to_bits()));
+        let worker_level = Arc::clone(&min_level);
         let name = info.name.clone();
         let worker = std::thread::Builder::new()
             .name("pitch worker".into())
@@ -209,6 +213,7 @@ impl Mic {
                     sender,
                     worker_stop,
                     dropped,
+                    worker_level,
                     &name,
                 );
             })
@@ -225,6 +230,7 @@ impl Mic {
             _stream: stream,
             _device: device,
             level: 0.0,
+            min_level,
         })
     }
 
@@ -235,6 +241,12 @@ impl Mic {
         if let Some(last) = out[before..].last() {
             self.level = last.level;
         }
+    }
+
+    /// How loud a voice must be, RMS from 0 to 1 (the "Sensitivity"
+    /// setting through `settings::min_level`). Takes effect at once.
+    pub fn set_min_level(&self, level: f32) {
+        self.min_level.store(level.to_bits(), Ordering::Relaxed);
     }
 
     /// The latest loudness, 0 to 1.
@@ -259,10 +271,12 @@ fn run_worker(
     results: Sender<Heard>,
     stop: Arc<AtomicBool>,
     dropped: Arc<AtomicU64>,
+    min_level: Arc<AtomicU32>,
     name: &str,
 ) {
     let mut clock = MicClock::new();
     let mut analyzer = PitchAnalyzer::new(DEFAULT_MIN_LEVEL);
+    let mut level_now = DEFAULT_MIN_LEVEL;
     let mut steps: Vec<PitchStep> = Vec::new();
     let mut block: Vec<f32> = Vec::new();
     let mut reported_drops = 0;
@@ -270,6 +284,11 @@ fn run_worker(
     // the callback's when samples were dropped.
     let mut analysed: u64 = 0;
     while !stop.load(Ordering::Acquire) {
+        let wanted = f32::from_bits(min_level.load(Ordering::Relaxed));
+        if wanted != level_now {
+            level_now = wanted;
+            analyzer.set_min_level(wanted);
+        }
         while let Ok(stamp) = stamps.pop() {
             clock.observe(stamp.total, stamp.at_ns as f64 / 1e9, RATE);
         }

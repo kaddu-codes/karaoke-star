@@ -1,12 +1,55 @@
-//! All interface text in one place, so German can be added later.
-//! SPEC section 8, "Settings".
+//! All interface text in one place. SPEC section 8, "Settings".
+//!
+//! The constants are English. Screens show them through `tr`, which gives
+//! the German text when German is chosen (`german.rs`); the functions that
+//! build sentences check the language themselves. The language is global,
+//! like the theme, and set from the settings.
+
+mod german;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::store::settings::Language;
+
+static IN_GERMAN: AtomicBool = AtomicBool::new(false);
+
+pub fn set_language(language: Language) {
+    IN_GERMAN.store(language == Language::German, Ordering::Relaxed);
+}
+
+pub fn language() -> Language {
+    if is_german() {
+        Language::German
+    } else {
+        Language::English
+    }
+}
+
+fn is_german() -> bool {
+    IN_GERMAN.load(Ordering::Relaxed)
+}
+
+/// Interface text in the chosen language. `en` is one of the constants
+/// here; any other text comes back as it is.
+pub fn tr(en: &str) -> &str {
+    if is_german() {
+        german::word(en).unwrap_or(en)
+    } else {
+        en
+    }
+}
+
+/// English or German.
+fn pick(en: String, de: impl FnOnce() -> String) -> String {
+    if is_german() { de() } else { en }
+}
 
 pub const TOGETHER: &str = "Together";
 pub const PAUSED: &str = "Paused";
 
 /// The tag for a duet part without a singer's name in the file.
 pub fn part(number: u8) -> String {
-    format!("Part {number}")
+    pick(format!("Part {number}"), || format!("Teil {number}"))
 }
 
 pub const BACKGROUND_VIDEO: &str = "Background: video";
@@ -16,7 +59,12 @@ pub const VIDEO_BROKEN: &str = "This song's video can't be played.";
 
 /// SPEC section 5: say which codec is missing and where to get it.
 pub fn missing_codec(codec: &str) -> String {
-    format!("This video needs the {codec} codec, which is missing. RPM Fusion's FFmpeg has it.")
+    pick(
+        format!(
+            "This video needs the {codec} codec, which is missing. RPM Fusion's FFmpeg has it."
+        ),
+        || format!("Diesem Video fehlt der Codec {codec}. Das FFmpeg von RPM Fusion hat ihn."),
+    )
 }
 
 /// A player's short name: P1 to P4.
@@ -25,16 +73,23 @@ pub fn player(slot: usize) -> String {
 }
 
 pub fn mic_joined(slot: usize, name: &str) -> String {
-    format!("{} joined: {name}", player(slot))
+    pick(format!("{} joined: {name}", player(slot)), || {
+        format!("{} ist dabei: {name}", player(slot))
+    })
 }
 
 pub fn mic_lost(slot: usize, name: &str) -> String {
-    format!("{}'s mic was unplugged: {name}", player(slot))
+    pick(
+        format!("{}'s mic was unplugged: {name}", player(slot)),
+        || format!("Mikro von {} wurde abgezogen: {name}", player(slot)),
+    )
 }
 
 /// A player's name without a profile: the `sing` command.
 pub fn player_name(slot: usize) -> String {
-    format!("Player {}", slot + 1)
+    pick(format!("Player {}", slot + 1), || {
+        format!("Sänger {}", slot + 1)
+    })
 }
 
 pub const DIFFICULTY_EASY: &str = "Easy";
@@ -53,28 +108,37 @@ pub const NOTHING_HEARD: &str = "No singing was heard";
 pub fn wins(names: &[String]) -> String {
     match names {
         [] => String::new(),
-        [one] => format!("{one} wins!"),
-        [rest @ .., last] => format!("{} and {last} win!", rest.join(", ")),
+        [one] => pick(format!("{one} wins!"), || format!("{one} gewinnt!")),
+        [rest @ .., last] => pick(format!("{} and {last} win!", rest.join(", ")), || {
+            format!("{} und {last} gewinnen!", rest.join(", "))
+        }),
     }
 }
 
 pub fn won_by(points: &str, as_team: bool) -> String {
-    if as_team {
-        format!("Won by {points} as a team")
-    } else {
-        format!("Won by {points}")
+    match (as_team, is_german()) {
+        (true, false) => format!("Won by {points} as a team"),
+        (false, false) => format!("Won by {points}"),
+        (true, true) => format!("Als Team mit {points} Punkten Vorsprung"),
+        (false, true) => format!("Mit {points} Punkten Vorsprung"),
     }
 }
 
 pub const ALL_GOLDEN: &str = "All golden notes hit";
 pub fn streak(notes: u32) -> String {
-    format!("Longest streak, {notes} notes")
+    pick(format!("Longest streak, {notes} notes"), || {
+        format!("Längste Serie, {notes} Noten")
+    })
 }
 pub fn best_line(percent: u32) -> String {
-    format!("Best line, {percent}%")
+    pick(format!("Best line, {percent}%"), || {
+        format!("Beste Zeile, {percent} %")
+    })
 }
 pub fn long_note(seconds: f64) -> String {
-    format!("Held a {seconds:.1} s note")
+    pick(format!("Held a {seconds:.1} s note"), || {
+        format!("{} s lange Note gehalten", decimal(seconds))
+    })
 }
 pub const STRONG_FINISH: &str = "Strongest finish";
 
@@ -82,7 +146,7 @@ pub const NOTES: &str = "Notes";
 pub const GOLDEN_NOTES: &str = "Golden notes";
 pub const PERFECT_LINES: &str = "Perfect lines";
 pub fn of(hit: u32, total: u32) -> String {
-    format!("{hit} of {total}")
+    pick(format!("{hit} of {total}"), || format!("{hit} von {total}"))
 }
 
 pub const NEXT_SONG: &str = "Next song";
@@ -123,16 +187,14 @@ pub const HINT_SPACE: &str = "Space";
 pub const HINT_CLOSE_KEYBOARD: &str = "Close keyboard";
 
 pub fn song_count(n: usize) -> String {
-    if n == 1 {
-        "1 song".to_owned()
-    } else {
-        format!("{n} songs")
-    }
+    folder_songs(n)
 }
 
 /// Where to put songs, when there are none.
 pub fn no_songs(folders: &str) -> String {
-    format!("No songs found in {folders}")
+    pick(format!("No songs found in {folders}"), || {
+        format!("Keine Lieder gefunden in {folders}")
+    })
 }
 
 pub const NO_SONGS_HELP: &str = "Add a folder in Settings (Menu), Library and controls";
@@ -215,7 +277,7 @@ pub fn points(points: u32) -> String {
     let mut out = String::new();
     for (i, digit) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
+            out.push(if is_german() { '.' } else { ',' });
         }
         out.push(digit);
     }
@@ -249,18 +311,21 @@ pub const HINT_CANCEL: &str = "Cancel";
 pub const NAME_TAKEN: &str = "That name is taken";
 
 pub fn mic_number(n: usize) -> String {
-    format!("Mic {n}")
+    pick(format!("Mic {n}"), || format!("Mikro {n}"))
 }
 
 pub fn best_here(points: u32) -> String {
-    format!("Best here: {}", self::points(points))
+    pick(format!("Best here: {}", self::points(points)), || {
+        format!("Bestwert hier: {}", self::points(points))
+    })
 }
 
 pub fn singers(n: usize) -> String {
-    if n == 1 {
-        "1 singer".to_owned()
-    } else {
-        format!("{n} singers")
+    match (n, is_german()) {
+        (1, false) => "1 singer".to_owned(),
+        (n, false) => format!("{n} singers"),
+        (1, true) => "1 Sänger".to_owned(),
+        (n, true) => format!("{n} Sänger"),
     }
 }
 
@@ -270,17 +335,23 @@ pub const PERSONAL_BEST: &str = "New personal best";
 pub const SONG_RECORD: &str = "a new record for this song";
 pub const NEW_SONG_RECORD: &str = "New record for this song!";
 pub fn improved(points: &str) -> String {
-    format!("Up {points} on last time")
+    pick(format!("Up {points} on last time"), || {
+        format!("{points} mehr als beim letzten Mal")
+    })
 }
 /// "Won by 120, with a new record for this song".
 pub fn with_record(won_by: &str) -> String {
-    format!("{won_by}, with {SONG_RECORD}")
+    pick(format!("{won_by}, with {SONG_RECORD}"), || {
+        format!("{won_by}, mit {}", tr(SONG_RECORD))
+    })
 }
 
 // The song list with scores.
 /// "8,840 by Robin, Medium".
 pub fn song_best(points: &str, name: &str, level: &str) -> String {
-    format!("{points} by {name}, {level}")
+    pick(format!("{points} by {name}, {level}"), || {
+        format!("{points} von {name}, {level}")
+    })
 }
 
 // The pause menu (design 06).
@@ -304,7 +375,9 @@ pub const NO_SCORE_LOST: &str = "The song starts over.";
 
 /// "1:34 of 3:48".
 pub fn time_of(at_s: f64, total_s: f64) -> String {
-    format!("{} of {}", clock(at_s), clock(total_s))
+    pick(format!("{} of {}", clock(at_s), clock(total_s)), || {
+        format!("{} von {}", clock(at_s), clock(total_s))
+    })
 }
 
 fn clock(seconds: f64) -> String {
@@ -313,20 +386,24 @@ fn clock(seconds: f64) -> String {
 }
 
 pub fn percent(value: i32) -> String {
-    format!("{value}%")
+    pick(format!("{value}%"), || format!("{value} %"))
 }
 
 /// Lyric timing: "As in file", "25 ms later", "50 ms earlier".
 pub fn lyric_shift(ms: i32) -> String {
     match ms {
-        0 => "As in file".to_owned(),
-        ms if ms > 0 => format!("{ms} ms later"),
-        ms => format!("{} ms earlier", -ms),
+        0 => pick("As in file".to_owned(), || "Wie in der Datei".to_owned()),
+        ms if ms > 0 => pick(format!("{ms} ms later"), || format!("{ms} ms später")),
+        ms => pick(format!("{} ms earlier", -ms), || {
+            format!("{} ms früher", -ms)
+        }),
     }
 }
 
 pub fn controller_lost(name: &str) -> String {
-    format!("Controller disconnected: {name}")
+    pick(format!("Controller disconnected: {name}"), || {
+        format!("Controller getrennt: {name}")
+    })
 }
 
 // Settings (design 08).
@@ -380,15 +457,107 @@ pub const THANKS_FOR_SINGING: &str = "Thanks for singing!";
 pub const SCORING_IS_OFF: &str = "Scoring is off";
 
 pub fn folder_songs(n: usize) -> String {
-    match n {
-        1 => "1 song".to_owned(),
-        n => format!("{n} songs"),
+    match (n, is_german()) {
+        (1, false) => "1 song".to_owned(),
+        (n, false) => format!("{n} songs"),
+        (1, true) => "1 Lied".to_owned(),
+        (n, true) => format!("{n} Lieder"),
     }
+}
+
+// Settings › Microphones, Profiles and the language (milestone 10b).
+pub const SECTION_MICS: &str = "Microphones";
+pub const SECTION_PROFILES: &str = "Profiles";
+pub const SENSITIVITY: &str = "Sensitivity: the mark is how loud you must sing";
+pub const NO_MICS_FOUND: &str = "No microphones found";
+pub const NO_MICS_HELP: &str = "Plug one in and it shows up here";
+pub const SWAP_MICS: &str = "Swap P1 and P2";
+pub const SWAP_MICS_HELP: &str = "Plug in more mics for P3 and P4";
+pub const MIC_DELAY_SETTING_HELP: &str = "Raise it if your trail lags behind the notes";
+pub const PROFILE: &str = "Profile";
+pub const NAME: &str = "Name";
+pub const RENAME: &str = "Rename";
+pub const PROFILE_PICTURE: &str = "Picture";
+pub const PROFILE_PICTURE_HELP: &str = "An animal, or one of your own";
+pub const PROFILE_LEVEL_HELP: &str = "Used whenever this singer sings";
+pub const DELETE_PROFILE: &str = "Delete profile";
+pub const DELETE_PROFILE_HELP: &str = "Its scores go too";
+pub const ASK_DELETE_PROFILE: &str = "Delete this profile and all its scores?";
+pub const NEW_PROFILE: &str = "New profile";
+pub const NEW_PROFILE_HELP: &str = "Profiles keep scores and difficulty";
+pub const OWN_PICTURES: &str = "Your own pictures";
+pub const OWN_PICTURES_HELP: &str = "Put images in this folder, then pick them above";
+pub const OPEN_FOLDER: &str = "Open folder";
+pub const LANGUAGE: &str = "Language";
+pub const ENGLISH: &str = "English";
+pub const GERMAN: &str = "Deutsch";
+pub const ANIMALS: [&str; 8] = [
+    "Cat", "Bear", "Bunny", "Bird", "Fox", "Panda", "Koala", "Frog",
+];
+pub const SAVE_TO_PROFILE: &str = "Save to a profile";
+pub const SAVE_GUEST_HELP: &str = "A name for the new profile";
+pub const GUEST_NOT_SAVED: &str = "Guest, not saved";
+
+/// "Save P2's score"
+pub fn save_guest(slot: usize) -> String {
+    pick(format!("Save {}'s score", player(slot)), || {
+        format!("Punkte von {} speichern", player(slot))
+    })
+}
+
+/// "1.5": German writes "1,5".
+fn decimal(value: f64) -> String {
+    format!("{value:.1}").replace('.', ",")
+}
+
+/// "P1 · USB Microphone"
+pub fn mic_title(slot: usize, name: &str) -> String {
+    format!("{} · {name}", player(slot))
+}
+
+/// "120 ms"
+pub fn millis(ms: i32) -> String {
+    format!("{ms} ms")
+}
+
+/// "12 gold · 3 silver · 0 bronze"
+pub fn star_counts([bronze, silver, gold]: [u32; 3]) -> String {
+    pick(
+        format!("{gold} gold · {silver} silver · {bronze} bronze"),
+        || format!("{gold} Gold · {silver} Silber · {bronze} Bronze"),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_word_on_screen_has_german() {
+        // Tests run with English; the table is checked directly.
+        assert_eq!(tr(RESUME), "Resume");
+        for en in [
+            RESUME,
+            SETTINGS,
+            SECTION_MICS,
+            SECTION_PROFILES,
+            ASK_DELETE_PROFILE,
+            SAVE_TO_PROFILE,
+            LANGUAGE,
+            NEXT_SONG,
+            WHO_SINGS,
+            SENSITIVITY,
+            NO_SONGS_HELP,
+            LOOKING_FOR_SONGS,
+        ] {
+            assert!(german::word(en).is_some(), "{en}");
+        }
+        for animal in ANIMALS {
+            assert!(german::word(animal).is_some(), "{animal}");
+        }
+        assert_eq!(german::word("Mika"), None);
+        assert_eq!(decimal(1.25), "1,2");
+    }
 
     #[test]
     fn winners_are_named() {

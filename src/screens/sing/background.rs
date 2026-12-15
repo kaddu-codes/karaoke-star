@@ -107,9 +107,9 @@ impl Background {
         self.mode = mode;
         self.notice = Some(
             match mode {
-                Mode::Video => strings::BACKGROUND_VIDEO,
-                Mode::Picture => strings::BACKGROUND_PICTURE,
-                Mode::Plain => strings::BACKGROUND_PLAIN,
+                Mode::Video => strings::tr(strings::BACKGROUND_VIDEO),
+                Mode::Picture => strings::tr(strings::BACKGROUND_PICTURE),
+                Mode::Plain => strings::tr(strings::BACKGROUND_PLAIN),
             }
             .to_owned(),
         );
@@ -146,7 +146,7 @@ impl Background {
                 self.notice = match &error {
                     VideoError::MissingCodec(codec) => Some(strings::missing_codec(codec)),
                     VideoError::NoVideo => None,
-                    VideoError::Other(_) => Some(strings::VIDEO_BROKEN.to_owned()),
+                    VideoError::Other(_) => Some(strings::tr(strings::VIDEO_BROKEN).to_owned()),
                 };
                 self.video_unplayable = true;
                 self.video = None;

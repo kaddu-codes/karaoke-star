@@ -12,21 +12,24 @@
 //! Up closes it. Time here is frame time: there is no song playing.
 //!
 //! Names, pictures, personal bests and the song record come from the game,
-//! which compares with the saved scores (`ResultsInfo`). Not yet: "Save to
-//! a profile" for guests.
+//! which compares with the saved scores (`ResultsInfo`). Guests with
+//! points are offered "Save to a profile": a name, and the game makes the
+//! profile with this score.
 
 use crate::gpu::draw::{DrawList, MarkerShape, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
-use crate::input::Action;
+use crate::input::{Action, Press};
 use crate::library::thumbs::Picture;
 use crate::scoring::highlights::Highlight;
 use crate::scoring::{self, Difficulty, POINTS_PER_STAR};
 use crate::screens::covers::Covers;
 use crate::screens::sing::{PlayerResult, Results};
 use crate::screens::sparkles::Sparkles;
+use crate::store::records::NameProblem;
 use crate::strings;
 use crate::theme::{Results as ResultsTheme, Rgba, Theme};
 use crate::ui::Rect;
+use crate::ui::name_dialog::{DialogEvent, NameDialog};
 use crate::ui::widgets::{self, ButtonKind};
 
 /// The design's timeline, in seconds from the screen appearing.
@@ -55,8 +58,20 @@ pub enum ResultsNext {
     ChangePlayers,
 }
 
+/// A guest's score is to be saved to a new profile: the player (as in
+/// `Results::players`) and the name. The game answers with
+/// `ResultsScreen::saved` or `ResultsScreen::name_problem`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveGuest {
+    pub player: usize,
+    /// 0 for P1.
+    pub slot: usize,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Button {
+    SaveGuest,
     ChangePlayers,
     SingAgain,
     NoteList,
@@ -82,6 +97,8 @@ pub struct PlayerInfo {
     /// `None`: the player's marker shape instead.
     pub picture: Option<Picture>,
     pub personal_best: bool,
+    /// A guest with points: it can be saved to a profile.
+    pub can_save: bool,
 }
 
 /// One player's card, laid out once.
@@ -93,7 +110,9 @@ struct Card {
     name: TextBlock,
     picture: Option<Picture>,
     highlight: Option<TextBlock>,
-    personal_best: Option<TextBlock>,
+    /// "New personal best" in gold, or "Guest, not saved".
+    personal_best: Option<(TextBlock, bool)>,
+    can_save: bool,
     /// Name, hits and points of each note list row.
     rows: [(TextBlock, TextBlock, TextBlock); 3],
     /// The score shown now and its text.
@@ -120,6 +139,13 @@ pub struct ResultsScreen {
     sub: Option<TextBlock>,
     buttons: Vec<TextBlock>,
     hide_list: TextBlock,
+    /// Naming a guest: which player.
+    dialog: Option<(usize, NameDialog)>,
+    from_keyboard: bool,
+    /// The last frame's size, for the dialog's keys.
+    area: (f32, f32),
+    /// A save asked for, until the game takes it.
+    save: Option<SaveGuest>,
 }
 
 impl ResultsScreen {
@@ -163,22 +189,22 @@ impl ResultsScreen {
             .map(|(n, _)| n.clone())
             .collect();
         let title = match (results.players.len(), winners.len()) {
-            _ if info.scoring_off => strings::THANKS_FOR_SINGING.to_owned(),
-            (0 | 1, _) if top == 0 => strings::NOTHING_HEARD.to_owned(),
-            (0 | 1, _) => strings::WELL_SUNG.to_owned(),
+            _ if info.scoring_off => strings::tr(strings::THANKS_FOR_SINGING).to_owned(),
+            (0 | 1, _) if top == 0 => strings::tr(strings::NOTHING_HEARD).to_owned(),
+            (0 | 1, _) => strings::tr(strings::WELL_SUNG).to_owned(),
             // Nobody scored.
-            (_, 0) => strings::NO_WINNER.to_owned(),
-            (n, w) if w == n && teams.is_none() => strings::A_DRAW.to_owned(),
+            (_, 0) => strings::tr(strings::NO_WINNER).to_owned(),
+            (n, w) if w == n && teams.is_none() => strings::tr(strings::A_DRAW).to_owned(),
             _ => strings::wins(&winners),
         };
         let margin = scoring::margin(&scores, teams);
         let won_by = (results.players.len() > 1 && margin > 0)
             .then(|| strings::won_by(&strings::points(margin), teams.is_some()));
         let sub = match (won_by, info.song_record) {
-            _ if info.scoring_off => Some(strings::SCORING_IS_OFF.to_owned()),
+            _ if info.scoring_off => Some(strings::tr(strings::SCORING_IS_OFF).to_owned()),
             (Some(by), true) => Some(strings::with_record(&by)),
             (Some(by), false) => Some(by),
-            (None, true) => Some(strings::NEW_SONG_RECORD.to_owned()),
+            (None, true) => Some(strings::tr(strings::NEW_SONG_RECORD).to_owned()),
             (None, false) => None,
         };
 
@@ -190,7 +216,9 @@ impl ResultsScreen {
             .zip(names.iter().zip(infos))
             .map(|((result, won), (name, info))| layout_card(text, r, result, won, name, info))
             .collect();
+        let can_save = !info.scoring_off && infos_can_save(&info);
         let shown: Vec<Button> = [
+            Button::SaveGuest,
             Button::ChangePlayers,
             Button::SingAgain,
             Button::NoteList,
@@ -198,24 +226,31 @@ impl ResultsScreen {
         ]
         .into_iter()
         .filter(|b| *b != Button::ChangePlayers || info.can_change_players)
+        .filter(|b| *b != Button::SaveGuest || can_save)
         .filter(|b| *b != Button::NoteList || !info.scoring_off)
         .collect();
         let buttons = shown
             .iter()
             .map(|b| match b {
-                Button::ChangePlayers => button(text, r, strings::CHANGE_PLAYERS, false),
-                Button::SingAgain => button(text, r, strings::SING_AGAIN, false),
-                Button::NoteList => button(text, r, strings::SHOW_NOTE_LIST, false),
-                Button::NextSong => button(text, r, strings::NEXT_SONG, true),
+                Button::SaveGuest => button(text, r, strings::tr(strings::SAVE_TO_PROFILE), false),
+                Button::ChangePlayers => {
+                    button(text, r, strings::tr(strings::CHANGE_PLAYERS), false)
+                }
+                Button::SingAgain => button(text, r, strings::tr(strings::SING_AGAIN), false),
+                Button::NoteList => button(text, r, strings::tr(strings::SHOW_NOTE_LIST), false),
+                Button::NextSong => button(text, r, strings::tr(strings::NEXT_SONG), true),
             })
             .collect();
         ResultsScreen {
-            waiting: text.layout(strings::WINNER_IS, style(r.title_size, r.title_weight)),
+            waiting: text.layout(
+                strings::tr(strings::WINNER_IS),
+                style(r.title_size, r.title_weight),
+            ),
             title: text.layout(&title, style(r.title_size, r.title_weight)),
             title_small: text.layout(&title, style(r.title_small, r.title_weight)),
             sub: sub.map(|s| text.layout(&s, style(r.sub_size, r.sub_weight))),
             buttons,
-            hide_list: button(text, r, strings::HIDE_NOTE_LIST, false),
+            hide_list: button(text, r, strings::tr(strings::HIDE_NOTE_LIST), false),
             cards,
             top,
             // Without scores there is nothing to count: straight to the end.
@@ -228,7 +263,49 @@ impl ResultsScreen {
             sparkles: Sparkles::default(),
             crown_sparked: false,
             theme,
+            dialog: None,
+            from_keyboard: false,
+            area: (1280.0, 720.0),
+            save: None,
         }
+    }
+
+    /// The save the player asked for, once.
+    pub fn take_save(&mut self) -> Option<SaveGuest> {
+        self.save.take()
+    }
+
+    /// The name won't do: the dialog says why.
+    pub fn name_problem(&mut self, problem: NameProblem) {
+        if let Some((_, dialog)) = &mut self.dialog {
+            dialog.set_problem(problem);
+        }
+    }
+
+    /// Saved: the card shows the new name and picture.
+    pub fn saved(&mut self, player: usize, name: &str, picture: Picture, text: &mut Text) {
+        self.dialog = None;
+        let r = &self.theme.results;
+        if let Some(card) = self.cards.get_mut(player) {
+            card.name = text.layout(name, TextStyle::new(r.name_size, r.name_weight));
+            card.picture = Some(picture);
+            card.personal_best = None;
+            card.can_save = false;
+        }
+        if !self.cards.iter().any(|c| c.can_save)
+            && let Some(i) = self
+                .buttons_shown
+                .iter()
+                .position(|b| *b == Button::SaveGuest)
+        {
+            self.buttons_shown.remove(i);
+            self.buttons.remove(i);
+            self.focus = self.focus.min(self.buttons_shown.len() - 1);
+        }
+    }
+
+    pub fn has_dialog(&self) -> bool {
+        self.dialog.is_some()
     }
 
     pub fn is_animating(&self) -> bool {
@@ -237,11 +314,29 @@ impl ResultsScreen {
             || (self.list_amount - f64::from(u8::from(self.list_open))).abs() > 0.0
     }
 
-    pub fn update(&mut self, actions: &[Action], dt: f64) -> ResultsNext {
+    /// `typed`: text from a real keyboard, for the name dialog.
+    pub fn update(
+        &mut self,
+        presses: &[Press],
+        (typed, from_keyboard): (&str, bool),
+        dt: f64,
+    ) -> ResultsNext {
         // A long frame (the window was moved) shouldn't skip the show.
         self.t += dt.min(0.1);
-        for &action in actions {
-            let next = self.handle(action);
+        self.from_keyboard = from_keyboard;
+        if let Some((_, dialog)) = &mut self.dialog {
+            dialog.typed(typed);
+        }
+        for press in presses {
+            if self.dialog.is_some() {
+                self.on_dialog(press.action);
+                continue;
+            }
+            // Held buttons don't repeat here.
+            if press.repeat {
+                continue;
+            }
+            let next = self.handle(press.action);
             if next != ResultsNext::Stay {
                 return next;
             }
@@ -251,6 +346,25 @@ impl ResultsScreen {
         self.list_amount += (target - self.list_amount).clamp(-step, step);
         self.sparkles.update(dt);
         ResultsNext::Stay
+    }
+
+    fn on_dialog(&mut self, action: Action) {
+        let area = self.area;
+        let Some((player, dialog)) = &mut self.dialog else {
+            return;
+        };
+        match dialog.handle(action, self.from_keyboard, &self.theme, area) {
+            DialogEvent::Stay => {}
+            DialogEvent::Cancel => self.dialog = None,
+            DialogEvent::Done(name) => {
+                let slot = self.cards.get(*player).map_or(0, |c| c.result.slot);
+                self.save = Some(SaveGuest {
+                    player: *player,
+                    slot,
+                    name,
+                })
+            }
+        }
     }
 
     fn handle(&mut self, action: Action) -> ResultsNext {
@@ -274,6 +388,14 @@ impl ResultsScreen {
             }
             Action::Back => return ResultsNext::NextSong,
             Action::Confirm => match self.buttons_shown[self.focus] {
+                Button::SaveGuest => {
+                    if let Some(player) = self.cards.iter().position(|c| c.can_save) {
+                        let title = strings::save_guest(self.cards[player].result.slot);
+                        let dialog =
+                            NameDialog::new(&title, strings::tr(strings::SAVE_GUEST_HELP), "");
+                        self.dialog = Some((player, dialog));
+                    }
+                }
                 Button::ChangePlayers => return ResultsNext::ChangePlayers,
                 Button::SingAgain => return ResultsNext::SingAgain,
                 Button::NoteList => self.list_open = !self.list_open,
@@ -401,6 +523,11 @@ impl ResultsScreen {
         }
 
         self.draw_footer(list, text);
+        self.area = (list.width, list.height);
+        let area = self.area;
+        if let Some((_, dialog)) = &mut self.dialog {
+            dialog.draw(list, text, &self.theme, area);
+        }
     }
 
     fn draw_footer(&self, list: &mut DrawList, text: &mut Text) {
@@ -477,7 +604,7 @@ fn draw_card(
     let high_y = stars_y + r.star_size + r.highlight_top;
     let high_h = card.highlight.as_ref().map_or(0.0, |h| h.height);
     let best_y = high_y + high_h;
-    let best_h = card.personal_best.as_ref().map_or(0.0, |h| h.height);
+    let best_h = card.personal_best.as_ref().map_or(0.0, |(h, _)| h.height);
     let body_bottom = best_y + best_h + r.card_bottom;
     let list_h = (3.0 * r.row_height + 2.0 * r.list_top) * open;
 
@@ -618,8 +745,13 @@ fn draw_card(
     if landed && let Some(high) = &card.highlight {
         centred(list, text, high, high_y, dim(ui.text));
     }
-    if landed && let Some(best) = &card.personal_best {
-        centred(list, text, best, best_y, dim(theme.notes.gold));
+    if landed && let Some((best, gold)) = &card.personal_best {
+        let ink = if *gold {
+            theme.notes.gold
+        } else {
+            ui.text_soft
+        };
+        centred(list, text, best, best_y, dim(ink));
     }
 
     // The note list, folding down from the card.
@@ -648,6 +780,10 @@ fn draw_card(
     }
 }
 
+fn infos_can_save(info: &ResultsInfo) -> bool {
+    info.players.iter().any(|p| p.can_save)
+}
+
 /// A player's card with its text laid out.
 fn layout_card(
     text: &mut Text,
@@ -673,15 +809,20 @@ fn layout_card(
         )
     };
     let rows = [
-        row(strings::NOTES, o.notes_hit, o.notes_total, o.note_points),
         row(
-            strings::GOLDEN_NOTES,
+            strings::tr(strings::NOTES),
+            o.notes_hit,
+            o.notes_total,
+            o.note_points,
+        ),
+        row(
+            strings::tr(strings::GOLDEN_NOTES),
             o.golden_hit,
             o.golden_total,
             o.golden_points,
         ),
         row(
-            strings::PERFECT_LINES,
+            strings::tr(strings::PERFECT_LINES),
             o.lines_perfect,
             o.lines_total,
             o.line_points,
@@ -698,12 +839,18 @@ fn layout_card(
         ),
         name: text.layout(name, style(r.name_size, r.name_weight)),
         picture: info.picture,
-        personal_best: info.personal_best.then(|| {
-            text.layout(
-                strings::PERSONAL_BEST,
-                style(r.highlight_size * 0.88, r.highlight_weight),
+        personal_best: match (info.personal_best, info.can_save) {
+            (true, _) => Some(strings::tr(strings::PERSONAL_BEST)),
+            (false, true) => Some(strings::tr(strings::GUEST_NOT_SAVED)),
+            (false, false) => None,
+        }
+        .map(|note| {
+            (
+                text.layout(note, style(r.highlight_size * 0.88, r.highlight_weight)),
+                info.personal_best,
             )
         }),
+        can_save: info.can_save,
         highlight: result.highlight.map(|h| {
             text.layout(
                 &highlight_text(h),
@@ -728,19 +875,19 @@ fn button(text: &mut Text, r: &ResultsTheme, label: &str, primary: bool) -> Text
 
 fn difficulty_name(difficulty: Difficulty) -> &'static str {
     match difficulty {
-        Difficulty::Easy => strings::DIFFICULTY_EASY,
-        Difficulty::Medium => strings::DIFFICULTY_MEDIUM,
-        Difficulty::Hard => strings::DIFFICULTY_HARD,
+        Difficulty::Easy => strings::tr(strings::DIFFICULTY_EASY),
+        Difficulty::Medium => strings::tr(strings::DIFFICULTY_MEDIUM),
+        Difficulty::Hard => strings::tr(strings::DIFFICULTY_HARD),
     }
 }
 
 fn highlight_text(highlight: Highlight) -> String {
     match highlight {
-        Highlight::AllGolden => strings::ALL_GOLDEN.to_owned(),
+        Highlight::AllGolden => strings::tr(strings::ALL_GOLDEN).to_owned(),
         Highlight::Streak(n) => strings::streak(n),
         Highlight::BestLine(f) => strings::best_line((f * 100.0).round() as u32),
         Highlight::LongNote(s) => strings::long_note(s),
-        Highlight::StrongFinish => strings::STRONG_FINISH.to_owned(),
+        Highlight::StrongFinish => strings::tr(strings::STRONG_FINISH).to_owned(),
         Highlight::MostImproved(up) => strings::improved(&strings::points(up)),
     }
 }
@@ -792,6 +939,65 @@ mod tests {
         assert!(star_pop(1.0, 0.5) > 1.3);
         assert_eq!(star_pop(1.0, 1.0), 1.0);
         assert_eq!(star_pop(1.5, 0.5), 1.0);
+    }
+
+    #[test]
+    fn a_guest_is_saved_to_a_profile() {
+        let mut text = Text::built_in_only();
+        let player = |slot, total| PlayerResult {
+            slot,
+            voice: 0,
+            difficulty: Difficulty::Medium,
+            outcome: scoring::Outcome {
+                total,
+                ..scoring::Outcome::default()
+            },
+            earned: Vec::new(),
+            highlight: None,
+        };
+        let results = Results {
+            players: vec![player(0, 5000), player(1, 6000)],
+            teams: None,
+        };
+        let info = ResultsInfo {
+            players: vec![
+                PlayerInfo {
+                    name: "Mika".to_owned(),
+                    ..PlayerInfo::default()
+                },
+                PlayerInfo {
+                    name: "Guest".to_owned(),
+                    can_save: true,
+                    ..PlayerInfo::default()
+                },
+            ],
+            ..ResultsInfo::default()
+        };
+        let mut s = ResultsScreen::new(Theme::clean(), results, info, &mut text);
+        assert_eq!(s.buttons_shown[0], Button::SaveGuest);
+        let press = |action| Press {
+            action,
+            repeat: false,
+        };
+        s.t = SETTLED;
+        s.focus = 0;
+        s.update(&[press(Action::Confirm)], ("", false), 0.0);
+        assert!(s.has_dialog());
+        s.update(&[press(Action::Confirm)], ("Lena", true), 0.0);
+        let save = s.take_save();
+        assert_eq!(
+            save,
+            Some(SaveGuest {
+                player: 1,
+                slot: 1,
+                name: "Lena".to_owned()
+            })
+        );
+        s.saved(1, "Lena", Picture::Avatar(2), &mut text);
+        assert!(!s.has_dialog());
+        assert!(!s.buttons_shown.contains(&Button::SaveGuest));
+        // Focus moves to the button that took its place.
+        assert_eq!(s.buttons_shown[s.focus], Button::SingAgain);
     }
 
     #[test]

@@ -64,7 +64,7 @@ src/
   play.rs            the `play` command: a song's audio and the clock, for testing
   sing.rs            the `sing` command: one song and its results, mics and levels from the command line
   mics.rs            the `mics` command: lists the mics and shows what each one hears
-  strings.rs         all interface text, so it can be translated
+  strings.rs         all interface text in English; strings/german.rs has the German
   testsong.rs        the generated test song (`make-test-song`)
   results_demo.rs    the `results-demo` command: the results screen with made-up scores
   widgets_demo.rs    the `widgets` command: a test screen for controllers and the shared widgets
@@ -77,7 +77,7 @@ src/
   audio/             output mixer, microphone capture, pitch workers
   gpu/               device, pipelines, texture atlas, text, particles
   input/             actions, hold to repeat, the stick, controller glyphs
-  ui/                focus navigation; shared widgets: button, segmented control, slider, switch, side navigation, settings row, hint bar
+  ui/                focus navigation; shared widgets: button, segmented control, slider, switch, side navigation, settings row, hint bar, the name dialog
   screens/           start, songs, players, sing, pause, results, settings
   library/           folder scan, cache, cover thumbnails
   store/             database, settings file, profiles and scores in memory, the store thread
@@ -271,7 +271,7 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 - The last line-up is preselected. Difficulty comes from the profile.
 - Default duet parts: two players take parts 1 and 2. With three or four, P1 and P2 take part 1, the others part 2. Hide the part row for normal songs. In a duet, each part that someone sings gets a lane.
 - Mics open when a song is picked, so the level bars move here. A mic sitting out stays open for the next song, ignored.
-- Y names a new singer for the focused card: a dialog with an on-screen keyboard (A types, B deletes or closes, X space, Menu done; on a real keyboard Enter is done and Esc cancels). Names are unique, ignoring case. A new profile gets the next built-in picture (eight animals) and Medium. Changing a profile's difficulty here keeps it. Renaming, own pictures and deleting are in Settings (milestone 10b).
+- Y names a new singer for the focused card: a dialog with an on-screen keyboard (A types, B deletes or closes, X space, Menu done; on a real keyboard Enter is done and Esc cancels). Names are unique, ignoring case. A new profile gets the next built-in picture (eight animals) and Medium. Changing a profile's difficulty here keeps it. Renaming, own pictures and deleting are in Settings › Profiles.
 
 ### Singing (`05`)
 
@@ -320,7 +320,7 @@ Any controller can pause, with Pause or Back. Resume, Restart song, Change playe
 
 Cards show the singer's name and picture, and "New personal best" when it is one (the first time on a song isn't). The line under the title says when someone set a new record for the song. The `sing` command has no profiles: its cards show "Player 1" and the marker shape, and "Change players" is left out. A player alone gets "Well sung!", or "No singing was heard" at 0 points; alone, the crown comes with a personal best. `karaoke-star results-demo [1-4]` shows the screen with made-up scores, for trying it without singing.
 
-Confirm during the count skips to the crown. "Show note list" folds a panel down from all cards with notes, golden notes and perfect lines, each with hits and points. Guests are offered "Save to a profile" (milestone 10b, with the profiles in Settings). The winner wears the crown in Players and Singing until someone else wins or the app closes. With scoring off, "Thanks for singing!" and the names, without scores, stars or crown.
+Confirm during the count skips to the crown. "Show note list" folds a panel down from all cards with notes, golden notes and perfect lines, each with hits and points. A guest's card says "Guest, not saved". Guests with points are offered "Save to a profile": the name dialog makes a new profile with that score, and it takes the guest's place for "Sing again". The winner wears the crown in Players and Singing until someone else wins or the app closes. With scoring off, "Thanks for singing!" and the names, without scores, stars or crown.
 
 ### Settings (`08`)
 
@@ -329,12 +329,12 @@ Changes apply at once. Each section has its own reset. Look and Video show a liv
 - **Look:** theme, sparkles (full, subtle: a third of them, off), text and bar size (Large: lyrics, names and note bars 1.25 times, the theme's `large_scale`), syllables on notes
 - **Video:** background, dimming, fullscreen (F11 anywhere), monitor. The monitor applies to fullscreen; a window is placed on it only where the desktop allows (X11, not Wayland)
 - **Sound:** output (System, or a named one; an unplugged one stays on the list and plays on the system's), music, original singer, preview on/off and volume
-- **Microphones** (milestone 10b): level and sensitivity per mic, swap, delay
+- **Microphones:** the mics are open while this section shows. Per mic, P1 first: its name, a level meter in the player's colour (-60 dB to 0 dB) with a mark for how loud a voice must be, and a sensitivity slider (60% is the pitch detector's -40 dB; each 20% more hears 10 dB quieter). Sensitivity is kept by mic name. "Swap P1 and P2" swaps the first two mics everywhere. Mic delay 0–300 ms in 5 ms steps, default 120
 - **Singing:** scoring, scroll speed, difficulty for guests. Scoring off: no live scores, nothing saved, and the results show "Thanks for singing!" with names only
-- **Library and controls:** song folders (each with its song count and Remove), "Add a song folder" (opens the system's folder window, used with the mouse; SDL's folder dialog), "Look for new songs", controller symbols, swap A and B. Language (English, German) comes in 10b. Changed folders are scanned again when the screen closes
-- **Profiles** (milestone 10b): name, picture (built-in, or a picture from `~/.local/share/karaoke-star/pictures/`, with a button that opens that folder in the system's file browser), difficulty, star counts, delete with confirmation
+- **Library and controls:** song folders (each with its song count and Remove), "Add a song folder" (opens the system's folder window, used with the mouse; SDL's folder dialog), "Look for new songs", controller symbols, swap A and B, language (English, Deutsch: applies at once; its reset keeps the language). Changed folders are scanned again when the screen closes
+- **Profiles:** settings rows rather than the design's chip list and editor card, so it works like every other section with a controller. Profile (Left and Right go through them; the help shows its stars: whole stars of its best on each song, gold for Hard, silver for Medium, bronze for Easy), Name (Rename: the name dialog), Picture (the eight animals, then the files in `~/.local/share/karaoke-star/pictures/`), difficulty, "Delete profile" (asks "Delete this profile and all its scores?", Cancel or Delete), "New profile", and "Your own pictures" (Open folder: shows the folder in the system's file browser with `xdg-open`, making it first). The chosen profile's picture is shown beside the rows. No reset.
 
-Put all interface text in one place from the start, so German can be added.
+All interface text is in `strings.rs`, in English; `strings::tr` gives the German (`strings/german.rs`, looked up by the English text) when German is chosen, and sentence-building functions check the language themselves. The developer screens (`widgets`, the results demo) stay English.
 
 ## 9. Library and search
 
@@ -361,9 +361,9 @@ songs(hash, path, title, artist, ..., file_size, file_mtime)
 song_overrides(song_hash, lyric_offset_ms)
 ```
 
-Use `PRAGMA user_version` for migrations. Deleting a profile deletes its performances. Write a score before the results screen appears, so it can't get lost. Aborted songs are not saved, and neither are guests' scores or 0 points (a silent mic). `lineup(slot, seat)` keeps the last line-up; a built-in picture is stored as `builtin:<n>`.
+Use `PRAGMA user_version` for migrations. Deleting a profile deletes its performances. Write a score before the results screen appears, so it can't get lost. Aborted songs are not saved, and neither are guests' scores or 0 points (a silent mic). `lineup(slot, seat)` keeps the last line-up; a built-in picture is stored as `builtin:<n>`, an own picture as `file:<path>`.
 
-`settings.toml` has a section per settings page (`[look]`, `[video]`, `[sound]`, `[singing]`, `[controls]`) next to `song_folders`. Every key has a default, so missing keys and older files load; dimming and syllables left out follow the theme. The file is written next to itself and renamed, by the store thread.
+`settings.toml` has a section per settings page (`[look]`, `[video]`, `[sound]`, `[singing]`, `[controls]` with the language, `[mics]` with `delay_ms`, `swap` and `[mics.sensitivity]` by mic name) next to `song_folders`. Every key has a default, so missing keys and older files load; dimming and syllables left out follow the theme. The file is written next to itself and renamed, by the store thread.
 
 Profiles, scores and lyric timing are read once at start (by the library thread, before the songs) and kept in memory. Changes are sent to a store thread that writes them, so the main thread never waits on the disk; it finishes what was sent before the app closes. The database runs in WAL mode, as two threads open it.
 

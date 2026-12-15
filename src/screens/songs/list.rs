@@ -20,10 +20,10 @@ pub const FILTERS: [Filter; 4] = [Filter::All, Filter::Duets, Filter::Video, Fil
 impl Filter {
     pub fn label(self) -> &'static str {
         match self {
-            Filter::All => strings::FILTER_ALL,
-            Filter::Duets => strings::FILTER_DUETS,
-            Filter::Video => strings::FILTER_VIDEO,
-            Filter::Fresh => strings::FILTER_FRESH,
+            Filter::All => strings::tr(strings::FILTER_ALL),
+            Filter::Duets => strings::tr(strings::FILTER_DUETS),
+            Filter::Video => strings::tr(strings::FILTER_VIDEO),
+            Filter::Fresh => strings::tr(strings::FILTER_FRESH),
         }
     }
 
@@ -87,9 +87,9 @@ impl Heading {
     pub fn label(self) -> String {
         match self {
             Heading::Letter(section) => section.label(),
-            Heading::Match(MatchGroup::Title) => strings::GROUP_TITLE.to_owned(),
-            Heading::Match(MatchGroup::Artist) => strings::GROUP_ARTIST.to_owned(),
-            Heading::Match(MatchGroup::Other) => strings::GROUP_OTHER.to_owned(),
+            Heading::Match(MatchGroup::Title) => strings::tr(strings::GROUP_TITLE).to_owned(),
+            Heading::Match(MatchGroup::Artist) => strings::tr(strings::GROUP_ARTIST).to_owned(),
+            Heading::Match(MatchGroup::Other) => strings::tr(strings::GROUP_OTHER).to_owned(),
         }
     }
 }

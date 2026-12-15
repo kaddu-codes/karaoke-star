@@ -498,6 +498,17 @@ pub struct Widgets {
     pub preview_radius: f32,
     pub preview_outline: f32,
     pub preview_label_gap: f32,
+    /// Microphones: the level meter under a mic's name, and the mark
+    /// for how loud a voice must be.
+    pub meter_width: f32,
+    pub meter_height: f32,
+    pub meter_gap: f32,
+    pub meter_track: Rgba,
+    pub meter_mark: Rgba,
+    pub meter_mark_width: f32,
+    /// Profiles: the chosen profile's picture, right of the rows.
+    pub portrait_size: f32,
+    pub portrait_radius: f32,
     pub title_size: f32,
     pub title_weight: u16,
     pub heading_size: f32,

@@ -16,11 +16,11 @@ use sdl3::keyboard::Keycode;
 use tracing::{info, warn};
 
 use crate::app;
-use crate::audio::mic::{self, Mic};
+use crate::audio::mic::{self, Mic, MicInfo};
 use crate::audio::{self, Playback, Role, TrackFile};
 use crate::gpu::draw::DrawList;
 use crate::gpu::text::Text;
-use crate::input::{Device, Input, Press, actions};
+use crate::input::{Device, Input, Press};
 use crate::library::files::{Lookup, find_file};
 use crate::library::thumbs::{Picture, Thumbs};
 use crate::library::{self, LibraryEvent, LibrarySong};
@@ -39,7 +39,7 @@ use crate::song::identity::identity;
 use crate::song::{self, Song};
 use crate::store::Paths;
 use crate::store::records::{self, Performance, Records, Seat};
-use crate::store::settings::{Settings, ThemeName, volume};
+use crate::store::settings::{self, Settings, ThemeName, volume};
 use crate::store::writer::{self, Write, Writer};
 use crate::strings;
 use crate::theme::{Rgba, Theme};
@@ -132,6 +132,11 @@ struct Session {
     seats: [Option<Seat>; 4],
     /// Mics sitting out, kept open.
     benched: Vec<(usize, Mic)>,
+    /// `~/.local/share/karaoke-star/pictures/`, for own profile pictures.
+    pictures: Option<PathBuf>,
+    /// The last results' guest performances, by player, for "Save to a
+    /// profile".
+    unsaved: Vec<Option<Performance>>,
     /// `sing`: leave after the results, and no players screen.
     one_song: bool,
     /// As in use now; `saved` as last written to `settings.toml`.
@@ -170,6 +175,7 @@ impl Session {
             original_singer: s.sound.original_singer,
             lyric_offset_ms: offset,
             can_change_players: !self.one_song,
+            mic_delay_s: f64::from(s.mics.delay_ms) / 1000.0,
         }
     }
 
@@ -239,6 +245,7 @@ pub fn run(start: Start) -> Result<()> {
         .as_ref()
         .map(|p| Settings::load(&p.settings))
         .unwrap_or_default();
+    strings::set_language(settings.controls.language);
     let theme = theme_for(&settings);
     let family = theme.font.clone();
     let fonts = std::thread::Builder::new()
@@ -295,6 +302,8 @@ pub fn run(start: Start) -> Result<()> {
         singers: Vec::new(),
         seats: [None; 4],
         benched: Vec::new(),
+        pictures: paths.as_ref().map(|p| p.pictures.clone()),
+        unsaved: Vec::new(),
         one_song: one_song.is_some(),
         saved: settings.clone(),
         settings,
@@ -340,7 +349,7 @@ pub fn run(start: Start) -> Result<()> {
                         .as_ref()
                         .is_some_and(|p| p.volume < preview_volume(&session))
             }
-            Showing::Settings(_) => covers.is_loading(),
+            Showing::Settings(s) => s.is_animating() || covers.is_loading(),
             Showing::Players(p) => p.is_animating() || covers.is_loading(),
             Showing::Singing(s) => s.is_animating(),
             Showing::Results(r, _) => r.is_animating() || covers.is_loading(),
@@ -375,7 +384,7 @@ pub fn run(start: Start) -> Result<()> {
                         session.theme.clone(),
                         changed,
                         facts(&audio, &app, &session, &songs),
-                        songs.selected_cover(),
+                        (songs.selected_cover(), session.pictures.clone()),
                     );
                 }
                 session.save_settings();
@@ -435,7 +444,6 @@ pub fn run(start: Start) -> Result<()> {
         let now = Instant::now();
         let dt = (now - last_frame).as_secs_f64();
         last_frame = now;
-        let pressed = actions(&presses);
         let changed_from = std::mem::discriminant(&screen);
         screen = match screen {
             Showing::Songs => match songs.update(&presses, &typed, dt) {
@@ -452,7 +460,7 @@ pub fn run(start: Start) -> Result<()> {
                         session.theme.clone(),
                         session.settings.clone(),
                         facts(&audio, &app, &session, &songs),
-                        songs.selected_cover(),
+                        (songs.selected_cover(), session.pictures.clone()),
                     )))
                 }
                 SongsNext::Sing(song) => {
@@ -473,7 +481,13 @@ pub fn run(start: Start) -> Result<()> {
                 }
             },
             Showing::Settings(mut settings) => {
-                let next = settings.update(&presses);
+                let from_keyboard = matches!(input.last_device(), Device::Keyboard);
+                let next = settings.update(
+                    &presses,
+                    (&typed, from_keyboard),
+                    &mut session.records,
+                    &session.writer,
+                );
                 let wanted = settings.settings().clone();
                 apply_settings(
                     &mut session,
@@ -481,6 +495,14 @@ pub fn run(start: Start) -> Result<()> {
                     (&mut app, &mut input),
                     (&mut songs, &mut settings),
                 );
+                match settings.mic_request() {
+                    Some(true) => {
+                        settings.set_mics(Vec::new());
+                        settings.set_mics(open_mics(&audio, &session));
+                    }
+                    Some(false) => settings.set_mics(Vec::new()),
+                    None => {}
+                }
                 let rescan = |session: &Session, songs: &mut SongsScreen| {
                     songs.set_folders(folder_names(&session.settings));
                     songs.set_loading();
@@ -493,7 +515,15 @@ pub fn run(start: Start) -> Result<()> {
                 };
                 match next {
                     SettingsNext::Stay => Showing::Settings(settings),
+                    SettingsNext::OpenPictures => {
+                        if let Some(folder) = &session.pictures {
+                            open_folder(folder.clone());
+                        }
+                        Showing::Settings(settings)
+                    }
                     SettingsNext::Close => {
+                        // Names and pictures may have changed.
+                        songs.set_bests(session.records.song_bests());
                         session.save_settings();
                         if session.settings.song_folders != folders_when_opened {
                             library = rescan(&session, &mut songs);
@@ -574,24 +604,32 @@ pub fn run(start: Start) -> Result<()> {
                     }
                 }
             }
-            Showing::Results(mut results, mics) => match results.update(&pressed, dt) {
-                ResultsNext::Stay => Showing::Results(results, mics),
-                ResultsNext::NextSong if session.one_song => break,
-                // The mics close; the next song opens them again.
-                ResultsNext::NextSong => Showing::Songs,
-                ResultsNext::ChangePlayers => players_screen(&session, mics),
-                ResultsNext::SingAgain => {
-                    let (setups, benched) = sing_again(&session.singers, mics);
-                    session.benched = benched;
-                    start_singing(&audio, &mut session, setups, &mut text)?
+            Showing::Results(mut results, mics) => {
+                let from_keyboard = matches!(input.last_device(), Device::Keyboard);
+                let next = results.update(&presses, (&typed, from_keyboard), dt);
+                if let Some(save) = results.take_save() {
+                    save_guest(&mut session, &mut results, save, &mut text);
+                    songs.set_bests(session.records.song_bests());
                 }
-            },
+                match next {
+                    ResultsNext::Stay => Showing::Results(results, mics),
+                    ResultsNext::NextSong if session.one_song => break,
+                    // The mics close; the next song opens them again.
+                    ResultsNext::NextSong => Showing::Songs,
+                    ResultsNext::ChangePlayers => players_screen(&session, mics),
+                    ResultsNext::SingAgain => {
+                        let (setups, benched) = sing_again(&session.singers, mics);
+                        session.benched = benched;
+                        start_singing(&audio, &mut session, setups, &mut text)?
+                    }
+                }
+            }
         };
         redraw |= std::mem::discriminant(&screen) != changed_from;
 
         let animating = match &screen {
             Showing::Songs => songs.is_animating() || covers.is_loading(),
-            Showing::Settings(_) => covers.is_loading(),
+            Showing::Settings(s) => s.is_animating() || covers.is_loading(),
             Showing::Players(p) => p.is_animating() || covers.is_loading(),
             Showing::Singing(s) => s.is_animating(),
             Showing::Results(r, _) => r.is_animating() || covers.is_loading(),
@@ -655,6 +693,30 @@ fn facts(
         folder_songs: songs.folder_counts(&session.settings.song_folders),
         theme_dimming: session.theme.defaults.video_dim,
         theme_syllables: session.theme.defaults.syllables_on_notes,
+        mics: Vec::new(),
+        people: crate::screens::settings::people(&session.records),
+        person: 0,
+        pictures: Vec::new(),
+    }
+}
+
+/// Shows a folder in the system's file browser, made first if missing.
+/// On a worker thread: `xdg-open` may take a moment (rule 4).
+fn open_folder(folder: PathBuf) {
+    let spawned = std::thread::Builder::new()
+        .name("open folder".into())
+        .spawn(move || {
+            if let Err(error) = std::fs::create_dir_all(&folder) {
+                warn!("could not make {}: {error}", folder.display());
+            }
+            match std::process::Command::new("xdg-open").arg(&folder).status() {
+                Ok(status) if status.success() => {}
+                Ok(status) => warn!("xdg-open {}: {status}", folder.display()),
+                Err(error) => warn!("could not run xdg-open: {error}"),
+            }
+        });
+    if let Err(error) = spawned {
+        warn!("could not open the folder: {error}");
     }
 }
 
@@ -669,9 +731,15 @@ fn apply_settings(
         return;
     }
     let old = std::mem::replace(&mut session.settings, new.clone());
-    if old.look.theme != new.look.theme {
+    let new_language = old.controls.language != new.controls.language;
+    if new_language {
+        info!("language: {:?}", new.controls.language);
+        strings::set_language(new.controls.language);
+    }
+    if old.look.theme != new.look.theme || new_language {
         info!("theme: {:?}", new.look.theme);
         session.theme = theme_for(new);
+        // Laid out again: in the new look, or in the new language.
         songs.set_theme(session.theme.clone());
         screen.set_theme(session.theme.clone());
     }
@@ -765,11 +833,13 @@ fn players_screen(session: &Session, mics: Vec<(usize, Mic)>) -> Showing {
 /// at most four, in slots 0 to 3.
 fn open_mics(audio: &sdl3::AudioSubsystem, session: &Session) -> Vec<(usize, Mic)> {
     let mut mics = Vec::new();
-    for info in chosen(&mic::list(audio), &session.mic_choice)
-        .into_iter()
-        .take(4)
-    {
-        match Mic::open(audio, &info, session.origin) {
+    let mut found = chosen(&mic::list(audio), &session.mic_choice);
+    // Settings › Microphones › "Swap P1 and P2".
+    if session.settings.mics.swap && found.len() >= 2 {
+        found.swap(0, 1);
+    }
+    for info in found.into_iter().take(4) {
+        match open_mic(audio, &info, session) {
             Ok(opened) => {
                 info!("P{}: {}", mics.len() + 1, info.name);
                 mics.push((mics.len(), opened));
@@ -781,6 +851,14 @@ fn open_mics(audio: &sdl3::AudioSubsystem, session: &Session) -> Vec<(usize, Mic
         info!("no microphones: notes and lyrics only");
     }
     mics
+}
+
+/// Opens a mic at its own sensitivity (Settings › Microphones).
+fn open_mic(audio: &sdl3::AudioSubsystem, info: &MicInfo, session: &Session) -> Result<Mic> {
+    let opened = Mic::open(audio, info, session.origin)?;
+    let sensitivity = session.settings.mics.sensitivity_of(&info.name);
+    opened.set_min_level(settings::min_level(sensitivity));
+    Ok(opened)
 }
 
 /// "Sing again": the same singers on the same mics. Mics without a singer
@@ -873,6 +951,7 @@ fn finish_song(session: &mut Session, mut results: Results, text: &mut Text) -> 
             personal_best: vec![false; results.players.len()],
             song_record: false,
             performances: Vec::new(),
+            guests: vec![None; results.players.len()],
         }
     };
     if scoring {
@@ -881,6 +960,7 @@ fn finish_song(session: &mut Session, mut results: Results, text: &mut Text) -> 
     for p in &results.players {
         info!("P{}: {} points", p.slot + 1, p.outcome.total);
     }
+    session.unsaved = judged.guests.clone();
     for performance in judged.performances {
         session.writer.send(Write::Performance(performance.clone()));
         session.records.performances.push(performance);
@@ -889,7 +969,8 @@ fn finish_song(session: &mut Session, mut results: Results, text: &mut Text) -> 
         .players
         .iter()
         .zip(&judged.personal_best)
-        .map(|(p, &personal_best)| {
+        .zip(&judged.guests)
+        .map(|((p, &personal_best), guest)| {
             let seat = session.seats.get(p.slot).copied().flatten();
             let name = session
                 .singers
@@ -898,10 +979,9 @@ fn finish_song(session: &mut Session, mut results: Results, text: &mut Text) -> 
                 .map(|s| s.name.clone())
                 .unwrap_or_default();
             let picture = match seat {
-                Some(Seat::Profile(id)) => session
-                    .records
-                    .profile(id)
-                    .map(|x| Picture::Avatar(x.avatar)),
+                Some(Seat::Profile(id)) => {
+                    session.records.profile(id).map(|x| Picture::of(&x.avatar))
+                }
                 Some(Seat::Guest | Seat::Out) => Some(Picture::Guest),
                 None => None,
             };
@@ -909,6 +989,7 @@ fn finish_song(session: &mut Session, mut results: Results, text: &mut Text) -> 
                 name,
                 picture,
                 personal_best,
+                can_save: guest.is_some(),
             }
         })
         .collect();
@@ -921,6 +1002,47 @@ fn finish_song(session: &mut Session, mut results: Results, text: &mut Text) -> 
     ResultsScreen::new(session.theme.clone(), results, info, text)
 }
 
+/// "Save to a profile": a new profile with the guest's score. It sits in
+/// the guest's place from now on, so "Sing again" sings as it.
+fn save_guest(
+    session: &mut Session,
+    results: &mut ResultsScreen,
+    save: crate::screens::results::SaveGuest,
+    text: &mut Text,
+) {
+    if let Some(problem) = session.records.name_problem(&save.name) {
+        results.name_problem(problem);
+        return;
+    }
+    let Some(mut performance) = session.unsaved.get_mut(save.player).and_then(Option::take) else {
+        return;
+    };
+    let profile = session
+        .records
+        .new_profile(&save.name, crate::avatars::COUNT);
+    performance.profile_id = profile.id;
+    info!(
+        "saved a guest's {} points as {}",
+        performance.score, profile.name
+    );
+    session.writer.send(Write::Profile(profile.clone()));
+    session.writer.send(Write::Performance(performance.clone()));
+    if let Some(singer) = session.singers.iter_mut().find(|s| s.slot == save.slot) {
+        singer.name = profile.name.clone();
+    }
+    if let Some(seat) = session.seats.get_mut(save.slot) {
+        *seat = Some(Seat::Profile(profile.id));
+    }
+    session.records.performances.push(performance);
+    session.records.profiles.push(profile.clone());
+    results.saved(
+        save.player,
+        &profile.name,
+        Picture::of(&profile.avatar),
+        text,
+    );
+}
+
 /// What a finished song means, from the records before it.
 #[derive(Debug, PartialEq)]
 struct Judged {
@@ -930,6 +1052,9 @@ struct Judged {
     song_record: bool,
     /// To save: profiles' performances with points.
     performances: Vec<Performance>,
+    /// Guests' performances with points, by player: "Save to a profile"
+    /// gives them a profile id.
+    guests: Vec<Option<Performance>>,
 }
 
 fn judge(
@@ -945,16 +1070,20 @@ fn judge(
         personal_best: vec![false; players],
         song_record: false,
         performances: Vec::new(),
+        guests: vec![None; players],
     };
     let mut records_set: HashMap<usize, bool> = HashMap::new();
     for (i, p) in results.players.iter().enumerate() {
-        let Some(Seat::Profile(id)) = seats.get(p.slot).copied().flatten() else {
-            continue;
-        };
+        let seat = seats.get(p.slot).copied().flatten();
         // A silent mic isn't a performance: 0 points are not saved.
         if p.outcome.total == 0 || song_hash.is_empty() {
             continue;
         }
+        let id = match seat {
+            Some(Seat::Profile(id)) => id,
+            Some(Seat::Guest) => 0,
+            _ => continue,
+        };
         let performance = Performance {
             profile_id: id,
             song_hash: song_hash.to_owned(),
@@ -965,6 +1094,10 @@ fn judge(
             outcome: p.outcome,
             sung_at: now,
         };
+        if seat == Some(Seat::Guest) {
+            judged.guests[i] = Some(performance);
+            continue;
+        }
         let news = records::news(records, &performance);
         judged.improved[i] = news.improved_by;
         judged.personal_best[i] = news.personal_best;
@@ -990,6 +1123,21 @@ fn handle_mic_event(
         Showing::Singing(s) => s.has_mic(id),
         Showing::Results(_, mics) => mics.iter().any(|(_, m)| m.info.id == id),
     };
+    if let Showing::Settings(settings) = screen
+        && matches!(
+            *event,
+            Event::AudioDeviceAdded {
+                iscapture: true,
+                ..
+            } | Event::AudioDeviceRemoved {
+                iscapture: true,
+                ..
+            }
+        )
+    {
+        settings.forget_mics();
+        return;
+    }
     match *event {
         Event::AudioDeviceAdded {
             which,
@@ -1000,7 +1148,7 @@ fn handle_mic_event(
             let Some(info) = found.filter(|m| !m.is_controller()) else {
                 return;
             };
-            match Mic::open(audio, &info, session.origin) {
+            match open_mic(audio, &info, session) {
                 Ok(opened) => {
                     info!("microphone plugged in: {}", info.name);
                     match screen {
@@ -1134,6 +1282,9 @@ mod tests {
         assert_eq!(judged.performances.len(), 1);
         assert_eq!(judged.performances[0].score, 5000);
         assert_eq!(judged.performances[0].players, 3);
+        // The guest's 9000 can be saved later; the silent mic's can't.
+        assert_eq!(judged.guests[1].as_ref().map(|p| p.score), Some(9000));
+        assert!(judged.guests[2].is_none());
         // `sing`: no seats, nothing saved.
         let judged = judge(&records, &results, &[None; 4], "song", 99);
         assert!(judged.performances.is_empty() && !judged.song_record);

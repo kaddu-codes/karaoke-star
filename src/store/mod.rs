@@ -17,6 +17,8 @@ pub struct Paths {
     pub database: PathBuf,
     /// `~/.cache/karaoke-star/`: thumbnails.
     pub cache: PathBuf,
+    /// `~/.local/share/karaoke-star/pictures/`: own profile pictures.
+    pub pictures: PathBuf,
 }
 
 impl Paths {
@@ -27,6 +29,7 @@ impl Paths {
             settings: dirs.config_dir().join("settings.toml"),
             database: dirs.data_dir().join("karaoke-star.db"),
             cache: dirs.cache_dir().to_path_buf(),
+            pictures: dirs.data_dir().join("pictures"),
         })
     }
 }

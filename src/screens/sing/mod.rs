@@ -59,9 +59,6 @@ const COUNTDOWN_S: f64 = 3.0;
 const NOW_LINE_AT: f32 = 0.25;
 /// How long a notice (a missing codec, a background change) stays up.
 const NOTICE_S: f64 = 5.0;
-/// SPEC section 6: the mic delay, until settings can change it
-/// (milestone 10b).
-const MIC_DELAY_S: f64 = 0.120;
 /// The position moved this much more or less than the time that passed:
 /// a seek or rewind, so the trails start over.
 const JUMP_S: f64 = 0.25;
@@ -118,6 +115,8 @@ pub struct SingSettings {
     pub lyric_offset_ms: i32,
     /// The pause menu offers "Change players" (not for `sing`).
     pub can_change_players: bool,
+    /// SPEC section 6: how late the mics hear, in seconds.
+    pub mic_delay_s: f64,
 }
 
 impl Default for SingSettings {
@@ -134,6 +133,7 @@ impl Default for SingSettings {
             original_singer: 100,
             lyric_offset_ms: 0,
             can_change_players: false,
+            mic_delay_s: 0.120,
         }
     }
 }
@@ -326,7 +326,7 @@ impl SingScreen {
         let mut who: Vec<TextBlock> = (0..song.voices.len())
             .map(|i| text.layout(&voice_name(&song, i), who_style))
             .collect();
-        who.push(text.layout(strings::TOGETHER, who_style));
+        who.push(text.layout(strings::tr(strings::TOGETHER), who_style));
 
         let big = TextStyle::new(sing.countdown_size, theme.lyrics.weight);
         let title = text.layout(
@@ -334,7 +334,7 @@ impl SingScreen {
             TextStyle::new(sing.title_size, sing.title_weight),
         );
         let paused = text.layout(
-            strings::PAUSED,
+            strings::tr(strings::PAUSED),
             TextStyle::new(theme.lyrics.size, theme.lyrics.weight),
         );
         let countdown = [
@@ -626,14 +626,16 @@ impl SingScreen {
                 if h.at_s < self.jumped_at_s {
                     continue;
                 }
-                let song_s = song_time_of(h.at_s, now_s, self.position_s, MIC_DELAY_S) - offset_s;
+                let song_s =
+                    song_time_of(h.at_s, now_s, self.position_s, self.settings.mic_delay_s)
+                        - offset_s;
                 singer.sung.add(song_s, h.midi, &lane.notes);
                 if let Some(sheet) = self.sheets.get(singer.voice) {
                     singer.score.add(sheet, song_s, h.midi);
                 }
             }
             if let Some(newest_s) = singer.sung.newest_s() {
-                let seen = notes_s - MIC_DELAY_S - newest_s;
+                let seen = notes_s - self.settings.mic_delay_s - newest_s;
                 singer.lag_s = if seen > singer.lag_s {
                     seen
                 } else {
@@ -658,7 +660,7 @@ impl SingScreen {
         let part = usize::from(self.song.is_duet() && on(1) < on(0));
         let sing = &self.theme.sing;
         let name = text.layout(
-            strings::GUEST,
+            strings::tr(strings::GUEST),
             TextStyle::new(sing.label_size, sing.label_weight),
         );
         let setup = SingerSetup {
@@ -799,6 +801,7 @@ impl SingScreen {
                 now_x,
                 pps,
                 time_s: t,
+                mic_delay_s: self.settings.mic_delay_s,
             };
             draw_lane(list, theme, lane, &geometry, alpha);
             if self.settings.syllables {
@@ -834,7 +837,7 @@ impl SingScreen {
                     self.sparkles
                         .stream(singer.slot, x, y, t, drift, sparkle_theme);
                 }
-                let tip_s = t - MIC_DELAY_S - singer.lag_s;
+                let tip_s = t - self.settings.mic_delay_s - singer.lag_s;
                 if let Some((note, x, y)) =
                     finished_golden_note(lane, singer, &self.sheets, tip_s, &geometry)
                     && self.burst[singer.slot.min(3)] != Some(note)
@@ -1111,6 +1114,7 @@ struct LaneGeometry {
     now_x: f32,
     pps: f64,
     time_s: f64,
+    mic_delay_s: f64,
 }
 
 impl LaneGeometry {
@@ -1149,7 +1153,7 @@ fn draw_singer(
     let radius = lane.bar_radius / sharing as f32;
     // Drawn up to a moment a little behind the newest pitch, so the
     // blocks grow evenly although pitch arrives in bursts.
-    let tip_s = g.time_s - MIC_DELAY_S - singer.lag_s;
+    let tip_s = g.time_s - g.mic_delay_s - singer.lag_s;
     singer.sung.blocks_until(tip_s, &lane.notes, blocks);
     for block in blocks.iter() {
         let x = g.x_of(block.start_s);

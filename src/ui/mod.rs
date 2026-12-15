@@ -9,6 +9,7 @@
 
 pub mod focus;
 pub mod hints;
+pub mod name_dialog;
 pub mod text_cache;
 pub mod widgets;
 

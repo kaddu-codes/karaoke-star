@@ -6,10 +6,14 @@
 //! controller symbols, volumes). Each section has its own reset. Look and
 //! Video show a small drawn preview of the singing screen.
 //!
-//! Microphones and Profiles come in milestone 10b.
+//! Microphones opens the mics while it shows, so their levels move as
+//! you sing. Profiles changes the records and sends them to the store
+//! thread like the players screen does.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, channel};
 
+use crate::audio::mic::{Heard, Mic};
 use crate::gpu::draw::{DrawList, MarkerShape, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
 use crate::input::glyphs::{Glyph, Symbols as SymbolGlyphs};
@@ -19,13 +23,18 @@ use crate::library::thumbs::Picture;
 use crate::scoring::Difficulty;
 use crate::screens::covers::Covers;
 use crate::screens::sing::background::Mode;
+use crate::screens::sing::pause::draw_ask;
 use crate::screens::sing::view::ScrollSpeed;
+use crate::store::records::{Avatar, Profile, ProfileId, Records};
 use crate::store::settings::{
-    Controls, Look, Settings, Singing, Sound, SparkleLevel, Symbols, ThemeName, Video,
+    self, Controls, Language, Look, Mics, Settings, Singing, Sound, SparkleLevel, Symbols,
+    ThemeName, Video,
 };
+use crate::store::writer::{Write, Writer};
 use crate::strings;
 use crate::theme::Theme;
 use crate::ui::hints::HintBar;
+use crate::ui::name_dialog::{DialogEvent, NameDialog};
 use crate::ui::text_cache::TextCache;
 use crate::ui::widgets::{self, ButtonKind};
 use crate::ui::{self as ui, Rect, focus};
@@ -40,6 +49,8 @@ pub enum SettingsNext {
     PickFolder,
     /// Look through the song folders again.
     Rescan,
+    /// Show the pictures folder in the system's file browser.
+    OpenPictures,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,25 +58,31 @@ enum Section {
     Look,
     Video,
     Sound,
+    Microphones,
     Singing,
     Library,
+    Profiles,
 }
 
-const SECTIONS: [Section; 5] = [
+const SECTIONS: [Section; 7] = [
     Section::Look,
     Section::Video,
     Section::Sound,
+    Section::Microphones,
     Section::Singing,
     Section::Library,
+    Section::Profiles,
 ];
 
 fn section_name(section: Section) -> &'static str {
     match section {
-        Section::Look => strings::SECTION_LOOK,
-        Section::Video => strings::SECTION_VIDEO,
-        Section::Sound => strings::SECTION_SOUND,
-        Section::Singing => strings::SECTION_SINGING,
-        Section::Library => strings::SECTION_LIBRARY,
+        Section::Look => strings::tr(strings::SECTION_LOOK),
+        Section::Video => strings::tr(strings::SECTION_VIDEO),
+        Section::Sound => strings::tr(strings::SECTION_SOUND),
+        Section::Microphones => strings::tr(strings::SECTION_MICS),
+        Section::Singing => strings::tr(strings::SECTION_SINGING),
+        Section::Library => strings::tr(strings::SECTION_LIBRARY),
+        Section::Profiles => strings::tr(strings::SECTION_PROFILES),
     }
 }
 
@@ -92,6 +109,19 @@ enum RowId {
     Rescan,
     Symbols,
     Swap,
+    Language,
+    /// The sensitivity of the mic for P1, P2...
+    Mic(usize),
+    NoMics,
+    MicSwap,
+    MicDelay,
+    Profile,
+    Rename,
+    Picture,
+    OwnPictures,
+    ProfileLevel,
+    DeleteProfile,
+    NewProfile,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -104,8 +134,12 @@ enum Control {
     Switch(bool),
     /// Percent, from 0 to the most, in steps of 5.
     Percent(i32, i32),
+    /// Milliseconds, from 0 to the most, in steps of 5.
+    Millis(i32, i32),
     /// Confirm does it.
     Button(&'static str),
+    /// Just words.
+    Text(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,14 +160,103 @@ pub struct Facts {
     /// The theme's own dimming and syllables, for settings left at `None`.
     pub theme_dimming: u8,
     pub theme_syllables: bool,
+    /// The open mics' names, P1 first.
+    pub mics: Vec<String>,
+    pub people: Vec<Person>,
+    /// The one Profiles shows, into `people`.
+    pub person: usize,
+    /// Pictures in the pictures folder.
+    pub pictures: Vec<PathBuf>,
 }
+
+/// A profile as Profiles shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Person {
+    pub profile: Profile,
+    /// Gold, silver and bronze: `Records::star_counts`.
+    pub stars: [u32; 3],
+}
+
+/// Everyone, for Profiles. Pure.
+pub fn people(records: &Records) -> Vec<Person> {
+    records
+        .profiles
+        .iter()
+        .map(|p| Person {
+            profile: p.clone(),
+            stars: records.star_counts(p.id),
+        })
+        .collect()
+}
+
+/// The pictures a profile can have: the animals, then the files in the
+/// pictures folder. A file it has that is gone stays on the list. Pure.
+fn picture_choices(pictures: &[PathBuf], current: &Avatar) -> Vec<Avatar> {
+    let mut out: Vec<Avatar> = (0..crate::avatars::COUNT).map(Avatar::Builtin).collect();
+    out.extend(pictures.iter().cloned().map(Avatar::File));
+    if !out.contains(current) {
+        out.push(current.clone());
+    }
+    out
+}
+
+fn picture_name(avatar: &Avatar) -> String {
+    match avatar {
+        Avatar::Builtin(n) => {
+            strings::tr(strings::ANIMALS.get(*n).copied().unwrap_or("")).to_owned()
+        }
+        Avatar::File(path) => path
+            .file_stem()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    }
+}
+
+/// The picture files in `folder`, sorted; it is made if missing. Runs on a
+/// worker thread (rule 4).
+fn list_pictures(folder: &Path) -> Vec<PathBuf> {
+    let _ = std::fs::create_dir_all(folder);
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension()
+                .and_then(|e| e.to_str())
+                .map(|e| e.to_lowercase())
+                .is_some_and(|e| ["png", "jpg", "jpeg", "webp", "bmp", "gif"].contains(&e.as_str()))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// A level meter's fill for a loudness (RMS, 0 to 1): -60 dB is empty and
+/// 0 dB full, so quiet voices still move it. Pure.
+pub fn meter(level: f32) -> f32 {
+    if level <= 0.0 {
+        return 0.0;
+    }
+    ((20.0 * level.log10() + METER_RANGE_DB) / METER_RANGE_DB).clamp(0.0, 1.0)
+}
+
+const METER_RANGE_DB: f32 = 60.0;
+const DELAY_MOST_MS: i32 = 300;
+const DELAY_STEP_MS: i32 = 5;
 
 const PERCENT_STEP: i32 = 5;
 const DIMMING_MOST: i32 = 80;
 
 fn choice<T: PartialEq + Copy>(options: &[(T, &str)], value: T) -> Control {
     let at = options.iter().position(|(v, _)| *v == value).unwrap_or(0);
-    Control::Choice(options.iter().map(|(_, s)| (*s).to_owned()).collect(), at)
+    Control::Choice(
+        options
+            .iter()
+            .map(|(_, s)| strings::tr(s).to_owned())
+            .collect(),
+        at,
+    )
 }
 
 const THEMES: [(ThemeName, &str); 2] = [
@@ -161,6 +284,10 @@ const LEVELS: [(Difficulty, &str); 3] = [
     (Difficulty::Medium, strings::DIFFICULTY_MEDIUM),
     (Difficulty::Hard, strings::DIFFICULTY_HARD),
 ];
+const LANGUAGES: [(Language, &str); 2] = [
+    (Language::English, strings::ENGLISH),
+    (Language::German, strings::GERMAN),
+];
 const SYMBOL_SETS: [(Symbols, &str); 5] = [
     (Symbols::Auto, strings::SYMBOLS_AUTO),
     (Symbols::Xbox, strings::SYMBOLS_XBOX),
@@ -172,7 +299,7 @@ const SYMBOL_SETS: [(Symbols, &str); 5] = [
 /// A list choice: "Any" or "System" first, then the names. A saved name
 /// that isn't there now (unplugged) stays on the list, so it isn't lost.
 fn named(first: &str, names: &[String], chosen: &Option<String>) -> Control {
-    let mut options = vec![first.to_owned()];
+    let mut options = vec![strings::tr(first).to_owned()];
     options.extend(names.iter().cloned());
     if let Some(name) = chosen
         && !options.contains(name)
@@ -191,8 +318,8 @@ fn rows(section: Section, s: &Settings, facts: &Facts) -> Vec<Row> {
     use strings::*;
     let row = |id, title: &str, help: &str, control| Row {
         id,
-        title: title.to_owned(),
-        help: help.to_owned(),
+        title: tr(title).to_owned(),
+        help: tr(help).to_owned(),
         control,
     };
     match section {
@@ -346,13 +473,113 @@ fn rows(section: Section, s: &Settings, facts: &Facts) -> Vec<Row> {
                 SWAP_AB_SETTING_HELP,
                 Control::Switch(s.controls.swap_ab),
             ));
+            out.push(row(
+                RowId::Language,
+                LANGUAGE,
+                "",
+                choice(&LANGUAGES, s.controls.language),
+            ));
+            out
+        }
+        Section::Microphones => {
+            let mut out: Vec<Row> = facts
+                .mics
+                .iter()
+                .enumerate()
+                .map(|(k, name)| {
+                    row(
+                        RowId::Mic(k),
+                        &mic_title(k, name),
+                        strings::tr(strings::SENSITIVITY),
+                        Control::Percent(i32::from(s.mics.sensitivity_of(name)), 100),
+                    )
+                })
+                .collect();
+            if out.is_empty() {
+                out.push(row(
+                    RowId::NoMics,
+                    NO_MICS_FOUND,
+                    NO_MICS_HELP,
+                    Control::Text(String::new()),
+                ));
+            }
+            out.push(row(
+                RowId::MicSwap,
+                SWAP_MICS,
+                SWAP_MICS_HELP,
+                Control::Switch(s.mics.swap),
+            ));
+            out.push(row(
+                RowId::MicDelay,
+                MIC_DELAY,
+                MIC_DELAY_SETTING_HELP,
+                Control::Millis(i32::from(s.mics.delay_ms), DELAY_MOST_MS),
+            ));
+            out
+        }
+        Section::Profiles => {
+            let mut out = Vec::new();
+            if let Some(person) = facts.people.get(facts.person) {
+                let names = facts
+                    .people
+                    .iter()
+                    .map(|p| p.profile.name.clone())
+                    .collect();
+                out.push(row(
+                    RowId::Profile,
+                    PROFILE,
+                    &star_counts(person.stars),
+                    Control::Cycle(names, facts.person),
+                ));
+                out.push(row(
+                    RowId::Rename,
+                    NAME,
+                    &person.profile.name,
+                    Control::Button(RENAME),
+                ));
+                let choices = picture_choices(&facts.pictures, &person.profile.avatar);
+                let at = choices
+                    .iter()
+                    .position(|a| *a == person.profile.avatar)
+                    .unwrap_or(0);
+                out.push(row(
+                    RowId::Picture,
+                    PROFILE_PICTURE,
+                    PROFILE_PICTURE_HELP,
+                    Control::Cycle(choices.iter().map(picture_name).collect(), at),
+                ));
+                out.push(row(
+                    RowId::ProfileLevel,
+                    DIFFICULTY,
+                    PROFILE_LEVEL_HELP,
+                    choice(&LEVELS, person.profile.difficulty),
+                ));
+                out.push(row(
+                    RowId::DeleteProfile,
+                    DELETE_PROFILE,
+                    DELETE_PROFILE_HELP,
+                    Control::Button(DELETE),
+                ));
+            }
+            out.push(row(
+                RowId::NewProfile,
+                NEW_PROFILE,
+                NEW_PROFILE_HELP,
+                Control::Button(ADD),
+            ));
+            out.push(row(
+                RowId::OwnPictures,
+                OWN_PICTURES,
+                OWN_PICTURES_HELP,
+                Control::Button(OPEN_FOLDER),
+            ));
             out
         }
     }
 }
 
 /// Writes a changed control back into the settings. Pure.
-fn store(s: &mut Settings, id: RowId, control: &Control) {
+fn store(s: &mut Settings, facts: &Facts, id: RowId, control: &Control) {
     let pick = |c: &Control| match c {
         Control::Choice(_, i) | Control::Cycle(_, i) => *i,
         _ => 0,
@@ -360,6 +587,10 @@ fn store(s: &mut Settings, id: RowId, control: &Control) {
     let on = matches!(control, Control::Switch(true));
     let percent = match control {
         Control::Percent(v, _) => (*v).clamp(0, 100) as u8,
+        _ => 0,
+    };
+    let millis = match control {
+        Control::Millis(v, _) => (*v).clamp(0, DELAY_MOST_MS) as u16,
         _ => 0,
     };
     let name = |c: &Control| match c {
@@ -385,7 +616,26 @@ fn store(s: &mut Settings, id: RowId, control: &Control) {
         RowId::GuestLevel => s.singing.guest_difficulty = LEVELS[pick(control).min(2)].0,
         RowId::Symbols => s.controls.symbols = SYMBOL_SETS[pick(control).min(4)].0,
         RowId::Swap => s.controls.swap_ab = on,
-        RowId::Folder(_) | RowId::AddFolder | RowId::Rescan => {}
+        RowId::Language => s.controls.language = LANGUAGES[pick(control).min(1)].0,
+        RowId::Mic(k) => {
+            if let Some(name) = facts.mics.get(k) {
+                s.mics.sensitivity.insert(name.clone(), percent);
+            }
+        }
+        RowId::MicSwap => s.mics.swap = on,
+        RowId::MicDelay => s.mics.delay_ms = millis,
+        // Profiles are records, not settings: `SettingsScreen::change`.
+        RowId::Folder(_)
+        | RowId::AddFolder
+        | RowId::Rescan
+        | RowId::NoMics
+        | RowId::Profile
+        | RowId::Rename
+        | RowId::Picture
+        | RowId::OwnPictures
+        | RowId::ProfileLevel
+        | RowId::DeleteProfile
+        | RowId::NewProfile => {}
     }
 }
 
@@ -396,7 +646,15 @@ fn reset(s: &mut Settings, section: Section) {
         Section::Video => s.video = Video::default(),
         Section::Sound => s.sound = Sound::default(),
         Section::Singing => s.singing = Singing::default(),
-        Section::Library => s.controls = Controls::default(),
+        // The language stays: a reset shouldn't leave you unable to read.
+        Section::Library => {
+            s.controls = Controls {
+                language: s.controls.language,
+                ..Controls::default()
+            };
+        }
+        Section::Microphones => s.mics = Mics::default(),
+        Section::Profiles => {}
     }
 }
 
@@ -416,7 +674,11 @@ fn adjusted(control: &Control, by: i32) -> Option<Control> {
             let next = ui::step(*v, by, PERCENT_STEP, 0, *most)?;
             Some(Control::Percent(next, *most))
         }
-        Control::Button(_) => None,
+        Control::Millis(v, most) => {
+            let next = ui::step(*v, by, DELAY_STEP_MS, 0, *most)?;
+            Some(Control::Millis(next, *most))
+        }
+        Control::Button(_) | Control::Text(_) => None,
     }
 }
 
@@ -432,7 +694,7 @@ fn confirmed(control: &Control) -> Option<Control> {
             (i + 1) % options.len().max(1),
         )),
         Control::Switch(on) => Some(Control::Switch(!on)),
-        Control::Percent(..) | Control::Button(_) => None,
+        Control::Percent(..) | Control::Millis(..) | Control::Button(_) | Control::Text(_) => None,
     }
 }
 
@@ -471,17 +733,32 @@ pub struct SettingsScreen {
     preview_text: TextCache,
     /// The last frame's size: focus moves on that layout.
     size: (f32, f32),
+    /// While Microphones shows: the open mics, P1 first, and their levels.
+    mics: Vec<(usize, Mic)>,
+    /// The swap the mics were opened with; `None` when none are open.
+    mics_opened: Option<bool>,
+    levels: Vec<f32>,
+    heard: Vec<Heard>,
+    pictures_folder: Option<PathBuf>,
+    listing: Option<Receiver<Vec<PathBuf>>>,
+    /// Typing a name: for this profile, or a new one.
+    dialog: Option<(Option<ProfileId>, NameDialog)>,
+    from_keyboard: bool,
+    /// "Delete this profile?": `true` when Delete is focused.
+    ask: Option<bool>,
 }
 
 impl SettingsScreen {
+    /// `pictures_folder`: where own profile pictures go, if there is a
+    /// home folder.
     pub fn new(
         theme: Theme,
         settings: Settings,
         facts: Facts,
-        cover: Option<PathBuf>,
+        (cover, pictures_folder): (Option<PathBuf>, Option<PathBuf>),
     ) -> SettingsScreen {
         let rows = rows(SECTIONS[0], &settings, &facts);
-        SettingsScreen {
+        let mut screen = SettingsScreen {
             theme,
             settings,
             facts,
@@ -499,7 +776,68 @@ impl SettingsScreen {
             cover,
             preview_text: TextCache::default(),
             size: (1280.0, 720.0),
+            mics: Vec::new(),
+            mics_opened: None,
+            levels: Vec::new(),
+            heard: Vec::new(),
+            pictures_folder,
+            listing: None,
+            dialog: None,
+            from_keyboard: false,
+            ask: None,
+        };
+        screen.list_pictures();
+        screen
+    }
+
+    /// Looks in the pictures folder again, on a worker thread.
+    fn list_pictures(&mut self) {
+        let Some(folder) = self.pictures_folder.clone() else {
+            return;
+        };
+        let (found, listing) = channel();
+        let spawned = std::thread::Builder::new()
+            .name("pictures".into())
+            .spawn(move || {
+                let _ = found.send(list_pictures(&folder));
+            });
+        if spawned.is_ok() {
+            self.listing = Some(listing);
         }
+    }
+
+    fn wants_mics(&self) -> bool {
+        self.current() == Section::Microphones
+    }
+
+    /// What the game should do about the mics: `Some(true)` open them
+    /// (again: swapped, or one plugged in), `Some(false)` close them.
+    /// Microphones has them open while it shows.
+    pub fn mic_request(&self) -> Option<bool> {
+        let wanted = self.wants_mics().then_some(self.settings.mics.swap);
+        (wanted != self.mics_opened).then_some(wanted.is_some())
+    }
+
+    /// A mic was plugged in or out: open them all again.
+    pub fn forget_mics(&mut self) {
+        self.set_mics(Vec::new());
+        self.mics_opened = None;
+    }
+
+    /// The mics to show, P1 first; empty to close them.
+    pub fn set_mics(&mut self, mics: Vec<(usize, Mic)>) {
+        self.mics_opened = self.wants_mics().then_some(self.settings.mics.swap);
+        self.facts.mics = mics.iter().map(|(_, m)| m.info.name.clone()).collect();
+        self.levels = vec![0.0; mics.len()];
+        self.mics = mics;
+        if self.wants_mics() {
+            self.refresh();
+        }
+    }
+
+    /// Something moves: mic levels, or pictures still being looked for.
+    pub fn is_animating(&self) -> bool {
+        !self.mics.is_empty() || self.listing.is_some()
     }
 
     pub fn settings(&self) -> &Settings {
@@ -561,9 +899,36 @@ impl SettingsScreen {
         }
     }
 
-    pub fn update(&mut self, presses: &[Press]) -> SettingsNext {
+    /// `typed`: text from a real keyboard, for the name dialog.
+    pub fn update(
+        &mut self,
+        presses: &[Press],
+        (typed, from_keyboard): (&str, bool),
+        records: &mut Records,
+        writer: &Writer,
+    ) -> SettingsNext {
+        self.from_keyboard = from_keyboard;
+        for (i, (_, mic)) in self.mics.iter_mut().enumerate() {
+            self.heard.clear();
+            mic.take(&mut self.heard);
+            if let Some(level) = self.levels.get_mut(i) {
+                *level = mic.level();
+            }
+        }
+        if let Some(listing) = &self.listing
+            && let Ok(found) = listing.try_recv()
+        {
+            self.listing = None;
+            if found != self.facts.pictures {
+                self.facts.pictures = found;
+                self.refresh();
+            }
+        }
+        if let Some((_, dialog)) = &mut self.dialog {
+            dialog.typed(typed);
+        }
         for press in presses {
-            let next = self.handle(*press);
+            let next = self.handle(*press, records, writer);
             if next != SettingsNext::Stay {
                 return next;
             }
@@ -571,7 +936,130 @@ impl SettingsScreen {
         SettingsNext::Stay
     }
 
-    fn handle(&mut self, press: Press) -> SettingsNext {
+    /// The mics hear as loud as their sensitivity says.
+    fn tune_mics(&self) {
+        for (_, mic) in &self.mics {
+            let sensitivity = self.settings.mics.sensitivity_of(&mic.info.name);
+            mic.set_min_level(settings::min_level(sensitivity));
+        }
+    }
+
+    fn person(&self) -> Option<&Person> {
+        self.facts.people.get(self.facts.person)
+    }
+
+    /// Profiles changed in the records: show them again.
+    fn people_changed(&mut self, records: &Records, show: Option<ProfileId>) {
+        self.facts.people = people(records);
+        if let Some(id) = show
+            && let Some(i) = self.facts.people.iter().position(|p| p.profile.id == id)
+        {
+            self.facts.person = i;
+        }
+        self.facts.person = self
+            .facts
+            .person
+            .min(self.facts.people.len().saturating_sub(1));
+        self.refresh();
+    }
+
+    /// A profile row changed: into the records and to the store thread.
+    fn change(&mut self, id: RowId, control: &Control, records: &mut Records, writer: &Writer) {
+        let pick = match control {
+            Control::Choice(_, i) | Control::Cycle(_, i) => *i,
+            _ => 0,
+        };
+        if id == RowId::Profile {
+            self.facts.person = pick;
+            self.refresh();
+            return;
+        }
+        let Some(person) = self.person() else {
+            return;
+        };
+        let choices = picture_choices(&self.facts.pictures, &person.profile.avatar);
+        let target = person.profile.id;
+        let Some(profile) = records.profiles.iter_mut().find(|p| p.id == target) else {
+            return;
+        };
+        match id {
+            RowId::Picture => {
+                if let Some(avatar) = choices.get(pick) {
+                    profile.avatar = avatar.clone();
+                }
+            }
+            RowId::ProfileLevel => profile.difficulty = LEVELS[pick.min(2)].0,
+            _ => return,
+        }
+        writer.send(Write::Profile(profile.clone()));
+        self.people_changed(records, None);
+    }
+
+    fn on_dialog(&mut self, press: Press, records: &mut Records, writer: &Writer) {
+        let area = (self.size.0, self.size.1);
+        let Some((target, dialog)) = &mut self.dialog else {
+            return;
+        };
+        let name = match dialog.handle(press.action, self.from_keyboard, &self.theme, area) {
+            DialogEvent::Stay => return,
+            DialogEvent::Cancel => {
+                self.dialog = None;
+                return;
+            }
+            DialogEvent::Done(name) => name,
+        };
+        if let Some(problem) = records.rename_problem(&name, *target) {
+            dialog.set_problem(problem);
+            return;
+        }
+        let profile = match *target {
+            Some(id) => {
+                let Some(profile) = records.profiles.iter_mut().find(|p| p.id == id) else {
+                    self.dialog = None;
+                    return;
+                };
+                profile.name = name;
+                profile.clone()
+            }
+            None => {
+                let profile = records.new_profile(&name, crate::avatars::COUNT);
+                records.profiles.push(profile.clone());
+                profile
+            }
+        };
+        writer.send(Write::Profile(profile.clone()));
+        self.dialog = None;
+        self.people_changed(records, Some(profile.id));
+    }
+
+    fn on_ask(&mut self, press: Press, records: &mut Records, writer: &Writer) {
+        let Some(yes) = self.ask else {
+            return;
+        };
+        match press.action {
+            Action::Left | Action::Right => self.ask = Some(press.action == Action::Right),
+            Action::Back | Action::Pause => self.ask = None,
+            Action::Confirm => {
+                self.ask = None;
+                if yes && let Some(id) = self.person().map(|p| p.profile.id) {
+                    records.delete_profile(id);
+                    writer.send(Write::DeleteProfile(id));
+                    self.people_changed(records, None);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle(&mut self, press: Press, records: &mut Records, writer: &Writer) -> SettingsNext {
+        if self.dialog.is_some() {
+            self.on_dialog(press, records, writer);
+            return SettingsNext::Stay;
+        }
+        if self.ask.is_some() {
+            self.on_ask(press, records, writer);
+            return SettingsNext::Stay;
+        }
         match press.action {
             Action::Back | Action::Pause => return SettingsNext::Close,
             Action::PreviousTab | Action::NextTab => {
@@ -608,10 +1096,33 @@ impl SettingsScreen {
                         }
                         RowId::AddFolder => return SettingsNext::PickFolder,
                         RowId::Rescan => return SettingsNext::Rescan,
+                        RowId::OwnPictures => {
+                            // Back from the file browser, the new files show.
+                            self.list_pictures();
+                            return SettingsNext::OpenPictures;
+                        }
+                        RowId::Rename => {
+                            if let Some(p) = self.person() {
+                                let dialog = NameDialog::new(
+                                    strings::tr(strings::RENAME),
+                                    strings::tr(strings::NAME_HELP),
+                                    &p.profile.name,
+                                );
+                                self.dialog = Some((Some(p.profile.id), dialog));
+                            }
+                        }
+                        RowId::NewProfile => {
+                            let dialog = NameDialog::new(
+                                strings::tr(strings::NEW_PROFILE),
+                                strings::tr(strings::NAME_HELP),
+                                "",
+                            );
+                            self.dialog = Some((None, dialog));
+                        }
+                        RowId::DeleteProfile => self.ask = Some(false),
                         id => {
                             if let Some(control) = confirmed(&row.control) {
-                                store(&mut self.settings, id, &control);
-                                self.refresh();
+                                self.apply(id, &control, records, writer);
                             }
                         }
                     }
@@ -630,10 +1141,9 @@ impl SettingsScreen {
                     && let Target::Row(i) = self.focus
                     && let Some(row) = self.rows.get(i)
                 {
-                    let adjustable = !matches!(row.control, Control::Button(_));
+                    let adjustable = !matches!(row.control, Control::Button(_) | Control::Text(_));
                     if let Some(control) = adjusted(&row.control, by) {
-                        store(&mut self.settings, row.id, &control);
-                        self.refresh();
+                        self.apply(row.id, &control, records, writer);
                         return SettingsNext::Stay;
                     }
                     // Held at the end of a control: stays there.
@@ -645,6 +1155,17 @@ impl SettingsScreen {
             }
         }
         SettingsNext::Stay
+    }
+
+    /// A control changed: a setting, or a profile.
+    fn apply(&mut self, id: RowId, control: &Control, records: &mut Records, writer: &Writer) {
+        if self.current() == Section::Profiles {
+            self.change(id, control, records, writer);
+        } else {
+            store(&mut self.settings, &self.facts, id, control);
+            self.tune_mics();
+            self.refresh();
+        }
     }
 
     fn move_focus(&mut self, direction: Direction) {
@@ -669,6 +1190,9 @@ impl SettingsScreen {
         self.section = i;
         if let Target::Nav(_) = self.focus {
             self.focus = Target::Nav(i);
+        }
+        if self.current() == Section::Profiles {
+            self.list_pictures();
         }
         self.refresh();
     }
@@ -705,9 +1229,14 @@ impl SettingsScreen {
                     Control::Percent(value, _) => {
                         vec![text.layout(&strings::percent(*value), control)]
                     }
-                    Control::Button(label) => vec![
-                        text.layout(label, widgets::button_style(&self.theme, ButtonKind::Plain)),
-                    ],
+                    Control::Millis(value, _) => {
+                        vec![text.layout(&strings::millis(*value), control)]
+                    }
+                    Control::Text(words) => vec![text.layout(words, control)],
+                    Control::Button(label) => vec![text.layout(
+                        strings::tr(label),
+                        widgets::button_style(&self.theme, ButtonKind::Plain),
+                    )],
                 };
                 // A long folder path is cut to fit beside its button.
                 let title_room = room - w.segment_width * 0.5;
@@ -719,7 +1248,10 @@ impl SettingsScreen {
             })
             .collect();
         self.laid = Some(Laid {
-            title: text.layout(strings::SETTINGS, style(w.title_size, w.title_weight)),
+            title: text.layout(
+                strings::tr(strings::SETTINGS),
+                style(w.title_size, w.title_weight),
+            ),
             heading: text.layout(
                 section_name(self.current()),
                 style(w.heading_size, w.heading_weight),
@@ -729,14 +1261,14 @@ impl SettingsScreen {
                 .map(|s| text.layout(section_name(*s), style(w.nav_size, w.nav_weight)))
                 .collect(),
             reset: text.layout(
-                strings::RESET_SECTION,
+                strings::tr(strings::RESET_SECTION),
                 widgets::button_style(&self.theme, ButtonKind::Plain),
             ),
             close: text.layout(
-                strings::BACK_TO_SONGS,
+                strings::tr(strings::BACK_TO_SONGS),
                 widgets::button_style(&self.theme, ButtonKind::Primary),
             ),
-            preview_label: text.layout(strings::LIVE_PREVIEW, help_style),
+            preview_label: text.layout(strings::tr(strings::LIVE_PREVIEW), help_style),
             rows,
         });
     }
@@ -757,16 +1289,19 @@ impl SettingsScreen {
             ));
             y += w.nav_item_height + w.nav_item_gap;
         }
-        let reset_w = widgets::button_width(&self.theme, &laid.reset, ButtonKind::Plain);
-        out.push((
-            Target::Reset,
-            Rect::new(
-                width - w.content_padding - reset_w,
-                w.content_top,
-                reset_w,
-                w.control_height,
-            ),
-        ));
+        // Profiles has nothing to reset.
+        if self.current() != Section::Profiles {
+            let reset_w = widgets::button_width(&self.theme, &laid.reset, ButtonKind::Plain);
+            out.push((
+                Target::Reset,
+                Rect::new(
+                    width - w.content_padding - reset_w,
+                    w.content_top,
+                    reset_w,
+                    w.control_height,
+                ),
+            ));
+        }
         for i in 0..self.rows.len() {
             out.push((Target::Row(i), self.row_rect(i, width)));
         }
@@ -874,7 +1409,23 @@ impl SettingsScreen {
             let (title, help, parts) = &laid.rows[i];
             let rect = self.row_rect(i, list.width);
             let help = (!row.help.is_empty()).then_some(help);
-            widgets::row(list, text, theme, rect, (title, help));
+            if let RowId::Mic(k) = row.id {
+                let level = self.levels.get(k).copied().unwrap_or(0.0);
+                let sensitivity = match row.control {
+                    Control::Percent(v, _) => v.clamp(0, 100) as u8,
+                    _ => settings::SENSITIVITY,
+                };
+                draw_mic_row(
+                    list,
+                    text,
+                    theme,
+                    rect,
+                    (title, help),
+                    (k, level, sensitivity),
+                );
+            } else {
+                widgets::row(list, text, theme, rect, (title, help));
+            }
             let focused = self.focus == Target::Row(i);
             let control = self.control_rect(i, list.width);
             match &row.control {
@@ -888,7 +1439,7 @@ impl SettingsScreen {
                     }
                 }
                 Control::Switch(on) => widgets::switch(list, theme, control, *on, focused),
-                Control::Percent(value, most) => {
+                Control::Percent(value, most) | Control::Millis(value, most) => {
                     let fraction = *value as f32 / (*most).max(1) as f32;
                     if let Some(value_text) = parts.first() {
                         widgets::slider(
@@ -914,6 +1465,36 @@ impl SettingsScreen {
                             1.0,
                         );
                     }
+                }
+                Control::Text(_) => {
+                    if let Some(words) = parts.first() {
+                        let y = control.y + (control.h - words.height) / 2.0;
+                        let x = control.x + control.w - words.width;
+                        text.draw(list, words, x, y, |_| ui.text_soft);
+                    }
+                }
+            }
+        }
+
+        // Profiles: the profile's picture, when there is room beside the rows.
+        if self.current() == Section::Profiles
+            && let Some(person) = self.facts.people.get(self.facts.person)
+        {
+            let x = content_x + w.row_width + w.preview_gap;
+            if x + w.portrait_size + w.content_padding <= list.width {
+                let mut uploads = Vec::new();
+                let slot = covers.slot(&Picture::of(&person.profile.avatar), &mut uploads);
+                list.cover_uploads.extend(uploads);
+                let side = w.portrait_size;
+                list.rect(
+                    x,
+                    w.preview_top,
+                    side,
+                    side,
+                    &Shape::rounded(ui.card, w.portrait_radius),
+                );
+                if let Some(slot) = slot {
+                    list.cover((x, w.preview_top, side, side), slot, w.portrait_radius, 1.0);
                 }
             }
         }
@@ -958,7 +1539,94 @@ impl SettingsScreen {
                 1.0,
             );
         }
+
+        if let Some((_, dialog)) = &mut self.dialog {
+            dialog.draw(list, text, theme, (list.width, list.height));
+        }
+        if let Some(yes) = self.ask {
+            let p = &theme.pause;
+            // TextBlock isn't Clone: lay the four parts out for this frame.
+            let style = |size, weight| TextStyle::new(size, weight);
+            let blocks = (
+                text.layout(
+                    strings::tr(strings::DELETE_PROFILE),
+                    style(p.ask_title_size, p.ask_title_weight),
+                ),
+                text.layout(
+                    strings::tr(strings::ASK_DELETE_PROFILE),
+                    style(p.ask_text_size, p.button_weight),
+                ),
+                text.layout(
+                    strings::tr(strings::CANCEL),
+                    style(p.ask_button_size, p.ask_button_weight),
+                ),
+                text.layout(
+                    strings::tr(strings::DELETE),
+                    style(p.ask_button_size, p.ask_button_weight),
+                ),
+            );
+            draw_ask(
+                theme,
+                list,
+                text,
+                (&blocks.0, &blocks.1, &blocks.2, &blocks.3),
+                yes,
+            );
+        }
     }
+}
+
+/// A mic's row: its name, a level meter with a mark for how loud a voice
+/// must be at this sensitivity, and the help below. Drawn in the player's
+/// colour (rule 8).
+fn draw_mic_row(
+    list: &mut DrawList,
+    text: &mut Text,
+    theme: &Theme,
+    rect: Rect,
+    (title, help): (&TextBlock, Option<&TextBlock>),
+    (slot, level, sensitivity): (usize, f32, u8),
+) {
+    let ui = &theme.ui;
+    let w = &theme.widgets;
+    let height =
+        title.height + w.meter_gap + w.meter_height + w.meter_gap + help.map_or(0.0, |h| h.height);
+    let mut y = rect.y + (rect.h - height) / 2.0;
+    text.draw(list, title, rect.x, y, |_| ui.text);
+    y += title.height + w.meter_gap;
+    let h = w.meter_height;
+    list.rect(
+        rect.x,
+        y,
+        w.meter_width,
+        h,
+        &Shape::rounded(w.meter_track, h / 2.0),
+    );
+    let fill = meter(level);
+    if fill > 0.0 {
+        let color = theme.players.colors[slot.min(3)];
+        let fw = (w.meter_width * fill).max(h);
+        list.rect(rect.x, y, fw, h, &Shape::rounded(color, h / 2.0));
+    }
+    let mark_x = rect.x + w.meter_width * meter(settings::min_level(sensitivity));
+    list.rect(
+        mark_x - w.meter_mark_width / 2.0,
+        y - w.meter_gap / 2.0,
+        w.meter_mark_width,
+        h + w.meter_gap,
+        &Shape::filled(w.meter_mark),
+    );
+    y += h + w.meter_gap;
+    if let Some(help) = help {
+        text.draw(list, help, rect.x, y, |_| ui.text_soft);
+    }
+    list.rect(
+        rect.x,
+        rect.y + rect.h - 1.0,
+        rect.w,
+        1.0,
+        &Shape::filled(ui.rule),
+    );
 }
 
 /// One option of many, with arrows where Left and Right lead somewhere.
@@ -1146,16 +1814,20 @@ fn draw_preview(
     // The lyrics: the sung word in P1's colour.
     let lyric = TextStyle::new(theme.lyrics.size * k, theme.lyrics.weight);
     let next = TextStyle::new(theme.lyrics.next_size * k, sing.next_weight);
-    let sung_w = cache.get(text, strings::PREVIEW_LYRIC_SUNG, lyric).width;
-    let rest_w = cache.get(text, strings::PREVIEW_LYRIC, lyric).width;
+    let sung_w = cache
+        .get(text, strings::tr(strings::PREVIEW_LYRIC_SUNG), lyric)
+        .width;
+    let rest_w = cache
+        .get(text, strings::tr(strings::PREVIEW_LYRIC), lyric)
+        .width;
     let line_x = rect.x + (rect.w - sung_w - rest_w) / 2.0;
     let line_y = rect.y + sing.line_y * k;
     let p1 = theme.players.colors[0];
-    let sung = cache.get(text, strings::PREVIEW_LYRIC_SUNG, lyric);
+    let sung = cache.get(text, strings::tr(strings::PREVIEW_LYRIC_SUNG), lyric);
     text.draw(list, sung, line_x, line_y, |_| p1);
-    let rest = cache.get(text, strings::PREVIEW_LYRIC, lyric);
+    let rest = cache.get(text, strings::tr(strings::PREVIEW_LYRIC), lyric);
     text.draw(list, rest, line_x + sung_w, line_y, |_| theme.ui.text);
-    let next_block = cache.get(text, strings::PREVIEW_NEXT, next);
+    let next_block = cache.get(text, strings::tr(strings::PREVIEW_NEXT), next);
     let next_x = rect.x + (rect.w - next_block.width) / 2.0;
     text.draw(list, next_block, next_x, rect.y + sing.next_y * k, |_| {
         theme.ui.text_soft
@@ -1192,15 +1864,34 @@ mod tests {
             folder_songs: vec![12, 3],
             theme_dimming: 50,
             theme_syllables: false,
+            mics: vec!["USB Mic".to_owned(), "Headset".to_owned()],
+            people: people(&records()),
+            ..Facts::default()
         };
-        let mut s = SettingsScreen::new(Theme::clean(), settings, facts, None);
+        let mut s = SettingsScreen::new(Theme::clean(), settings, facts, (None, None));
         s.lay_out(text);
         s
     }
 
+    fn records() -> Records {
+        let mut r = Records::default();
+        r.profiles.push(r.new_profile("Mika", 8));
+        r.profiles.push(r.new_profile("Jo", 8));
+        r
+    }
+
     fn send(s: &mut SettingsScreen, text: &mut Text, presses: &[Press]) -> SettingsNext {
+        send_to(s, text, presses, &mut records())
+    }
+
+    fn send_to(
+        s: &mut SettingsScreen,
+        text: &mut Text,
+        presses: &[Press],
+        records: &mut Records,
+    ) -> SettingsNext {
         for p in presses {
-            let next = s.update(&[*p]);
+            let next = s.update(&[*p], ("", false), records, &Writer::none());
             s.lay_out(text);
             if next != SettingsNext::Stay {
                 return next;
@@ -1287,7 +1978,11 @@ mod tests {
         send(
             &mut s,
             &mut text,
-            &[press(Action::PreviousTab), press(Action::Confirm)],
+            &[
+                press(Action::PreviousTab),
+                press(Action::PreviousTab),
+                press(Action::Confirm),
+            ],
         );
         assert_eq!(s.current(), Section::Library);
         // Remove the first folder.
@@ -1319,6 +2014,154 @@ mod tests {
         );
     }
 
+    /// Opens a section by its place in the list.
+    fn open(s: &mut SettingsScreen, section: Section) {
+        let i = SECTIONS.iter().position(|x| *x == section).unwrap_or(0);
+        s.show(i);
+        s.focus = Target::Row(0);
+    }
+
+    #[test]
+    fn microphones_set_sensitivity_by_name_swap_and_delay() {
+        let mut text = Text::built_in_only();
+        let mut s = screen(&mut text);
+        open(&mut s, Section::Microphones);
+        s.lay_out(&mut text);
+        assert_eq!(s.mic_request(), Some(true));
+        // The facts stand in for open mics: P2's sensitivity goes up.
+        send(
+            &mut s,
+            &mut text,
+            &[press(Action::Down), press(Action::Right)],
+        );
+        assert_eq!(s.settings().mics.sensitivity_of("Headset"), 65);
+        assert_eq!(s.settings().mics.sensitivity_of("USB Mic"), 60);
+        // Swap, then the delay goes down 5 ms.
+        send(
+            &mut s,
+            &mut text,
+            &[
+                press(Action::Down),
+                press(Action::Confirm),
+                press(Action::Down),
+                press(Action::Left),
+            ],
+        );
+        assert!(s.settings().mics.swap);
+        assert_eq!(s.settings().mics.delay_ms, 115);
+        // Leaving the section closes the mics.
+        s.set_mics(Vec::new());
+        s.show(0);
+        assert_eq!(s.mic_request(), Some(false));
+    }
+
+    #[test]
+    fn profiles_change_rename_add_and_delete() {
+        let mut text = Text::built_in_only();
+        let mut r = records();
+        let mut s = screen(&mut text);
+        open(&mut s, Section::Profiles);
+        s.lay_out(&mut text);
+        // Right on Profile shows Jo; Down twice and Right: the next picture.
+        send_to(&mut s, &mut text, &[press(Action::Right)], &mut r);
+        assert_eq!(s.person().map(|p| p.profile.name.as_str()), Some("Jo"));
+        send_to(
+            &mut s,
+            &mut text,
+            &[
+                press(Action::Down),
+                press(Action::Down),
+                press(Action::Right),
+            ],
+            &mut r,
+        );
+        assert_eq!(r.profiles[1].avatar, Avatar::Builtin(2));
+        // Difficulty: Right makes Jo's Hard.
+        send_to(
+            &mut s,
+            &mut text,
+            &[press(Action::Down), press(Action::Right)],
+            &mut r,
+        );
+        assert_eq!(r.profiles[1].difficulty, Difficulty::Hard);
+        // Rename: "Mika" is taken; Jo's own name in capitals is fine.
+        s.focus = Target::Row(1);
+        send_to(&mut s, &mut text, &[press(Action::Confirm)], &mut r);
+        assert!(s.dialog.is_some());
+        s.update(&[], ("", true), &mut r, &Writer::none());
+        if let Some((_, d)) = &mut s.dialog {
+            d.name = "mika".to_owned();
+        }
+        s.update(
+            &[press(Action::Confirm)],
+            ("", true),
+            &mut r,
+            &Writer::none(),
+        );
+        assert!(s.dialog.is_some(), "taken");
+        if let Some((_, d)) = &mut s.dialog {
+            d.name = "JO".to_owned();
+        }
+        s.update(
+            &[press(Action::Confirm)],
+            ("", true),
+            &mut r,
+            &Writer::none(),
+        );
+        assert!(s.dialog.is_none());
+        assert_eq!(r.profiles[1].name, "JO");
+        // Delete asks; Cancel keeps it, Delete takes it.
+        let delete = s.rows.iter().position(|row| row.id == RowId::DeleteProfile);
+        s.focus = Target::Row(delete.unwrap_or(0));
+        send_to(
+            &mut s,
+            &mut text,
+            &[press(Action::Confirm), press(Action::Confirm)],
+            &mut r,
+        );
+        assert_eq!(r.profiles.len(), 2);
+        send_to(
+            &mut s,
+            &mut text,
+            &[
+                press(Action::Confirm),
+                press(Action::Right),
+                press(Action::Confirm),
+            ],
+            &mut r,
+        );
+        assert_eq!(r.profiles.len(), 1);
+        assert_eq!(s.person().map(|p| p.profile.name.as_str()), Some("Mika"));
+        // New profile: typed, then selected.
+        let new = s.rows.iter().position(|row| row.id == RowId::NewProfile);
+        s.focus = Target::Row(new.unwrap_or(0));
+        send_to(&mut s, &mut text, &[press(Action::Confirm)], &mut r);
+        s.update(&[], ("Lena", true), &mut r, &Writer::none());
+        s.update(
+            &[press(Action::Confirm)],
+            ("", true),
+            &mut r,
+            &Writer::none(),
+        );
+        assert_eq!(s.person().map(|p| p.profile.name.as_str()), Some("Lena"));
+        assert_eq!(r.profiles.len(), 2);
+    }
+
+    #[test]
+    fn pictures_are_animals_then_files_and_the_meter_is_in_decibels() {
+        let files = vec![PathBuf::from("/p/me.png")];
+        let gone = Avatar::File(PathBuf::from("/p/old.jpg"));
+        let choices = picture_choices(&files, &gone);
+        assert_eq!(choices.len(), crate::avatars::COUNT + 2);
+        assert_eq!(picture_name(&choices[0]), "Cat");
+        assert_eq!(picture_name(&choices[crate::avatars::COUNT]), "me");
+        assert_eq!(choices.last(), Some(&gone));
+        assert_eq!(meter(0.0), 0.0);
+        assert!((meter(0.001) - 0.0).abs() < 1e-6);
+        assert!((meter(0.1) - 2.0 / 3.0).abs() < 1e-4);
+        assert_eq!(meter(1.0), 1.0);
+    }
+
     #[test]
     fn a_missing_output_stays_on_the_list() {
         let control = named("System", &["HDMI".to_owned()], &Some("USB".to_owned()));
@@ -1329,6 +2172,7 @@ mod tests {
         let mut s = Settings::default();
         store(
             &mut s,
+            &Facts::default(),
             RowId::Output,
             &Control::Cycle(vec!["System".into()], 0),
         );
