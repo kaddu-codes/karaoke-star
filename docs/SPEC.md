@@ -173,7 +173,7 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 - Hide the decoder behind a small interface: `open`, `seek`, `frame_at(time)`.
 - If the codec is missing, use the fallback and say once which codec is missing and that RPM Fusion has it.
 
-**Background modes:** Video, Picture (`#BACKGROUND`, else a blurred cover), Plain (theme colour). Unless Video is on, the video file is not opened at all, except when it supplies the sound. `V` toggles it during a song. The choice can be remembered per song.
+**Background modes:** Video, Picture (`#BACKGROUND`, else a blurred cover), Plain (theme colour). Unless Video is on, the video file is not opened at all, except when it supplies the sound. `V` cycles Video, Picture and Plain during a song, skipping a mode the song has no files for. The choice can be remembered per song.
 
 **Resume after pause:** go back 3 seconds, count down 3, 2, 1, then play. Notes already scored are not scored again.
 
