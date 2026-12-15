@@ -1,13 +1,23 @@
 //! Actions: what screens receive instead of keys and buttons (rule 6).
 //! SPEC section 11.
 //!
-//! This is the first, small part of milestone 7. Still to come there: hold
-//! to repeat, the left stick, controller symbols, the Nintendo layout and
-//! the Steam duplicate.
+//! `Input` turns SDL events into presses: keys, controller buttons, the
+//! D-pad, the left stick and the triggers. Moves repeat while held, on our
+//! own timing (`repeat`). It also remembers which controller was used last,
+//! so hint bars can show its symbols (`glyphs`).
+
+pub mod glyphs;
+pub mod repeat;
+
+use std::time::Instant;
 
 use sdl3::event::Event;
-use sdl3::gamepad::Button;
+use sdl3::gamepad::{Axis, Button, GamepadType};
 use sdl3::keyboard::{Keycode, Mod};
+use tracing::{info, warn};
+
+use glyphs::{PadKind, SymbolSetting, Symbols};
+use repeat::{Direction, Echoes, Repeat};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -29,26 +39,278 @@ pub enum Action {
     Background,
 }
 
-/// The action for an event, if it is a key or button press that has one.
-pub fn action_for(event: &Event) -> Option<Action> {
-    match event {
-        Event::KeyDown {
-            keycode: Some(key),
-            keymod,
-            repeat,
-            ..
-        } => {
-            let action = from_key(*key, *keymod)?;
-            // Held keys repeat only for moving. Milestone 7 replaces the
-            // system's repeat with our own timing.
-            let moves = matches!(
-                action,
-                Action::Up | Action::Down | Action::Left | Action::Right
-            );
-            (!*repeat || moves).then_some(action)
+impl Action {
+    pub fn direction(self) -> Option<Direction> {
+        match self {
+            Action::Up => Some(Direction::Up),
+            Action::Down => Some(Direction::Down),
+            Action::Left => Some(Direction::Left),
+            Action::Right => Some(Direction::Right),
+            _ => None,
         }
-        Event::GamepadButtonDown { button, .. } => from_button(*button),
-        _ => None,
+    }
+}
+
+/// One action, and whether it comes from holding a move rather than
+/// pressing it. A slider steps on both; leaving a control takes a press.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Press {
+    pub action: Action,
+    pub repeat: bool,
+}
+
+impl Press {
+    fn new(action: Action) -> Press {
+        Press {
+            action,
+            repeat: false,
+        }
+    }
+}
+
+/// Just the actions, for screens that don't care about repeats.
+pub fn actions(presses: &[Press]) -> Vec<Action> {
+    presses.iter().map(|p| p.action).collect()
+}
+
+/// What is held down, so its release stops the right repeat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Held {
+    Key(Keycode),
+    Button(u32, Button),
+    Stick(u32),
+}
+
+/// Where the last press came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Device {
+    Keyboard,
+    Pad { kind: PadKind, name: String },
+}
+
+struct Pad {
+    /// Held only to keep it open: SDL sends events for open ones only.
+    _gamepad: sdl3::gamepad::Gamepad,
+    id: u32,
+    kind: PadKind,
+    name: String,
+    stick: (f32, f32),
+    pointing: Option<Direction>,
+    triggers: [bool; 2],
+}
+
+pub struct Input {
+    subsystem: Option<sdl3::GamepadSubsystem>,
+    pads: Vec<Pad>,
+    repeat: Repeat<Held>,
+    echoes: Echoes,
+    start: Instant,
+    last: Device,
+    /// Settings (milestone 10 stores them).
+    pub symbols: SymbolSetting,
+    pub swap_confirm: bool,
+}
+
+impl Input {
+    pub fn new(sdl: &sdl3::Sdl) -> Input {
+        let subsystem = match sdl.gamepad() {
+            Ok(subsystem) => Some(subsystem),
+            Err(error) => {
+                warn!("controllers unavailable: {error}");
+                None
+            }
+        };
+        Input {
+            subsystem,
+            pads: Vec::new(),
+            repeat: Repeat::default(),
+            echoes: Echoes::default(),
+            start: Instant::now(),
+            last: Device::Keyboard,
+            symbols: SymbolSetting::Auto,
+            swap_confirm: false,
+        }
+    }
+
+    fn now_s(&self) -> f64 {
+        self.start.elapsed().as_secs_f64()
+    }
+
+    /// Call for every event. Returns the press it makes, if any.
+    pub fn handle(&mut self, event: &Event) -> Option<Press> {
+        let now = self.now_s();
+        match *event {
+            Event::GamepadAdded { which, .. } => {
+                self.open(which);
+                None
+            }
+            Event::GamepadRemoved { which, .. } => {
+                let id = which.raw();
+                self.pads.retain(|p| p.id != id);
+                // Rule 5: whatever it held stops; nothing else happens.
+                self.repeat.stop();
+                info!("controller disconnected");
+                None
+            }
+            Event::KeyDown {
+                keycode: Some(key),
+                keymod,
+                repeat,
+                ..
+            } => {
+                // We repeat moves ourselves; the system's repeat is ignored.
+                if repeat {
+                    return None;
+                }
+                let action = from_key(key, keymod)?;
+                self.last = Device::Keyboard;
+                if action.direction().is_some() {
+                    self.repeat.press(Held::Key(key), action, now);
+                }
+                Some(Press::new(action))
+            }
+            Event::KeyUp {
+                keycode: Some(key), ..
+            } => {
+                self.repeat.release(Held::Key(key));
+                None
+            }
+            Event::GamepadButtonDown { which, button, .. } => {
+                let id = which.raw();
+                let pad = self.pads.iter().find(|p| p.id == id)?;
+                let action = from_button(button, pad.kind.confirm_is_east() ^ self.swap_confirm)?;
+                let device = Device::Pad {
+                    kind: pad.kind,
+                    name: pad.name.clone(),
+                };
+                if !self.echoes.is_new(id, action, now) {
+                    return None;
+                }
+                self.last = device;
+                if action.direction().is_some() {
+                    self.repeat.press(Held::Button(id, button), action, now);
+                }
+                Some(Press::new(action))
+            }
+            Event::GamepadButtonUp { which, button, .. } => {
+                self.repeat.release(Held::Button(which.raw(), button));
+                None
+            }
+            Event::GamepadAxisMotion {
+                which, axis, value, ..
+            } => self.axis(which.raw(), axis, f32::from(value) / 32767.0, now),
+            _ => None,
+        }
+    }
+
+    fn axis(&mut self, id: u32, axis: Axis, value: f32, now: f64) -> Option<Press> {
+        let pad = self.pads.iter_mut().find(|p| p.id == id)?;
+        let action = match axis {
+            Axis::LeftX | Axis::LeftY => {
+                if axis == Axis::LeftX {
+                    pad.stick.0 = value;
+                } else {
+                    pad.stick.1 = value;
+                }
+                let (x, y) = pad.stick;
+                let pointing = repeat::stick_direction(x, y, pad.pointing);
+                if pointing == pad.pointing {
+                    return None;
+                }
+                pad.pointing = pointing;
+                self.repeat.release(Held::Stick(id));
+                let action = pointing?.action();
+                self.repeat.press(Held::Stick(id), action, now);
+                action
+            }
+            Axis::TriggerLeft | Axis::TriggerRight => {
+                let which = usize::from(axis == Axis::TriggerRight);
+                let down = repeat::trigger_down(value, pad.triggers[which]);
+                let pressed = down && !pad.triggers[which];
+                pad.triggers[which] = down;
+                if !pressed {
+                    return None;
+                }
+                if which == 0 {
+                    Action::PreviousLetter
+                } else {
+                    Action::NextLetter
+                }
+            }
+            Axis::RightX | Axis::RightY => return None,
+        };
+        let (kind, name) = (pad.kind, pad.name.clone());
+        if !self.echoes.is_new(id, action, now) {
+            return None;
+        }
+        self.last = Device::Pad { kind, name };
+        Some(Press::new(action))
+    }
+
+    /// Repeats for moves still held. Call once a frame, after the events.
+    pub fn repeats(&mut self) -> Option<Press> {
+        let now = self.now_s();
+        self.repeat.due(now).map(|action| Press {
+            action,
+            repeat: true,
+        })
+    }
+
+    /// While a move is held the screen must keep updating, so its repeats
+    /// arrive on time.
+    pub fn is_holding(&self) -> bool {
+        self.repeat.is_holding()
+    }
+
+    pub fn last_device(&self) -> &Device {
+        &self.last
+    }
+
+    /// The symbols hint bars should show now.
+    pub fn symbols(&self) -> Symbols {
+        let pad = match (self.symbols, &self.last) {
+            (SymbolSetting::Fixed(kind), _) => Some(kind),
+            (SymbolSetting::Auto, Device::Pad { kind, .. }) => Some(*kind),
+            (SymbolSetting::Auto, Device::Keyboard) => None,
+        };
+        Symbols {
+            pad,
+            swap: self.swap_confirm,
+        }
+    }
+
+    fn open(&mut self, which: sdl3::joystick::JoystickId) {
+        let Some(subsystem) = &self.subsystem else {
+            return;
+        };
+        if self.pads.iter().any(|p| p.id == which.raw()) {
+            return;
+        }
+        match subsystem.open(which) {
+            Ok(gamepad) => {
+                let name = gamepad.name().unwrap_or_default();
+                let reported = match gamepad.r#type() {
+                    GamepadType::PS3 | GamepadType::PS4 | GamepadType::PS5 => PadKind::PlayStation,
+                    GamepadType::NintendoSwitchPro
+                    | GamepadType::NintendoSwitchJoyconLeft
+                    | GamepadType::NintendoSwitchJoyconRight
+                    | GamepadType::NintendoSwitchJoyconPair => PadKind::Nintendo,
+                    _ => PadKind::Xbox,
+                };
+                let kind = PadKind::from_name(&name, reported);
+                info!("controller connected: {name} ({kind:?} symbols)");
+                self.pads.push(Pad {
+                    _gamepad: gamepad,
+                    id: which.raw(),
+                    kind,
+                    name,
+                    stick: (0.0, 0.0),
+                    pointing: None,
+                    triggers: [false; 2],
+                });
+            }
+            Err(error) => warn!("could not open a controller: {error}"),
+        }
     }
 }
 
@@ -73,12 +335,19 @@ fn from_key(key: Keycode, keymod: Mod) -> Option<Action> {
     })
 }
 
-/// SDL names buttons by position: South is A on Xbox and ✕ on PlayStation.
-/// Nintendo's printed A is on the right (East): milestone 7 handles that.
-fn from_button(button: Button) -> Option<Action> {
+/// SDL names buttons by position: South is the bottom one, A on Xbox and
+/// ✕ on PlayStation. Confirm and Back follow the printed letter, so on
+/// Nintendo (A on the right) they swap, and the "swap A and B" setting
+/// swaps them again. The other buttons follow the position.
+fn from_button(button: Button, confirm_is_east: bool) -> Option<Action> {
+    let (south, east) = if confirm_is_east {
+        (Action::Back, Action::Confirm)
+    } else {
+        (Action::Confirm, Action::Back)
+    };
     Some(match button {
-        Button::South => Action::Confirm,
-        Button::East => Action::Back,
+        Button::South => south,
+        Button::East => east,
         Button::West => Action::Search,
         Button::North => Action::Random,
         Button::LeftShoulder => Action::PreviousTab,
@@ -92,50 +361,21 @@ fn from_button(button: Button) -> Option<Action> {
     })
 }
 
-/// Keeps every connected controller open: SDL only sends button events for
-/// open ones. A controller that goes away is closed; nothing crashes.
-pub struct Controllers {
-    subsystem: Option<sdl3::GamepadSubsystem>,
-    open: Vec<sdl3::gamepad::Gamepad>,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl Controllers {
-    pub fn new(sdl: &sdl3::Sdl) -> Self {
-        let subsystem = match sdl.gamepad() {
-            Ok(subsystem) => Some(subsystem),
-            Err(error) => {
-                tracing::warn!("controllers unavailable: {error}");
-                None
-            }
-        };
-        Controllers {
-            subsystem,
-            open: Vec::new(),
-        }
-    }
-
-    /// Call for every event.
-    pub fn handle(&mut self, event: &Event) {
-        let Some(subsystem) = &self.subsystem else {
-            return;
-        };
-        match event {
-            Event::GamepadAdded { which, .. } => match subsystem.open(*which) {
-                Ok(gamepad) => {
-                    tracing::info!(
-                        "controller connected: {}",
-                        gamepad.name().unwrap_or_default()
-                    );
-                    self.open.push(gamepad);
-                }
-                Err(error) => tracing::warn!("could not open a controller: {error}"),
-            },
-            Event::GamepadRemoved { which, .. } => {
-                self.open
-                    .retain(|gamepad| gamepad.id().ok() != Some(*which));
-                tracing::info!("controller disconnected");
-            }
-            _ => {}
+    #[test]
+    fn confirm_follows_the_printed_letter() {
+        assert_eq!(from_button(Button::South, false), Some(Action::Confirm));
+        assert_eq!(from_button(Button::East, false), Some(Action::Back));
+        // Nintendo, or the swap setting: A is on the right.
+        assert_eq!(from_button(Button::East, true), Some(Action::Confirm));
+        assert_eq!(from_button(Button::South, true), Some(Action::Back));
+        // The others follow the position either way.
+        for swapped in [false, true] {
+            assert_eq!(from_button(Button::West, swapped), Some(Action::Search));
+            assert_eq!(from_button(Button::North, swapped), Some(Action::Random));
         }
     }
 }

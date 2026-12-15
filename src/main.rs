@@ -18,6 +18,7 @@ Usage:
   karaoke-star play <song.txt>          play a song's audio and log the clock (for testing)
   karaoke-star mics                     list the microphones and show what each one hears
   karaoke-star results-demo [1-4]       the results screen with made-up scores
+  karaoke-star widgets                  a test screen for controllers and widgets
   karaoke-star make-test-song <folder>  write the generated test song and duet into a folder";
 
 fn main() -> Result<ExitCode> {
@@ -61,6 +62,10 @@ fn main() -> Result<ExitCode> {
             };
             app::init_logging();
             results_demo::run(players).map(|()| ExitCode::SUCCESS)
+        }
+        ["widgets"] => {
+            app::init_logging();
+            karaoke_star::widgets_demo::run().map(|()| ExitCode::SUCCESS)
         }
         ["mics"] => {
             app::init_logging();

@@ -21,6 +21,8 @@ pub mod song;
 pub mod strings;
 pub mod testsong;
 pub mod theme;
+pub mod ui;
+pub mod widgets_demo;
 
 /// The app's name, used for the window title. SPEC section 1.
 pub const APP_NAME: &str = "Karaoke Star";

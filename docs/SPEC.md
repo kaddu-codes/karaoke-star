@@ -64,6 +64,8 @@ src/
   mics.rs            the `mics` command: lists the mics and shows what each one hears
   strings.rs         all interface text, so it can be translated
   testsong.rs        the generated test song (`make-test-song`)
+  results_demo.rs    the `results-demo` command: the results screen with made-up scores
+  widgets_demo.rs    the `widgets` command: a test screen for controllers and the shared widgets
   app.rs             SDL, window and GPU start-up, shared by the game and `play`
   song/              UltraStar parser, beat timing, voices            (pure)
   scoring/           hits, points, stars, highlights                  (pure)
@@ -72,8 +74,8 @@ src/
   media/             FFmpeg: audio decoder, video decoder
   audio/             output mixer, microphone capture, pitch workers
   gpu/               device, pipelines, texture atlas, text, particles
-  input/             actions, controller glyphs, focus navigation
-  ui/                shared widgets: button, segmented control, slider, switch, hint bar
+  input/             actions, hold to repeat, the stick, controller glyphs
+  ui/                focus navigation; shared widgets: button, segmented control, slider, switch, side navigation, settings row, hint bar
   screens/           start, songs, players, sing, pause, results, settings
   library/           folder scan, cache, cover thumbnails
   store/             database, settings file
@@ -365,11 +367,13 @@ Screens receive actions. Symbols follow the controller used last, or show keyboa
 | Previous, next letter | Ctrl + Page Up, Down | LT RT | L2 R2 | ZL ZR | L2 R2 |
 | Pause, settings | F10 | Menu | Options | + | ☰ |
 
-- Confirm and Back follow the **printed** letter, the other two follow the **position**.
-- D-pad and left stick move. Holding repeats after 350 ms, then every 90 ms.
-- Focus moves to the nearest element in that direction. Each screen remembers its focus.
-- Every screen shows the available buttons in a hint bar.
-- If Steam runs in the background, one controller may appear twice, or with the wrong type. Ignore the duplicate, and offer a manual symbol setting.
+- Confirm and Back follow the **printed** letter, the other two follow the **position**. "Swap A and B" swaps Confirm and Back again, on every controller (not the keyboard).
+- D-pad, arrow keys and left stick move. Holding repeats after 350 ms, then every 90 ms, on our own timing (the system's key repeat is ignored). A repeat is marked as one: a held move adjusts a control to its end and stops there; only a new press moves focus out of it.
+- The stick and the triggers count as pressed past halfway and released below 35%, so one resting near the line doesn't press over and over. The longer stick axis wins.
+- Focus moves to the nearest element in that direction: centre to centre, sideways distance costing 2.5 times as much as distance ahead, and only elements whose centre lies past the current one's edge. A settings row counts as one element, its whole width, so rows form a straight column. Each screen remembers its focus.
+- Every menu screen shows the available buttons in a hint bar. Symbols follow the controller used last, or keys after the keyboard; the "controller symbols" setting (Auto, Xbox, PlayStation, Nintendo, Steam) can fix them. Steam Deck and Steam Controller are known by name; other types come from SDL.
+- If Steam runs in the background, one controller may appear twice, or with the wrong type. The same action from another controller within 40 ms is ignored as a duplicate, and the symbol setting fixes a wrong type.
+- `karaoke-star widgets` is a test screen laid out like the settings: every shared widget, a "Last button" line that names each press and its controller, and working Controls rows (symbols, swap A and B).
 
 ## 12. Budgets
 

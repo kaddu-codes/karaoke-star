@@ -104,6 +104,30 @@ impl Text {
             .iter()
             .map(|bytes| fontdb::Source::Binary(Arc::new(*bytes)));
         let fonts = FontSystem::new_with_fonts(built_in);
+        let text = Text::with_fonts(fonts, family);
+        info!(
+            "fonts loaded in {:.0} ms ({} faces)",
+            started.elapsed().as_secs_f64() * 1000.0,
+            text.fonts.db().len()
+        );
+        text
+    }
+
+    /// Only the built-in fonts, without reading the system's: quick, for
+    /// tests that lay text out.
+    #[cfg(test)]
+    pub fn built_in_only() -> Text {
+        let mut db = fontdb::Database::new();
+        for bytes in BUILT_IN_FONTS {
+            db.load_font_data(bytes.to_vec());
+        }
+        Text::with_fonts(
+            FontSystem::new_with_locale_and_db("en".into(), db),
+            "Figtree",
+        )
+    }
+
+    fn with_fonts(fonts: FontSystem, family: &str) -> Text {
         let found = fonts
             .db()
             .faces()
@@ -111,11 +135,6 @@ impl Text {
         if !found {
             warn!("font {family:?} not found; using the system's default");
         }
-        info!(
-            "fonts loaded in {:.0} ms ({} faces)",
-            started.elapsed().as_secs_f64() * 1000.0,
-            fonts.db().len()
-        );
         Text {
             fonts,
             swash: SwashCache::new(),
@@ -124,6 +143,22 @@ impl Text {
             glyphs: HashMap::new(),
             pending: Vec::new(),
             full: false,
+        }
+    }
+
+    /// Lays out later text in another family, for a theme switched live.
+    /// Glyphs already in the atlas stay: each knows its own font.
+    pub fn set_family(&mut self, family: &str) {
+        if self.family != family {
+            let found = self
+                .fonts
+                .db()
+                .faces()
+                .any(|face| face.families.iter().any(|(name, _)| name == family));
+            if !found {
+                warn!("font {family:?} not found; using the system's default");
+            }
+            self.family = family.to_owned();
         }
     }
 

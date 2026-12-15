@@ -90,6 +90,77 @@ pub const SING_AGAIN: &str = "Sing again";
 pub const SHOW_NOTE_LIST: &str = "Show note list";
 pub const HIDE_NOTE_LIST: &str = "Hide note list";
 
+// Hint bars.
+pub const HINT_SELECT: &str = "Select";
+pub const HINT_ADJUST: &str = "Adjust";
+pub const HINT_SECTION: &str = "Section";
+pub const HINT_CLOSE: &str = "Close";
+pub const HINT_MOVE: &str = "Move";
+
+// The widget test screen (`karaoke-star widgets`). Titles and help follow
+// design 08, so the screen looks like the settings it will become.
+pub const WIDGETS_TITLE: &str = "Widgets";
+pub const SECTION_LOOK: &str = "Look";
+pub const SECTION_CONTROLS: &str = "Controls";
+pub const RESET_SECTION: &str = "Reset section";
+pub const CLOSE: &str = "Close";
+pub const THEME: &str = "Theme";
+pub const THEME_HELP: &str = "Changes the whole app";
+pub const THEME_CLEAN: &str = "Clean";
+pub const THEME_ARCADE: &str = "Arcade";
+pub const SPARKLES: &str = "Sparkles";
+pub const SPARKLES_HELP: &str = "Off also stops moving backgrounds";
+pub const SPARKLES_FULL: &str = "Full";
+pub const SPARKLES_SUBTLE: &str = "Subtle";
+pub const SPARKLES_OFF: &str = "Off";
+pub const TEXT_SIZE: &str = "Text and bars";
+pub const TEXT_SIZE_HELP: &str = "Large is easier to read from a sofa";
+pub const TEXT_NORMAL: &str = "Normal";
+pub const TEXT_LARGE: &str = "Large";
+pub const SYLLABLES: &str = "Syllables on the notes";
+pub const SYLLABLES_HELP: &str = "Small words above each bar";
+pub const SYMBOLS: &str = "Controller symbols";
+pub const SYMBOLS_HELP: &str = "Auto: the last one used";
+pub const SYMBOLS_AUTO: &str = "Auto";
+pub const SYMBOLS_XBOX: &str = "Xbox";
+pub const SYMBOLS_PLAYSTATION: &str = "PlayStation";
+pub const SYMBOLS_NINTENDO: &str = "Nintendo";
+pub const SYMBOLS_STEAM: &str = "Steam";
+pub const SWAP_AB: &str = "Swap A and B";
+pub const SWAP_AB_HELP: &str = "Confirm with the other button";
+pub const MIC_DELAY: &str = "Mic delay";
+pub const MIC_DELAY_HELP: &str = "Hold left or right: it keeps moving";
+pub const LAST_BUTTON: &str = "Last button";
+pub const LAST_BUTTON_HELP: &str = "Press anything to see what it does";
+pub const NOTHING_YET: &str = "Nothing yet";
+pub const KEYBOARD: &str = "Keyboard";
+pub const HELD: &str = "held";
+
+pub fn milliseconds(ms: i32) -> String {
+    format!("{ms} ms")
+}
+
+/// What an action is called on the test screen.
+pub fn action_name(action: crate::input::Action) -> &'static str {
+    use crate::input::Action::*;
+    match action {
+        Confirm => "Confirm",
+        Back => "Back",
+        Search => "Search",
+        Random => "Random",
+        PreviousTab => "Previous tab",
+        NextTab => "Next tab",
+        PreviousLetter => "Previous letter",
+        NextLetter => "Next letter",
+        Pause => "Pause",
+        Up => "Up",
+        Down => "Down",
+        Left => "Left",
+        Right => "Right",
+        Background => "Background",
+    }
+}
+
 /// Points with a thousands separator: 8,460.
 pub fn points(points: u32) -> String {
     let digits = points.to_string();

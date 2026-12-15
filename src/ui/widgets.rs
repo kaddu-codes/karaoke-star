@@ -1,0 +1,274 @@
+//! Drawing the shared widgets. Each takes the rect the screen laid out and
+//! whether it has focus; text comes laid out (`TextBlock`), so screens lay
+//! text out once and not every frame.
+
+use super::Rect;
+use crate::gpu::draw::{DrawList, Shape};
+use crate::gpu::text::{Text, TextBlock, TextStyle};
+use crate::theme::{Rgba, Theme};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonKind {
+    /// The one main thing to do: "Sing", "Back to songs".
+    Primary,
+    /// Beside a primary button, in footers.
+    Secondary,
+    /// Inside a page: "Reset section", "Look for new songs".
+    Plain,
+}
+
+/// The ring around whatever has focus, `radius` being the element's own.
+pub fn focus_ring(list: &mut DrawList, theme: &Theme, rect: Rect, radius: f32, alpha: f32) {
+    let w = &theme.widgets;
+    let out = w.focus_offset + w.focus_width;
+    let ring = rect.grown(out);
+    let shape = Shape::rounded(Rgba::TRANSPARENT, radius + out)
+        .with_outline(w.focus_width, w.focus.faded(alpha));
+    list.rect(ring.x, ring.y, ring.w, ring.h, &shape);
+}
+
+/// Text centred in `rect`.
+pub fn centred(list: &mut DrawList, text: &mut Text, block: &TextBlock, rect: Rect, ink: Rgba) {
+    let x = rect.x + (rect.w - block.width) / 2.0;
+    let y = rect.y + (rect.h - block.height) / 2.0;
+    text.draw(list, block, x, y, |_| ink);
+}
+
+/// Text at `x`, centred vertically in `rect`.
+fn left(list: &mut DrawList, text: &mut Text, block: &TextBlock, x: f32, rect: Rect, ink: Rgba) {
+    let y = rect.y + (rect.h - block.height) / 2.0;
+    text.draw(list, block, x, y, |_| ink);
+}
+
+/// The style a button's label is laid out in.
+pub fn button_style(theme: &Theme, kind: ButtonKind) -> TextStyle {
+    let w = &theme.widgets;
+    match kind {
+        ButtonKind::Primary => TextStyle::new(w.primary_size, w.primary_weight),
+        ButtonKind::Secondary | ButtonKind::Plain => {
+            TextStyle::new(w.control_size, w.control_weight)
+        }
+    }
+}
+
+/// How wide a button is around its label.
+pub fn button_width(theme: &Theme, label: &TextBlock, kind: ButtonKind) -> f32 {
+    let w = &theme.widgets;
+    let padding = match kind {
+        ButtonKind::Primary => w.primary_padding,
+        ButtonKind::Secondary | ButtonKind::Plain => w.control_padding,
+    };
+    label.width + 2.0 * padding
+}
+
+/// `alpha` fades a button that doesn't work yet.
+#[allow(clippy::too_many_arguments)]
+pub fn button(
+    list: &mut DrawList,
+    text: &mut Text,
+    theme: &Theme,
+    rect: Rect,
+    label: &TextBlock,
+    kind: ButtonKind,
+    focused: bool,
+    alpha: f32,
+) {
+    let ui = &theme.ui;
+    let (fill, ink, radius) = match kind {
+        ButtonKind::Primary => (ui.accent, ui.accent_text, ui.button_radius),
+        ButtonKind::Secondary => (ui.chip, ui.text, ui.button_radius),
+        ButtonKind::Plain => (ui.chip, ui.text, theme.widgets.control_radius),
+    };
+    let radius = radius.min(rect.h / 2.0);
+    if focused {
+        focus_ring(list, theme, rect, radius, alpha);
+    }
+    list.rect(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        &Shape::rounded(fill.faded(alpha), radius),
+    );
+    centred(list, text, label, rect, ink.faded(alpha));
+}
+
+/// One entry of a side navigation: filled when it is the section shown.
+pub fn nav_item(
+    list: &mut DrawList,
+    text: &mut Text,
+    theme: &Theme,
+    rect: Rect,
+    label: &TextBlock,
+    (selected, focused): (bool, bool),
+) {
+    let ui = &theme.ui;
+    let w = &theme.widgets;
+    if focused {
+        focus_ring(list, theme, rect, w.nav_radius, 1.0);
+    }
+    let ink = if selected {
+        let fill = Shape::rounded(ui.accent, w.nav_radius);
+        list.rect(rect.x, rect.y, rect.w, rect.h, &fill);
+        ui.accent_text
+    } else {
+        ui.text
+    };
+    left(list, text, label, rect.x + w.nav_inset, rect, ink);
+}
+
+/// The widths of a segmented control's options: each its label plus an
+/// equal share of the room left. Pure.
+pub fn segment_widths(room: f32, labels: &[f32]) -> Vec<f32> {
+    let n = labels.len().max(1) as f32;
+    let spare = (room - labels.iter().sum::<f32>()) / n;
+    labels.iter().map(|w| w + spare).collect()
+}
+
+/// A row of options, one chosen. Left and Right change it.
+pub fn segmented(
+    list: &mut DrawList,
+    text: &mut Text,
+    theme: &Theme,
+    rect: Rect,
+    labels: &[TextBlock],
+    (selected, focused): (usize, bool),
+) {
+    let ui = &theme.ui;
+    let w = &theme.widgets;
+    if focused {
+        focus_ring(list, theme, rect, w.control_radius, 1.0);
+    }
+    let well = Shape::rounded(ui.well, w.control_radius);
+    list.rect(rect.x, rect.y, rect.w, rect.h, &well);
+    let gaps = w.segment_gap * labels.len().saturating_sub(1) as f32;
+    let room = rect.w - 2.0 * w.segment_padding - gaps;
+    let widths = segment_widths(room, &labels.iter().map(|l| l.width).collect::<Vec<_>>());
+    let mut x = rect.x + w.segment_padding;
+    let inner_h = rect.h - 2.0 * w.segment_padding;
+    for (i, (label, width)) in labels.iter().zip(widths).enumerate() {
+        let option = Rect::new(x, rect.y + w.segment_padding, width, inner_h);
+        let ink = if i == selected {
+            let fill = Shape::rounded(ui.accent, w.segment_radius);
+            list.rect(option.x, option.y, option.w, option.h, &fill);
+            ui.accent_text
+        } else {
+            ui.text
+        };
+        centred(list, text, label, option, ink);
+        x += width + w.segment_gap;
+    }
+}
+
+/// On or off. `rect` is the switch itself; Confirm toggles it.
+pub fn switch(list: &mut DrawList, theme: &Theme, rect: Rect, on: bool, focused: bool) {
+    let ui = &theme.ui;
+    let w = &theme.widgets;
+    let radius = rect.h / 2.0;
+    if focused {
+        focus_ring(list, theme, rect, radius, 1.0);
+    }
+    let (track, knob) = if on {
+        (ui.accent, ui.accent_text)
+    } else {
+        (w.switch_off, w.switch_knob_off)
+    };
+    list.rect(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        &Shape::rounded(track, radius),
+    );
+    let inset = (rect.h - w.switch_knob) / 2.0;
+    let x = if on {
+        rect.x + rect.w - inset - w.switch_knob
+    } else {
+        rect.x + inset
+    };
+    let knob_shape = Shape::rounded(knob, w.switch_knob / 2.0);
+    list.rect(x, rect.y + inset, w.switch_knob, w.switch_knob, &knob_shape);
+}
+
+/// A value along a track, with its text on the right. `fraction` is 0 to 1.
+pub fn slider(
+    list: &mut DrawList,
+    text: &mut Text,
+    theme: &Theme,
+    rect: Rect,
+    (fraction, value): (f32, &TextBlock),
+    focused: bool,
+) {
+    let ui = &theme.ui;
+    let w = &theme.widgets;
+    if focused {
+        focus_ring(list, theme, rect, w.control_radius, 1.0);
+    }
+    let track_w = rect.w - w.value_width - w.value_gap - w.slider_knob;
+    let track_x = rect.x + w.slider_knob / 2.0;
+    let mid = rect.y + rect.h / 2.0;
+    let track_y = mid - w.slider_track / 2.0;
+    let round = w.slider_track / 2.0;
+    list.rect(
+        track_x,
+        track_y,
+        track_w,
+        w.slider_track,
+        &Shape::rounded(ui.well, round),
+    );
+    let filled = track_w * fraction.clamp(0.0, 1.0);
+    list.rect(
+        track_x,
+        track_y,
+        filled,
+        w.slider_track,
+        &Shape::rounded(ui.accent, round),
+    );
+    let knob = Shape::rounded(ui.accent, w.slider_knob / 2.0);
+    list.rect(
+        track_x + filled - w.slider_knob / 2.0,
+        mid - w.slider_knob / 2.0,
+        w.slider_knob,
+        w.slider_knob,
+        &knob,
+    );
+    let value_x = rect.x + rect.w - value.width;
+    left(list, text, value, value_x, rect, ui.text);
+}
+
+/// A settings row: its title and help on the left, a line under it. The
+/// control on the right is drawn by the caller.
+pub fn row(
+    list: &mut DrawList,
+    text: &mut Text,
+    theme: &Theme,
+    rect: Rect,
+    (title, help): (&TextBlock, Option<&TextBlock>),
+) {
+    let ui = &theme.ui;
+    let height = title.height + help.map_or(0.0, |h| h.height);
+    let y = rect.y + (rect.h - height) / 2.0;
+    text.draw(list, title, rect.x, y, |_| ui.text);
+    if let Some(help) = help {
+        text.draw(list, help, rect.x, y + title.height, |_| ui.text_soft);
+    }
+    list.rect(
+        rect.x,
+        rect.y + rect.h - 1.0,
+        rect.w,
+        1.0,
+        &Shape::filled(ui.rule),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_share_the_spare_room_evenly() {
+        let widths = segment_widths(300.0, &[40.0, 80.0, 60.0]);
+        assert_eq!(widths, vec![80.0, 120.0, 100.0]);
+        assert!((widths.iter().sum::<f32>() - 300.0).abs() < 1e-3);
+    }
+}

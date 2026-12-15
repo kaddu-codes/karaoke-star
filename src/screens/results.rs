@@ -13,7 +13,7 @@
 //!
 //! Not yet: avatars, names, personal bests and song records come with
 //! profiles (milestone 9), and so do "Change players" and "Save to a
-//! profile". The hint bar comes with the shared widgets (milestone 7).
+//! profile".
 
 use crate::gpu::draw::{DrawList, MarkerShape, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
@@ -24,6 +24,8 @@ use crate::screens::sing::{PlayerResult, Results};
 use crate::screens::sparkles::Sparkles;
 use crate::strings;
 use crate::theme::{Results as ResultsTheme, Rgba, Theme};
+use crate::ui::Rect;
+use crate::ui::widgets::{self, ButtonKind};
 
 /// The design's timeline, in seconds from the screen appearing.
 const COUNT: f64 = 0.6;
@@ -348,41 +350,14 @@ impl ResultsScreen {
         let mut x = (list.width - total) / 2.0;
         let button_y = y + (r.footer_height - r.button_height) / 2.0;
         for (i, &w) in widths.iter().enumerate() {
-            let primary = BUTTONS[i] == Button::NextSong;
-            let (fill, ink) = if primary {
-                (ui.accent, ui.accent_text)
+            let kind = if BUTTONS[i] == Button::NextSong {
+                ButtonKind::Primary
             } else {
-                (ui.chip, ui.text)
+                ButtonKind::Secondary
             };
-            let radius = r.button_height / 2.0;
-            if ready && i == self.focus {
-                let o = r.focus_offset + r.focus_width;
-                let ring = Shape::rounded(Rgba::TRANSPARENT, radius + o)
-                    .with_outline(r.focus_width, ui.text);
-                list.rect(
-                    x - o,
-                    button_y - o,
-                    w + 2.0 * o,
-                    r.button_height + 2.0 * o,
-                    &ring,
-                );
-            }
-            list.rect(
-                x,
-                button_y,
-                w,
-                r.button_height,
-                &Shape::rounded(fill.faded(alpha), radius),
-            );
-            let block = label(i);
-            let ink = ink.faded(alpha);
-            text.draw(
-                list,
-                block,
-                x + (w - block.width) / 2.0,
-                button_y + (r.button_height - block.height) / 2.0,
-                |_| ink,
-            );
+            let rect = Rect::new(x, button_y, w, r.button_height);
+            let focused = ready && i == self.focus;
+            widgets::button(list, text, theme, rect, label(i), kind, focused, alpha);
             x += w + r.button_gap;
         }
     }

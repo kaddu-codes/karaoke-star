@@ -14,7 +14,7 @@ use crate::audio::Playback;
 use crate::audio::mic::{self, Mic, MicInfo};
 use crate::gpu::draw::DrawList;
 use crate::gpu::text::Text;
-use crate::input::{self, Controllers};
+use crate::input::Input;
 use crate::library::files::{Lookup, find_file};
 use crate::play::tracks_for_song;
 use crate::scoring::Difficulty;
@@ -163,7 +163,7 @@ pub fn run(song_path: &Path, options: &SingOptions) -> Result<()> {
         .sdl
         .audio()
         .map_err(|e| anyhow!("could not start SDL audio: {e}"))?;
-    let mut controllers = Controllers::new(&app.sdl);
+    let mut input = Input::new(&app.sdl);
     let mut text = fonts
         .join()
         .map_err(|_| anyhow!("the font loader stopped unexpectedly"))?;
@@ -212,7 +212,7 @@ pub fn run(song_path: &Path, options: &SingOptions) -> Result<()> {
         // GPU waits for the display, which paces the loop. Otherwise sleep
         // until something happens.
         let mut events: Vec<Event> = Vec::new();
-        if !is_animating(&screen) && !redraw {
+        if !is_animating(&screen) && !redraw && !input.is_holding() {
             events.extend(app.events.wait_event_timeout(IDLE_WAIT));
         }
         events.extend(app.events.poll_iter());
@@ -223,7 +223,9 @@ pub fn run(song_path: &Path, options: &SingOptions) -> Result<()> {
                 info!("bye");
                 return Ok(());
             }
-            controllers.handle(event);
+            if let Some(press) = input.handle(event) {
+                actions.push(press.action);
+            }
             match *event {
                 Event::AudioDeviceAdded {
                     which,
@@ -263,10 +265,8 @@ pub fn run(song_path: &Path, options: &SingOptions) -> Result<()> {
                 _ => {}
             }
             redraw |= app::needs_redraw(event);
-            if let Some(action) = input::action_for(event) {
-                actions.push(action);
-            }
         }
+        actions.extend(input.repeats().map(|p| p.action));
         redraw |= !actions.is_empty();
 
         let now = Instant::now();

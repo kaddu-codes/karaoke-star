@@ -1,0 +1,88 @@
+//! The hint bar along the bottom: which buttons do what, in the symbols of
+//! the controller used last (SPEC section 11).
+
+use crate::gpu::draw::{DrawList, Shape};
+use crate::gpu::text::{Text, TextBlock, TextStyle};
+use crate::input::glyphs::{self, Glyph, Symbols};
+use crate::theme::Theme;
+
+pub struct HintBar {
+    items: Vec<(Glyph, String)>,
+    laid: Option<Laid>,
+}
+
+/// The key caps and words, laid out for these symbols and this theme
+/// (by name); laid out again when either changes.
+struct Laid {
+    symbols: Symbols,
+    theme: String,
+    hints: Vec<(TextBlock, TextBlock)>,
+}
+
+impl HintBar {
+    pub fn new(items: &[(Glyph, &str)]) -> HintBar {
+        HintBar {
+            items: items.iter().map(|(g, s)| (*g, (*s).to_owned())).collect(),
+            laid: None,
+        }
+    }
+
+    /// Where the bar starts: a screen's content ends here.
+    pub fn top(theme: &Theme, list: &DrawList) -> f32 {
+        list.height - theme.widgets.bar_height
+    }
+
+    /// Draws the bar and its hints from the left. A primary button on the
+    /// right is the screen's own, drawn on top.
+    pub fn draw(&mut self, list: &mut DrawList, text: &mut Text, theme: &Theme, symbols: Symbols) {
+        let ui = &theme.ui;
+        let w = &theme.widgets;
+        let fresh = self
+            .laid
+            .as_ref()
+            .is_some_and(|l| l.symbols == symbols && l.theme == theme.name);
+        if !fresh {
+            let key = TextStyle::new(w.key_size, w.key_weight).with_line_height(w.key_height);
+            let label = TextStyle::new(w.hint_size, w.hint_weight);
+            let laid = self
+                .items
+                .iter()
+                .map(|(g, words)| {
+                    (
+                        text.layout(glyphs::glyph(*g, symbols), key),
+                        text.layout(words, label),
+                    )
+                })
+                .collect();
+            self.laid = Some(Laid {
+                symbols,
+                theme: theme.name.clone(),
+                hints: laid,
+            });
+        }
+
+        let top = HintBar::top(theme, list);
+        list.rect(0.0, top, list.width, w.bar_height, &Shape::filled(ui.bar));
+        if let Some(line) = ui.bar_top_line.0 {
+            list.rect(0.0, top, list.width, w.bar_line, &Shape::filled(line));
+        }
+        let Some(Laid { hints: laid, .. }) = &self.laid else {
+            return;
+        };
+        let mid = top + w.bar_height / 2.0;
+        let mut x = w.bar_padding;
+        for (key, label) in laid {
+            let cap = (key.width + 2.0 * w.key_padding).max(w.key_height);
+            let cap_y = mid - w.key_height / 2.0;
+            let shape = Shape::rounded(w.key, w.key_height / 2.0);
+            list.rect(x, cap_y, cap, w.key_height, &shape);
+            let key_y = mid - key.height / 2.0;
+            text.draw(list, key, x + (cap - key.width) / 2.0, key_y, |_| {
+                w.key_text
+            });
+            x += cap + w.hint_inner_gap;
+            text.draw(list, label, x, mid - label.height / 2.0, |_| ui.text_soft);
+            x += label.width + w.hint_gap;
+        }
+    }
+}

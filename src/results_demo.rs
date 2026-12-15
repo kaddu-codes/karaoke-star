@@ -10,7 +10,7 @@ use sdl3::event::Event;
 use crate::app;
 use crate::gpu::draw::DrawList;
 use crate::gpu::text::Text;
-use crate::input::{self, Controllers};
+use crate::input::Input;
 use crate::scoring::highlights::Highlight;
 use crate::scoring::{Difficulty, Outcome};
 use crate::screens::results::{ResultsNext, ResultsScreen};
@@ -87,7 +87,7 @@ pub fn run(players: usize) -> Result<()> {
         .context("could not start the font loader")?;
     let mut app = app::open(Some("Results"))?;
     app.gpu.clear(&app.window, theme.ui.ground)?;
-    let mut controllers = Controllers::new(&app.sdl);
+    let mut input = Input::new(&app.sdl);
     let mut text = fonts
         .join()
         .map_err(|_| anyhow!("the font loader stopped unexpectedly"))?;
@@ -99,9 +99,9 @@ pub fn run(players: usize) -> Result<()> {
             if matches!(event, Event::Quit { .. }) {
                 return Ok(());
             }
-            controllers.handle(&event);
-            actions.extend(input::action_for(&event));
+            actions.extend(input.handle(&event).map(|p| p.action));
         }
+        actions.extend(input.repeats().map(|p| p.action));
         let now = Instant::now();
         let dt = (now - last_frame).as_secs_f64();
         last_frame = now;
