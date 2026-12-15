@@ -23,7 +23,6 @@ bar_top_line = ""
 
 [players]
 colors = ["#ff7d76", "#7cc4ff", "#7ed69a", "#c3a2ff"]
-trail = ["#ffdcd9", "#d9ecff", "#dcf3e3", "#eee5ff"]
 on_color = "#0b1a28"
 
 [notes]
@@ -43,8 +42,7 @@ now_line_width = 2
 marker_size = 18
 marker = "#ffffff"
 marker_glow = 22
-trail_width = 3
-trail_opacity = 0.8
+off_note_opacity = 0.45
 
 [lyrics]
 size = 48

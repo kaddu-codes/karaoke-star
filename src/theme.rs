@@ -119,7 +119,6 @@ pub struct Ui {
 pub struct Players {
     /// By slot: P1 red, P2 blue, P3 green, P4 purple (rule 8).
     pub colors: [Rgba; 4],
-    pub trail: [Rgba; 4],
     pub on_color: Rgba,
 }
 
@@ -143,8 +142,8 @@ pub struct Notes {
     /// The marker's own colour; its glow is the player's.
     pub marker: Rgba,
     pub marker_glow: f32,
-    pub trail_width: f32,
-    pub trail_opacity: f32,
+    /// Sung blocks off the note are the player colour at this opacity.
+    pub off_note_opacity: f32,
 }
 
 #[derive(Debug, Clone, Deserialize)]

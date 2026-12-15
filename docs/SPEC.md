@@ -269,9 +269,9 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 
 - Notes scroll right to left at constant speed. The "now" line is at 25% of the width. Default 200 px per second at 1280 wide (about 4.8 s ahead), Slow 150, Fast 270.
 - Height is pitch. One semitone is always the same distance (12 px at 1280x720, a line every 2 semitones), and the range is fixed for the whole song. If the song's range doesn't fit, glide slowly between lines. A duet lane holds about 13 semitones, so duets glide more often.
-- The sung pitch is moved to the octave nearest the target, so deep voices stay on screen. While the voice goes on it keeps that octave until it is more than 9 semitones from the target, so a steady voice never jumps an octave when the note changes. Where it does move octave, the trail breaks instead of drawing a vertical line.
-- The trail is smoothed a little for display (about 35 ms). The marker is drawn a short, measured time behind the newest pitch, so it moves evenly although pitch arrives in bursts. Scoring uses the unsmoothed pitch.
-- The marker sits on the "now" line and leaves a trail. Bars fill in the player colour while hit. Missed notes stay dim. There is no red flash and no buzzer.
+- What is sung is drawn as blocks on the note grid, like the notes: one pitch per beat (the median of its 10 ms steps), moved to the octave nearest the note so deep voices stay on screen, then rounded to a semitone. Beats at the same semitone in one note join into one block. A voice just past the half-way point between two semitones stays on the semitone it had, so it doesn't flicker.
+- **Snapping:** within the tolerance of the note (Medium's 1 semitone until difficulty exists, then the difficulty's), the block is drawn on the note in the full player colour, so the bar fills while it is hit. Off the note, it sits on its own semitone, fainter. Rap notes fill whenever a voice is heard. Nothing is drawn for freestyle notes or between notes.
+- The marker sits on the "now" line at the current sung pitch on the grid, also between notes, so singers can find the next note. Blocks are drawn up to a short, measured time behind the newest pitch, so they grow evenly although pitch arrives in bursts. Missed notes stay dim. There is no red flash and no buzzer.
 - Golden notes: sparkles stream from the marker while hit, and burst when the whole note was hit.
 - Rap and freestyle notes get a different, hatched look.
 - Lyrics stand still at the bottom: current line, next line below. Syllables light up when sung. A tag shows who sings: a name or "Together".
@@ -287,7 +287,7 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 | 2 | two lanes | two lanes, one per part |
 | 3 or 4 | two lanes, up to two singers each | two lanes, one per part |
 
-Two singers in one lane share the notes. Each has their own marker and trail, and bars are split into an upper and a lower half.
+Two singers in one lane share the notes. Each has their own marker and blocks: the first singer's blocks fill the upper half of the bar, the second's the lower half.
 
 Marker shapes: P1 circle, P2 rounded square, P3 triangle, P4 diamond.
 
@@ -393,7 +393,7 @@ Do them in order. Each ends with something the owner can try.
 | 2 | Audio playback and clock | A song plays. The log shows a steady position. Pause and seek work |
 | 3 | Singing screen without mic, Clean theme | Notes and lyrics run in time with a real song |
 | 4 | Video background | Video stays in sync after pausing and seeking. All three background modes work |
-| 5 | Microphones and live pitch | Two mics show two separate trails at the right height |
+| 5 | Microphones and live pitch | Two mics show two separate singers' blocks at the right height |
 | 6 | Scoring, sparkles, results | Two people sing and get plausible scores, stars and a crown |
 | 7 | Actions, focus, hint bar, shared widgets | A test screen works fully with each controller |
 | 8 | Library, song picker, search, on-screen keyboard | Finding and starting any song takes only a controller |

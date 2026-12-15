@@ -9,7 +9,7 @@
 //!
 //! Pure: times in seconds, pitches in semitones, no drawing.
 
-use crate::song::timing::beat_to_seconds;
+use crate::song::timing::{beat_to_seconds, seconds_per_beat};
 use crate::song::{NoteKind, Song, Voice};
 
 /// Scroll speed, a setting. SPEC section 8: pixels per second at 1280 wide.
@@ -36,6 +36,10 @@ impl ScrollSpeed {
 pub struct TimedNote {
     pub start_s: f64,
     pub end_s: f64,
+    /// The same span in beats: from `start_beat` up to, not including,
+    /// `end_beat`.
+    pub start_beat: i32,
+    pub end_beat: i32,
     pub pitch: i32,
     pub kind: NoteKind,
 }
@@ -44,6 +48,9 @@ pub struct TimedNote {
 #[derive(Debug, Clone)]
 pub struct TimedVoice {
     pub notes: Vec<TimedNote>,
+    /// Where beat 0 is, and how long a beat lasts, in seconds.
+    pub gap_s: f64,
+    pub beat_s: f64,
     /// Where each line ends: a thin vertical mark.
     pub line_ends_s: Vec<f64>,
     /// Each line's time span and pitch range, for the pitch view.
@@ -72,6 +79,8 @@ impl TimedVoice {
                 notes.push(TimedNote {
                     start_s: seconds(note.start_beat),
                     end_s: seconds(note.end_beat()),
+                    start_beat: note.start_beat,
+                    end_beat: note.end_beat(),
                     pitch: note.pitch,
                     kind: note.kind,
                 });
@@ -87,6 +96,8 @@ impl TimedVoice {
         notes.sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
         TimedVoice {
             notes,
+            gap_s: song.gap_s,
+            beat_s: seconds_per_beat(song.bpm),
             line_ends_s,
             lines,
         }

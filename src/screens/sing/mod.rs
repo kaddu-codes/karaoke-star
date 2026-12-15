@@ -29,7 +29,7 @@ use crate::song::{NoteKind, Song};
 use crate::strings;
 use crate::theme::{Rgba, Theme};
 use background::{Background, BackgroundFiles, Mode};
-use singers::{Trail, lanes};
+use singers::{Sung, SungBlock, lanes};
 use view::{PitchView, ScrollSpeed, TimedVoice, note_area_visibility};
 
 /// SPEC section 5, "Resume after pause": go back this far, then count down.
@@ -88,7 +88,7 @@ struct Singer {
     /// 0 for P1: decides colour and marker shape (rule 8).
     slot: usize,
     mic: Mic,
-    trail: Trail,
+    sung: Sung,
     /// How far behind the song (after the mic delay) the newest pitch
     /// usually is. Starts high and settles.
     lag_s: f64,
@@ -127,6 +127,8 @@ pub struct SingScreen {
     /// When the position last jumped, on the playback timer. Anything sung
     /// before it belongs to the old position.
     jumped_at_s: f64,
+    /// Reused each frame for the blocks being drawn.
+    blocks: Vec<SungBlock>,
 
     title: TextBlock,
     paused: TextBlock,
@@ -155,7 +157,7 @@ impl SingScreen {
             .map(|(slot, mic)| Singer {
                 slot,
                 mic,
-                trail: Trail::default(),
+                sung: Sung::default(),
                 lag_s: START_LAG_S,
             })
             .collect();
@@ -196,6 +198,7 @@ impl SingScreen {
             backdrop: None,
             notice: None,
             singers,
+            blocks: Vec::new(),
             heard: Vec::new(),
             jumped_at_s: 0.0,
             phrases: lyrics::phrases(&song),
@@ -315,11 +318,11 @@ impl SingScreen {
     fn jumped(&mut self, now_s: f64) {
         self.jumped_at_s = now_s;
         for singer in &mut self.singers {
-            singer.trail.clear();
+            singer.sung.clear();
         }
     }
 
-    /// Takes what each mic heard and adds it to that singer's trail. Only
+    /// Takes what each mic heard and adds it to that singer's blocks. Only
     /// while playing: during a pause or the countdown the song doesn't move.
     fn listen(&mut self, now_s: f64) {
         let mut heard = std::mem::take(&mut self.heard);
@@ -337,9 +340,9 @@ impl SingScreen {
                     continue;
                 }
                 let song_s = song_time_of(h.at_s, now_s, self.position_s, MIC_DELAY_S);
-                singer.trail.add(song_s, h.midi, &lane.notes);
+                singer.sung.add(song_s, h.midi, &lane.notes);
             }
-            if let Some(newest_s) = singer.trail.newest_s() {
+            if let Some(newest_s) = singer.sung.newest_s() {
                 let seen = self.position_s - MIC_DELAY_S - newest_s;
                 singer.lag_s = if seen > singer.lag_s {
                     seen
@@ -348,7 +351,7 @@ impl SingScreen {
                 }
                 .clamp(MIN_LAG_S, MAX_LAG_S);
             }
-            singer.trail.forget_before(self.position_s);
+            singer.sung.forget_before(self.position_s);
         }
         self.heard = heard;
     }
@@ -363,7 +366,7 @@ impl SingScreen {
         self.singers.push(Singer {
             slot,
             mic,
-            trail: Trail::default(),
+            sung: Sung::default(),
             lag_s: START_LAG_S,
         });
         self.singers.sort_by_key(|s| s.slot);
@@ -458,7 +461,14 @@ impl SingScreen {
             draw_lane(list, theme, lane, &geometry, alpha);
             for &index in &lane.singers {
                 if let Some(singer) = self.singers.get(index) {
-                    draw_singer(list, theme, lane, singer, &geometry);
+                    draw_singer(
+                        list,
+                        theme,
+                        lane,
+                        (index, singer),
+                        &geometry,
+                        &mut self.blocks,
+                    );
                 }
             }
             if let Some(label) = &lane.label {
@@ -700,36 +710,58 @@ fn lane_y(theme: &Theme, lane: &Lane, g: &LaneGeometry, pitch: f64) -> f32 {
     g.top + bar / 2.0 + (1.0 - height) * usable
 }
 
-/// A singer's trail and, while they are heard, their marker on the "now"
-/// line. Colours and shapes by slot (rule 8).
-fn draw_singer(list: &mut DrawList, theme: &Theme, lane: &Lane, singer: &Singer, g: &LaneGeometry) {
+/// A singer's blocks and, while they are heard, their marker on the "now"
+/// line. Colours and shapes by slot (rule 8). Singers who share a lane each
+/// get their part of the bar's height (SPEC section 8).
+fn draw_singer(
+    list: &mut DrawList,
+    theme: &Theme,
+    lane: &Lane,
+    (index, singer): (usize, &Singer),
+    g: &LaneGeometry,
+    blocks: &mut Vec<SungBlock>,
+) {
     let notes = &theme.notes;
+    let gap = theme.sing.note_gap;
     let slot = singer.slot.min(3);
-    let trail = theme.players.trail[slot].faded(notes.trail_opacity);
-    let point = |p: singers::TrailPoint| {
-        (
-            g.x_of(p.song_s),
-            lane_y(theme, lane, g, p.pitch.unwrap_or(0.0)),
-        )
-    };
-    // The trail is drawn up to a moment a little behind the newest pitch,
-    // and the marker shows the pitch at that moment.
+    let color = theme.players.colors[slot];
+    let bar = notes.bar_height;
+    let sharing = lane.singers.len().max(1);
+    let place = lane.singers.iter().position(|&s| s == index).unwrap_or(0);
+    let height = bar / sharing as f32;
+    let radius = notes.bar_radius / sharing as f32;
+    // Drawn up to a moment a little behind the newest pitch, so the
+    // blocks grow evenly although pitch arrives in bursts.
     let tip_s = g.time_s - MIC_DELAY_S - singer.lag_s;
-    for (a, b) in singer.trail.segments(tip_s) {
-        list.segment(point(a), point(b), notes.trail_width, trail);
+    singer.sung.blocks_until(tip_s, &lane.notes, blocks);
+    for block in blocks.iter() {
+        let x = g.x_of(block.start_s);
+        let mut end_x = g.x_of(block.end_s);
+        // Not past the end of the note's bar.
+        if let Some(note) = lane.notes.notes.get(block.note) {
+            end_x = end_x.min(g.x_of(note.end_s) - gap);
+        }
+        if end_x <= x {
+            continue;
+        }
+        let top = lane_y(theme, lane, g, block.pitch) - bar / 2.0 + place as f32 * height;
+        let fill = if block.on_note {
+            color
+        } else {
+            color.faded(notes.off_note_opacity)
+        };
+        let shape = Shape::rounded(fill, radius.min((end_x - x) / 2.0));
+        list.rect(x, top, end_x - x, height, &shape);
     }
-    if let Some((from, here)) = singer.trail.at(tip_s) {
-        let (x, y) = point(here);
-        // The trail runs on to the marker.
-        list.segment(point(from), (x, y), notes.trail_width, trail);
-        list.segment((x, y), (g.now_x, y), notes.trail_width, trail);
+    if let Some(pitch) = singer.sung.marker_at(tip_s) {
+        let y = lane_y(theme, lane, g, pitch);
         list.marker(
             (g.now_x, y),
             notes.marker_size,
             MarkerShape::for_slot(slot),
             notes.marker,
             notes.marker_glow,
-            theme.players.colors[slot],
+            color,
         );
     }
 }
