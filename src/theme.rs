@@ -200,7 +200,11 @@ pub struct Sing {
     pub lane_top: f32,
     pub lane_bottom: f32,
     pub lane_gap: f32,
+    /// One semitone's height when the song's range fits at this size, and
+    /// the most it can be.
     pub semitone: f32,
+    /// The least a semitone may shrink to so a wide song still fits.
+    pub min_semitone: f32,
     pub pitch_line_every: i32,
     pub note_gap: f32,
     pub hatch_spacing: f32,

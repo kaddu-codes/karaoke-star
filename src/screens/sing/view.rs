@@ -66,6 +66,13 @@ struct LineRange {
 }
 
 impl TimedVoice {
+    /// Semitones from the lowest to the highest note.
+    pub fn pitch_range(&self) -> i32 {
+        let low = self.lines.iter().map(|l| l.low).min().unwrap_or(0);
+        let high = self.lines.iter().map(|l| l.high).max().unwrap_or(0);
+        high - low
+    }
+
     pub fn new(song: &Song, voice: &Voice) -> Self {
         let seconds = |beat: i32| beat_to_seconds(song, f64::from(beat));
         let mut notes = Vec::new();
@@ -133,7 +140,9 @@ impl PitchView {
         let (song_low, song_high) = (f64::from(song_low), f64::from(song_high));
 
         // The whole song fits: centre it, and never move.
-        if song_high - song_low <= span || lines.is_empty() {
+        // (The screen sizes semitones so a range fits exactly: allow for
+        // rounding.)
+        if song_high - song_low <= span + 1e-6 || lines.is_empty() {
             return PitchView {
                 span,
                 first_low: (song_low + song_high) / 2.0 - span / 2.0,

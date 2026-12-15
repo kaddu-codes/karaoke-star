@@ -83,6 +83,7 @@ lane_top = 108
 lane_bottom = 486
 lane_gap = 42
 semitone = 12
+min_semitone = 5
 pitch_line_every = 2
 note_gap = 5
 hatch_spacing = 8
