@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Start screen, arcade</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&display=swap">
+<style>
+body{margin:0}
+a{color:#ffffff}a:hover{color:#ffffff}
+a:focus-visible{outline:0}
+</style>
+</helmet>
+<a href="SongsArcade.dc.html" aria-label="Press Start" style="position: relative; display: block; width: 100%; height: 100vh; min-height: 520px; overflow: hidden; background: #43189c; color: #ffffff; font-family: 'Lilita One', sans-serif; text-align: center; text-decoration: none">
+<svg aria-hidden="true" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" style="position: absolute; left: 0; top: 0; width: 100%; height: 100%">
+<rect width="1280" height="720" fill="#43189c"></rect>
+<g fill="#5a27c4"><path d="M640 430 L1740 430 L1726 258Z"></path><path d="M640 430 L1686 90 L1620 -69Z"></path><path d="M640 430 L1530 -217 L1418 -348Z"></path><path d="M640 430 L1287 -460 L1139 -550Z"></path><path d="M640 430 L980 -616 L812 -656Z"></path><path d="M640 430 L640 -670 L468 -656Z"></path><path d="M640 430 L300 -616 L141 -550Z"></path><path d="M640 430 L-7 -460 L-138 -348Z"></path><path d="M640 430 L-250 -217 L-340 -69Z"></path><path d="M640 430 L-406 90 L-446 258Z"></path></g>
+<circle cx="640" cy="430" r="170" fill="#ff7a2f"></circle>
+<g fill="#250a5c"><rect x="0" y="420" width="90" height="300"></rect><rect x="90" y="370" width="70" height="350"></rect><rect x="160" y="450" width="110" height="270"></rect><rect x="270" y="400" width="60" height="320"></rect><rect x="330" y="460" width="120" height="260"></rect><rect x="830" y="450" width="100" height="270"></rect><rect x="930" y="390" width="80" height="330"></rect><rect x="1010" y="440" width="90" height="280"></rect><rect x="1100" y="360" width="70" height="360"></rect><rect x="1170" y="430" width="110" height="290"></rect></g>
+<rect y="560" width="1280" height="160" fill="#1a0738"></rect>
+</svg>
+<span aria-hidden="true" style="position: absolute; inset: 0; background: rgba(16, 4, 38, 0.12)"></span>
+<span style="position: absolute; left: 0; right: 0; top: 15%; display: block; font-size: clamp(64px, 12vw, 176px); line-height: 1.1; font-weight: 400; text-shadow: 0 5px 0 #ff5252, 0 10px 0 #1a0738">Karaoke Star</span>
+<span style="position: absolute; left: 0; right: 0; top: 45%; display: flex; justify-content: center"><span style="display: block; padding: 10px 34px; border-radius: 14px; background: #ffd42e; color: #1a0738; font-size: 40px; line-height: 1.2; font-weight: 400; opacity: {{ glow }}; transform: scale({{ grow }})">Press Start</span></span>
+<span aria-hidden="true" style="position: absolute; left: 50%; top: 64%; display: block; width: 1280px; height: 170px; margin-left: -640px">
+<sc-for list="{{ notes }}" as="n" hint-placeholder-count="12"><span style="position: absolute; left: {{ n.x }}px; top: {{ n.y }}px; display: block; width: {{ n.w }}px; height: 22px; border-radius: 8px; box-sizing: border-box; background: #2c0d6b; box-shadow: inset 0 0 0 3px {{ n.c }}"><span style="display: block; width: {{ n.f }}px; height: 22px; border-radius: 8px; background: {{ n.c }}"></span></span></sc-for>
+<sc-for list="{{ sparks }}" as="p" hint-placeholder-count="8"><span style="position: absolute; left: {{ p.x }}px; top: {{ p.y }}px; display: block; width: {{ p.z }}px; height: {{ p.z }}px; opacity: {{ p.o }}; background: {{ p.c }}; transform: rotate({{ p.r }}deg); clip-path: polygon(50% 0%, 62% 36%, 100% 50%, 62% 64%, 50% 100%, 38% 64%, 0% 50%, 38% 36%)"></span></sc-for>
+<span style="position: absolute; left: 623px; top: {{ markY }}px; display: block; width: 34px; height: 34px; box-sizing: border-box; border-radius: 50%; background: #ffffff; border: 6px solid #1a0738; box-shadow: 0 0 0 4px #ffffff"></span>
+</span>
+<span style="position: absolute; left: 0; right: 0; bottom: 22px; display: block; font-size: 15px; line-height: 20px; color: #ffffff">Hold B to quit</span>
+</a>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":720}}'>
+const COL = ['#ff5252', '#3fb6ff', '#3fe07a', '#cfa4ff'], GOLD = '#ffd42e', BAR = 22, MARK = 34, SP_MIN = 10, SP_VAR = 16;
+
+const LOOP = 16, PPS = 120, MID = 640;
+// [start s, length s, height 0-10, golden]
+const TUNE = [[0,.8,3],[.95,.5,5],[1.6,.5,6],[2.25,1.3,8,1],[3.8,.5,6],[4.45,.5,5],[5.1,1.1,3],[6.5,.5,2],[7.15,.5,4],[7.8,.7,5],[8.65,1.6,10,1],[10.5,.5,8],[11.15,.5,6],[11.8,1.2,5],[13.3,.6,3],[14.05,1.5,1]];
+const rnd = (i) => { const v = Math.sin(i * 127.1 + 3.7) * 43758.5453; return v - Math.floor(v); };
+const yOf = (p) => 150 - p * 13;
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { t: 3.1, beat: 0 }; }
+  componentDidMount() {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let last = null;
+    const tick = (now) => {
+      const dt = last === null ? 0 : Math.min(0.1, (now - last) / 1000);
+      last = now;
+      this.setState((s) => ({ t: (s.t + dt) % LOOP, beat: s.beat + dt }));
+      this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+  componentWillUnmount() { cancelAnimationFrame(this.raf); }
+  renderVals() {
+    const { t, beat } = this.state, notes = [], sparks = [];
+    TUNE.forEach(([s0, d, p, gold], i) => [-LOOP, 0, LOOP].forEach((o) => {
+      const s = s0 + o, x = MID + (s - t) * PPS, w = d * PPS - 5, c = gold ? GOLD : COL[i % 4];
+      if (x + w > -700 && x < 2000) notes.push({ x: x.toFixed(1), y: (yOf(p) - BAR / 2).toFixed(1), w: w.toFixed(1), f: (Math.max(0, Math.min(1, (t - s) / d)) * w).toFixed(1), c });
+      if (gold && o <= 0) for (let k = 0; k < 46; k++) {
+        const born = k < 26 ? s + k * d / 26 : s + d, age = t - born, life = 0.7 + rnd(k) * 0.8;
+        if (age < 0 || age > life) continue;
+        const ang = rnd(k + 0.3) * 6.283, v = 40 + rnd(k + 0.6) * (k < 26 ? 80 : 170), z = SP_MIN + rnd(k + 0.9) * SP_VAR, q = age / life;
+        sparks.push({ x: (MID - age * PPS * 0.5 + Math.cos(ang) * v * age - z / 2).toFixed(1), y: (yOf(p) + Math.sin(ang) * v * age + 45 * age * age - z / 2).toFixed(1), z: z.toFixed(1), o: (1 - q * q).toFixed(2), r: Math.round(rnd(k) * 90 + age * 130), c: [GOLD, '#ffffff', '#fff3cf'][k % 3] });
+      }
+    }));
+    // the marker glides from note to note
+    let k = TUNE.findIndex((n) => t < n[0] + n[1]); const at = TUNE[k < 0 ? 0 : k], was = TUNE[(k <= 0 ? TUNE.length : k) - 1];
+    const gapFrom = k < 0 ? TUNE[TUNE.length - 1][0] + TUNE[TUNE.length - 1][1] : k === 0 ? 0 : was[0] + was[1], gapTo = k < 0 ? LOOP : at[0];
+    const u = gapTo > gapFrom ? Math.max(0, Math.min(1, (t - gapFrom) / (gapTo - gapFrom))) : 1, e = u * u * (3 - 2 * u);
+    return { notes, sparks, markY: (yOf((k < 0 ? TUNE[TUNE.length - 1][2] : was[2]) * (1 - e) + at[2] * e) - MARK / 2).toFixed(1), glow: (0.78 + 0.22 * Math.cos(beat * 2.6)).toFixed(2), grow: (1 + 0.018 * Math.cos(beat * 2.6)).toFixed(4) };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+# Colours are #rrggbb or #rrggbbaa. Sizes are in px at 1280x720.
+name = "Arcade"
+font = "Lilita One"
+
+[ui]
+ground = "#43189c"
+card = "#250a5c"
+drawer = "#32117a"
+bar = "#1a0738"
+well = "#1a0738"
+chip = "#5a27c4"
+text = "#ffffff"
+text_soft = "#dccffa"
+text_off = "#8a68cf"
+accent = "#ffd42e"
+accent_text = "#1a0738"
+rule = "#6a3fd0"
+card_radius = 14
+button_radius = 10
+key_radius = 8
+avatar_shape = "rounded"
+bar_top_line = "#ffffff"
+
+[players]
+colors = ["#ff5252", "#3fb6ff", "#3fe07a", "#cfa4ff"]
+trail = ["#ffffff", "#ffffff", "#ffffff", "#ffffff"]
+on_color = "#1a0738"
+
+[notes]
+bar_height = 22
+bar_radius = 8
+outline = 3
+track = "#4a2a8c"
+edge = "#b79cf0"
+gold = "#ffd42e"
+gold_track = "#6b4a1c"
+glow_radius = 0
+lane_background = "#1a0738db"
+pitch_line = "#ffffff1f"
+phrase_line = "#ffffff4d"
+now_line = "#ffffff"
+now_line_width = 6
+marker_size = 32
+trail_width = 5
+
+[lyrics]
+size = 56
+next_size = 30
+weight = 400
+active_lift = -7
+sung = "player"
+
+[stars]
+empty = "#4a2596"
+easy = "#e88a45"
+medium = "#dfe6f5"
+hard = "#ffd42e"
+
+[sparkles]
+shape = "star"
+min_size = 10
+max_size = 26
+colors = ["#ffd42e", "#ffffff", "#ff9a2f"]
+
+[defaults]
+video_dim = 0
+syllables_on_notes = true

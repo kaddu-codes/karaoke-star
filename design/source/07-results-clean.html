@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Results, clean</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@500;600;700&display=swap">
+<style>
+body{margin:0}
+a{color:#ffffff}a:hover{color:#ffffff}
+button:focus-visible,a:focus-visible{outline:4px solid #ffffff;outline-offset:3px}
+</style>
+</helmet>
+<div onKeyDown="{{ keys }}" style="position: relative; width: 100%; min-height: 100vh; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; background: #101c2a; color: #ffffff; font-family: 'Figtree', sans-serif">
+
+<header style="position: relative; padding: {{ padT }}px 28px {{ padB }}px; text-align: center; transition: padding 0.3s">
+<h1 style="margin: 0; font-size: {{ titleS }}px; line-height: {{ titleH }}px; font-weight: 700; transition: font-size 0.3s, line-height 0.3s; ">{{ title }}</h1>
+<div style="max-height: {{ subH }}px; overflow: hidden; font-size: 18px; line-height: 25px; color: #b9c5d1; transition: max-height 0.3s">{{ sub }}</div>
+</header>
+<main style="position: relative; flex: 1; display: flex; flex-wrap: wrap; justify-content: center; align-content: flex-start; gap: 20px; padding: 4px 28px 10px">
+<sc-for list="{{ slots }}" as="s" hint-placeholder-count="2"><section aria-label="{{ s.name }}" style="position: relative; flex: 1 1 240px; max-width: 350px; border-radius: 16px; background: #1a2939; opacity: {{ s.dim }}; transform: scale({{ s.scale }})">
+<div style="display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 16px; border-radius: 16px 16px 0 0; background: {{ s.c }}; color: #0b1a28; font-size: 20px; font-weight: 700"><span aria-hidden="true" style="width: 18px; height: 18px; background: #0b1a28; clip-path: {{ s.shape }}"></span><span>{{ s.tag }}</span><span style="margin-left: auto; font-size: 15px; font-weight: 600">{{ s.level }}</span></div>
+<div style="display: flex; flex-direction: column; align-items: center; padding: 42px 18px 16px">
+<div style="position: relative; width: 120px; height: 120px">
+<svg aria-hidden="true" viewBox="0 0 100 100" width="120" height="120" style="display: block; border-radius: 50%; box-shadow: 0 0 0 4px {{ s.ring }}"><rect width="100" height="100" fill="{{ s.bg }}"></rect><path d="{{ s.ears }}" fill="{{ s.face }}"></path><circle cx="50" cy="56" r="30" fill="{{ s.face }}"></circle><ellipse cx="50" cy="68" rx="15" ry="11" fill="{{ s.snout }}"></ellipse><circle cx="38" cy="52" r="4" fill="{{ s.eye }}"></circle><circle cx="62" cy="52" r="4" fill="{{ s.eye }}"></circle><path d="M44 62H56L50 69Z" fill="{{ s.nose }}"></path></svg>
+<div aria-hidden="true" style="position: absolute; left: 20px; top: -36px; opacity: {{ s.crownO }}; transform: translateY({{ s.crownY }}px) rotate(-9deg)"><svg width="80" height="56" viewBox="0 0 80 56" style="display: block; overflow: visible; filter: drop-shadow(0 0 10px rgba(255, 215, 120, 0.75))" ><path d="M10 50L4 17L23 31L40 7L57 31L76 17L70 50Z" fill="#ffdf8a"></path><path d="M10 50L8.500 41H71.500L70 50Z" fill="#e3b54f"></path><circle cx="4" cy="14" r="4.500" fill="#ffdf8a"></circle><circle cx="40" cy="5" r="5" fill="#ffdf8a"></circle><circle cx="76" cy="14" r="4.500" fill="#ffdf8a"></circle></svg></div>
+<sc-for list="{{ s.sparks }}" as="n" hint-placeholder-count="0"><div aria-hidden="true" style="position: absolute; left: {{ n.x }}px; top: {{ n.y }}px; width: {{ n.s }}px; height: {{ n.s }}px; opacity: {{ n.o }}; background: {{ n.c }}; border-radius: 50%; box-shadow: 0 0 10px 1px #ffd97a"></div></sc-for>
+</div>
+<div style="margin-top: 14px; font-size: 22px; line-height: 28px; font-weight: 700">{{ s.name }}</div>
+<div style="font-size: 48px; line-height: 58px; font-weight: 700; font-variant-numeric: tabular-nums">{{ s.score }}</div>
+<div role="img" aria-label="{{ s.starSay }}" style="display: flex; gap: 6px; margin-top: 4px"><sc-for list="{{ s.stars }}" as="k" hint-placeholder-count="5"><div style="width: 36px; height: 35px; background: #3a4b5e; transform: scale({{ k.z }}); clip-path: polygon(50% 0%, 63% 34%, 98% 36%, 71% 58%, 80% 93%, 50% 74%, 20% 93%, 29% 58%, 2% 36%, 37% 34%)"><div style="width: {{ k.w }}%; height: 35px; background: {{ s.metal }}"></div></div></sc-for></div>
+<div style="margin-top: 12px; font-size: 17px; line-height: 23px; font-weight: 600; text-align: center; opacity: {{ s.late }}; transition: opacity 0.4s">{{ s.high }}</div>
+<div style="margin-top: 2px; font-size: 15px; line-height: 21px; color: {{ s.noteC }}; opacity: {{ s.late }}; transition: opacity 0.4s">{{ s.note }}</div>
+</div>
+<div aria-hidden="{{ hidden }}" style="max-height: {{ listH }}px; opacity: {{ listO }}; overflow: hidden; border-radius: 0 0 16px 16px; background: #213348; transition: max-height 0.3s ease-out, opacity 0.3s"><div style="display: grid; gap: 4px; padding: 11px 18px">
+<sc-for list="{{ s.rows }}" as="w" hint-placeholder-count="3"><div style="display: flex; align-items: baseline; gap: 10px; font-size: 16px; line-height: 28px; color: {{ w.ink }}; font-variant-numeric: tabular-nums"><span style="flex: 1; white-space: nowrap">{{ w.name }}</span><span style="font-size: 14px; white-space: nowrap; color: #b9c5d1">{{ w.hit }}</span><span style="min-width: 46px; text-align: right; font-weight: 600">{{ w.pts }}</span></div></sc-for>
+</div></div>
+</section></sc-for>
+</main>
+<footer style="position: relative; background: #0a131d; ">
+<div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; padding: 12px 28px 8px; opacity: {{ footO }}; pointer-events: {{ footP }}; transition: opacity 0.3s">
+<a href="Players.dc.html" style="display: flex; align-items: center; height: 50px; padding: 0 22px; border-radius: 25px; background: rgba(255, 255, 255, 0.1); color: #ffffff; font-size: 17px; font-weight: 600; text-decoration: none">Change players</a>
+<a href="Main.dc.html" style="display: flex; align-items: center; height: 50px; padding: 0 22px; border-radius: 25px; background: rgba(255, 255, 255, 0.1); color: #ffffff; font-size: 17px; font-weight: 600; text-decoration: none">Sing again</a>
+<button type="button" onClick="{{ toggle }}" aria-expanded="{{ shown }}" style="display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 190px; height: 50px; padding: 0 20px; border: 0; border-radius: 25px; background: rgba(255, 255, 255, 0.1); color: #ffffff; font-family: inherit; font-size: 17px; font-weight: 600; cursor: pointer">{{ listName }}<svg aria-hidden="true" width="16" height="10" viewBox="0 0 16 10" fill="none" stroke="currentColor" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round" style="flex: none; transform: rotate({{ turn }}deg); transition: transform 0.3s"><path d="M2 2L8 8L14 2"></path></svg></button>
+<a href="Songs.dc.html" style="display: flex; align-items: center; height: 50px; padding: 0 34px; border-radius: 25px; background: #ffffff; color: #0b1a28; font-size: 20px; font-weight: 700; text-decoration: none">Next song</a>
+</div>
+<div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; padding: 4px 28px 10px; font-size: 14px; line-height: 24px; color: #b9c5d1">
+<sc-for list="{{ hints }}" as="h" hint-placeholder-count="3"><span style="display: flex; align-items: center; gap: 8px"><span style="min-width: 24px; box-sizing: border-box; padding: 0 7px; border-radius: 12px; background: #ffffff; color: #0b1a28; text-align: center; font-size: 13px; line-height: 24px; font-weight: 700">{{ h.b }}</span>{{ h.t }}</span></sc-for>
+</div>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"players": {"editor": "enum", "options": ["1", "2", "3", "4"], "default": "2"}, "teams": {"editor": "boolean", "default": true}, "effects": {"editor": "enum", "options": ["full", "subtle", "off"], "default": "full"}, "loop": {"editor": "boolean", "default": false}, "$preview": {"width": 1280, "height": 720}}'>
+const COL = ['#ff7d76', '#7cc4ff', '#7ed69a', '#c3a2ff'], GOLD = '#ffdf8a', SOFT = '#b9c5d1', BRONZE = '#d98e55', SILVER = '#d3dde8', SP_MIN = 3, SP_VAR = 5, BIG = 42, BIG_SMALL = 28;
+const bear = 'M18 30a14 14 0 1 0 28 0a14 14 0 1 0-28 0M54 30a14 14 0 1 0 28 0a14 14 0 1 0-28 0';
+const PEOPLE = [
+  { name: 'Mika', best: 5288, level: 1, bg: '#1f4e6b', face: '#f2b872', ears: 'M24 48L22 12L50 32ZM76 48L78 12L50 32Z', snout: '#fbe6c4', nose: '#5e2416', eye: '#2a1608' },
+  { name: 'Jo', best: 4610, level: 1, bg: '#b5532f', face: '#7a4a2c', ears: bear, snout: '#e8c79c', nose: '#2a1608', eye: '#140a04' },
+  { name: 'Lena', best: 7940, level: 2, bg: '#2f6b5a', face: '#f3ece6', ears: 'M31 44C20 18 26 2 35 3S47 20 46 40ZM69 44C80 18 74 2 65 3S53 20 54 40Z', snout: '#ffffff', nose: '#d9778a', eye: '#2b2230' },
+  { name: 'Robin', best: 0, level: 0, bg: '#4a3f8c', face: '#8fb7c9', ears: 'M22 48L20 20L46 32ZM78 48L80 20L54 32Z', snout: '#dcecf2', nose: '#f0a03c', eye: '#152430' },
+  { name: 'Sam', best: 3120, level: 0, bg: '#8c3f78', face: '#8cc468', ears: bear, snout: '#d3ecb9', nose: '#8cc468', eye: '#16260c' }
+];
+const GUEST = { name: 'Guest', best: 0, level: 1, guest: true, bg: '#5b6472', face: '#c9d0d8', ears: 'M14 100C14 78 86 78 86 100Z', snout: '#c9d0d8', nose: '#c9d0d8', eye: '#c9d0d8' };
+const SHAPES = ['circle(50%)', 'inset(4% round 14%)', 'polygon(50% 4%, 100% 94%, 0 94%)', 'polygon(50% 0, 100% 50%, 50% 100%, 0 50%)'];
+const PLAYED = [
+  { ...PEOPLE[0], parts: [5900, 1760, 800], hits: ['148 of 171', '12 of 12', '16 of 20'], level: 'Medium', pb: true, high: 'All golden notes hit' },
+  { ...PEOPLE[1], parts: [6080, 1480, 780], hits: ['152 of 175', '10 of 12', '16 of 20'], level: 'Hard', pb: true, high: 'Longest streak, 31 notes' },
+  { ...PEOPLE[2], parts: [5650, 1500, 760], hits: ['141 of 171', '10 of 12', '15 of 20'], level: 'Hard', pb: false, high: 'Best line, 98%' },
+  { ...GUEST, parts: [4700, 1180, 600], hits: ['118 of 175', '8 of 12', '12 of 20'], level: 'Easy', pb: false, high: 'Strongest finish' }
+].map((p) => ({ ...p, total: p.parts[0] + p.parts[1] + p.parts[2] }));
+const STAR = 1800; // the fifth star is full at 9,000
+const METAL = { Easy: { name: 'bronze', c: BRONZE }, Medium: { name: 'silver', c: SILVER }, Hard: { name: 'gold', c: GOLD } };
+const COUNT = 0.6, STOP = 3.4, CROWN = 4.1, LAND = 4.65, OPEN = 5.1, END = 8;
+const clamp = (v) => Math.max(0, Math.min(1, v));
+const rnd = (i) => { const v = Math.sin(i * 127.1 + 3.7) * 43758.5453; return v - Math.floor(v); };
+const bounce = (p) => p < 0.55 ? (p / 0.55) ** 2 : p < 0.82 ? 1 - 0.16 * (1 - ((p - 0.685) / 0.135) ** 2) : 1 - 0.04 * (1 - ((p - 0.91) / 0.09) ** 2);
+const fmt = (n) => Math.round(n).toLocaleString('en');
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { t: END, list: false }; }
+  componentDidMount() { this.play(); }
+  componentDidUpdate(prev) { if (prev.players !== this.props.players || prev.teams !== this.props.teams || prev.loop !== this.props.loop) this.play(); }
+  componentWillUnmount() { cancelAnimationFrame(this.raf); }
+  play() {
+    cancelAnimationFrame(this.raf);
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let last = null;
+    this.setState({ t: 0, list: false });
+    const tick = (now) => {
+      const t = this.state.t + (last === null ? 0 : Math.min(0.1, (now - last) / 1000));
+      last = now;
+      if (t >= END) { if (this.props.loop) { this.setState({ t: 0 }); this.raf = requestAnimationFrame(tick); } else this.setState({ t: END }); return; }
+      this.setState({ t });
+      this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+  renderVals() {
+    const t = this.state.t, list_ = this.state.list, n = Number(this.props.players ?? 2), teams = n === 4 && (this.props.teams ?? true);
+    const list = PLAYED.slice(0, n), top = Math.max(...list.map((p) => p.total));
+    const side = [list[0].total + (list[1] ? list[1].total : 0), n === 4 ? list[2].total + list[3].total : 0];
+    const wins = (p, i) => teams ? (i < 2) === (side[0] >= side[1]) : p.total === top;
+    const run = clamp((t - COUNT) / (STOP - COUNT)), pace = top * (1 - (1 - run) ** 2);
+    const done = t >= LAND, p = clamp((t - CROWN) / (LAND - CROWN));
+    const sparks = [];
+    if ((this.props.effects ?? 'full') !== 'off') for (let k = 0; k < (this.props.effects === 'subtle' ? 12 : 44); k++) {
+      const age = t - LAND - rnd(k + 0.2) * 0.5, life = 0.9 + rnd(k) * 0.9;
+      if (age < 0 || age > life) continue;
+      const ang = rnd(k + 0.4) * 6.283, v = 60 + rnd(k + 0.7) * 130, size = SP_MIN + rnd(k + 0.9) * SP_VAR, q = age / life;
+      sparks.push({ x: (60 + Math.cos(ang) * v * age - size / 2).toFixed(1), y: (-6 + Math.sin(ang) * v * age + 60 * age * age - size / 2).toFixed(1), s: size.toFixed(1), o: (1 - q * q).toFixed(2), r: Math.round(rnd(k) * 90 + age * 120), c: ['#fff6da', GOLD, '#ffffff'][k % 3] });
+    }
+    const slots = list.map((s, i) => {
+      const win = wins(s, i), now = Math.min(s.total, pace);
+      return { ...s, win, tag: 'P' + (i + 1), c: COL[i], shape: SHAPES[i], score: fmt(now),
+        starSay: Math.min(5, s.total / STAR).toFixed(1) + ' of 5 ' + METAL[s.level].name + ' stars', metal: METAL[s.level].c,
+        stars: [0, 1, 2, 3, 4].map((k) => { const over = now / STAR - k; return { w: (clamp(over) * 100).toFixed(1), z: run < 1 && over >= 1 && over < 1.3 ? (1 + 0.35 * (1.3 - over) / 0.3).toFixed(3) : '1' }; }),
+        rows: ['Notes', 'Golden notes', 'Perfect lines'].map((name, k) => ({ name, hit: s.hits[k], pts: fmt(s.parts[k]), ink: k === 1 ? GOLD : '#ffffff' })),
+        scale: win && n > 1 ? (1 + 0.035 * p).toFixed(3) : '1', dim: win ? 1 : (1 - 0.22 * p).toFixed(2), ring: win && done ? GOLD : COL[i],
+        crownY: (-190 * (1 - bounce(p))).toFixed(1), crownO: win && t >= CROWN ? 1 : 0, sparks: win ? sparks : [],
+        note: s.guest ? 'Guest, not saved' : s.pb ? 'New personal best' : 'Personal best: ' + fmt(s.best), noteC: s.pb ? GOLD : SOFT, late: done ? 1 : 0 };
+    });
+    const others = list.filter((s, i) => !wins(s, i)).map((s) => s.total);
+    const gap = teams ? Math.abs(side[0] - side[1]) : others.length ? top - Math.max(...others) : 0;
+    const names = slots.filter((s) => s.win).map((s) => s.name);
+    const title = n === 1 ? 'New personal best!' : names.join(' and ') + (names.length > 1 ? ' win!' : ' wins!');
+    const sub = n === 1 ? 'And a new record for this song' : 'Won by ' + fmt(gap) + (teams ? ' as a team' : '') + ', with a new record for this song';
+    const hints = [['A', 'Next song'], ['↓', list_ ? 'Hide note list' : 'Show note list'], ['X', 'Sing again'], ['Y', 'Change players']].map(([b, x]) => ({ b, t: x }));
+    const open = t >= OPEN;
+    const flip = (v) => { if (open) this.setState({ list: v }); };
+    return { slots, hints, listH: list_ ? 116 : 0, listO: list_ ? 1 : 0, shown: list_, hidden: !list_, listName: list_ ? 'Hide note list' : 'Show note list', turn: list_ ? 180 : 0,
+      titleS: list_ ? BIG_SMALL : BIG, titleH: list_ ? 36 : 54, subH: list_ ? 0 : 25, padT: list_ ? 10 : 20, padB: list_ ? 8 : 18,
+      toggle: () => flip(!list_), keys: (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); flip(true); } if (e.key === 'ArrowUp') { e.preventDefault(); flip(false); } }, title: done ? title : 'And the winner is…', sub: done ? sub : 'Windows of Gold by Mara & Theo',
+      footO: open ? 1 : 0.3, footP: open ? 'auto' : 'none' };
+  }
+}
+</script>
+</body>
+</html>

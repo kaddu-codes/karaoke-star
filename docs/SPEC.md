@@ -1,0 +1,392 @@
+# Karaoke Star specification
+
+Version 1, December 2026. The name is "Karaoke Star", `karaoke-star` in file names and commands. Keep it in one constant (`APP_NAME`).
+
+## 1. What we are building
+
+A karaoke game for people who already have UltraStar songs and find the existing programs poor on Linux. It plays the song with its music video, scrolls the notes at their pitch height, listens to up to four microphones and scores the singing.
+
+**Goals**
+
+- Native on Linux (Wayland first, X11 works too). The development machine runs Fedora with KDE Plasma.
+- Light: see the budgets in section 12.
+- Everything works from a sofa with a controller.
+- Calm to look at, with a few effects that mean something.
+
+**Not in version 1:** song editor, online features, accounts, phone app, vocal separation, Windows or macOS builds.
+
+**Owner's setup:** about 250 songs and growing, with English, German, Japanese, Korean and Cyrillic titles. Two separate Logitech USB microphones. PlayStation, Xbox, Nintendo and Steam controllers.
+
+## 2. Technology
+
+| Job | Choice | Notes |
+|---|---|---|
+| Window, input, audio I/O | `sdl3` 0.23 | Its README warns of gaps. Drop to `sdl3::sys` where needed |
+| Drawing | SDL3 GPU API | Vulkan backend on Linux. Shaders written in GLSL, compiled to SPIR-V |
+| Audio and video decoding | `ffmpeg-next` 9.1 | One decoder for both. In maintenance mode, so wrap it thinly |
+| Text | `cosmic-text` 0.19 | Shaping and font fallback for Japanese, Korean and Cyrillic |
+| Pitch detection | `pitch-detection` 0.3 | McLeod method |
+| Thread-to-thread audio | `rtrb` | Lock-free ring buffer |
+| Database | `rusqlite` 0.44, `bundled` | |
+| Cover and avatar images | `image` 0.25 | Only jpeg, png, webp and bmp features |
+| Text encodings | `encoding_rs` | Old songs are often CP1252 |
+| Romanising | `any_ascii`, `unicode-normalization` | Not good enough for kanji, see section 9 |
+| Files and settings | `serde`, `toml`, `directories` | |
+| Errors and logs | `anyhow`, `thiserror`, `tracing`, `tracing-subscriber` | `tracing-subscriber` with `env-filter` prints the logs; `RUST_LOG=debug` shows more |
+
+These versions were checked in December 2026 and resolve together on stable Rust. SDL and FFmpeg have not been linked on the owner's machine yet: that is milestone 0.
+
+**Shaders:** keep GLSL in `shaders/`, compile with `glslc`, and commit the `.spv` files so that a normal build needs no shader compiler.
+
+### Setup on Fedora
+
+Fedora's own FFmpeg leaves out H.264 and AAC, which most song videos use. RPM Fusion has the full version.
+
+```
+sudo dnf install https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm
+sudo dnf swap ffmpeg-free ffmpeg --allowerasing
+sudo dnf install SDL3-devel ffmpeg-devel clang-devel pkgconf-pkg-config glslc vulkan-tools vulkan-validation-layers
+```
+
+Package names change between releases, so check with `dnf search` if one is missing. Rust comes from rustup, stable channel.
+
+`ffmpeg-next` version numbers follow FFmpeg's. If the build fails, compare with `pkg-config --modversion libavcodec` and pin a matching crate version. If Fedora's SDL3 is too old for the crate, use the crate's `build-from-source` feature.
+
+## 3. Code layout
+
+```
+src/
+  main.rs            start-up, argument parsing, main loop
+  song/              UltraStar parser, beat timing, voices            (pure)
+  scoring/           hits, points, stars, highlights                  (pure)
+  search/            normalising, romanising, matching, sorting       (pure)
+  clock.rs           song position derived from the audio device
+  media/             FFmpeg: audio decoder, video decoder
+  audio/             output mixer, microphone capture, pitch workers
+  gpu/               device, pipelines, texture atlas, text, particles
+  input/             actions, controller glyphs, focus navigation
+  ui/                shared widgets: button, segmented control, slider, switch, hint bar
+  screens/           start, songs, players, sing, pause, results, settings
+  library/           folder scan, cache, cover thumbnails
+  store/             database, settings file
+  theme.rs           loads themes/*.toml
+shaders/  themes/  assets/fonts/  tests/fixtures/
+```
+
+**Threads:** main (input and drawing), SDL audio callback, one decoder each for audio and video, one worker per microphone, one library scanner.
+
+**Screens:** a stack of screens, each with `update(actions, dt)` and `draw()`. The pause menu is a screen on top of the singing screen, which keeps drawing but frozen.
+
+## 4. UltraStar songs
+
+Official format documents: <https://github.com/UltraStar-Deluxe/format>. Read "Unversioned" and "v1" before writing the parser. Most real songs are unversioned and break some rules. **Be generous when reading.**
+
+### Headers we use
+
+`#TITLE`, `#ARTIST`, `#BPM` and an audio file are required. A song without them is skipped and reported. Keys are case-insensitive.
+
+| Header | Meaning |
+|---|---|
+| `#AUDIO`, `#MP3` | Audio file. `#AUDIO` wins if both exist |
+| `#VOCALS`, `#INSTRUMENTAL` | Separate tracks. If both load, play them together instead of the main file |
+| `#BPM` | Beats per minute, see below |
+| `#GAP` | Milliseconds from the start of the audio to beat 0 |
+| `#VIDEO`, `#VIDEOGAP` | Video file and its offset, see below |
+| `#COVER`, `#BACKGROUND` | Images |
+| `#START`, `#END` | Play only this part. `#START` is in **seconds**, `#END` in **milliseconds** |
+| `#PREVIEWSTART` | Seconds. Without it use `#MEDLEYSTARTBEAT`, else a quarter into the song |
+| `#P1`, `#P2`, `#DUETSINGERP1`, `#DUETSINGERP2` | Names of the duet parts |
+| `#YEAR`, `#GENRE`, `#LANGUAGE`, `#EDITION`, `#TAGS`, `#CREATOR` | For search and display |
+| `#RELATIVE` | Old relative timing. Support it |
+
+Format 2.0 is a draft that changes several units to milliseconds. If `#VERSION` starts with `2`, follow the v2 document.
+
+### Body
+
+```
+: 0 4 7 Hel        type, start beat, length in beats, pitch, text
+* 4 8 9 lo         golden
+- 14               end of line
+F 16 4 0 (hey)     freestyle, never scored
+R 20 4 0 yo        rap, timing only
+G 24 4 0 yeah      golden rap
+P1 / P2            following notes belong to this voice
+E                  end of song
+```
+
+Keep spaces inside the text: a leading or trailing space separates words. `~` continues the previous syllable.
+
+### Timing
+
+```
+seconds_per_beat = 15 / BPM                  (the file's BPM is implicitly multiplied by 4)
+note_start       = GAP / 1000 + start_beat * seconds_per_beat
+```
+
+**Pitch** is in semitones relative to C4: 0 = C4 = MIDI note 60.
+
+**Video position.** The format document and UltraStar Deluxe disagree. The document says a positive `#VIDEOGAP` delays the video. UltraStar Deluxe's code does the opposite, `video_time = VIDEOGAP + audio_time`, and songs are made and tested with that program. **Follow UltraStar Deluxe.** When `video_time` is negative, show the fallback background. Keep this in one function with a comment, and let the owner confirm it with real songs.
+
+### Things real files do
+
+- UTF-8 with or without a byte order mark, or CP1252/CP1250. Use `#ENCODING` if present, otherwise try UTF-8, then CP1252.
+- Decimal commas in numbers (`#BPM:312,5`).
+- CR, LF or CRLF line endings, blank lines, stray spaces, text after `E`.
+- File names whose upper or lower case doesn't match the disk. Try an exact match, then ignore case.
+- Absolute paths or `..` in file headers. Ignore them.
+- Missing cover, video or background. All optional.
+- No audio file but a video with sound. Then play the video's sound.
+
+`karaoke-star check <folder>` prints one line per problem with file and line number, then a summary. This is milestone 1 and the owner's first useful tool.
+
+## 5. Playback and sync
+
+**The song position comes from the audio device.** The mixer counts the frames it hands to the device. `clock.rs` turns that count, minus the device's buffered amount, into seconds. Because the count moves in steps, the display interpolates between updates with a monotonic timer and corrects small errors gradually. Position never jumps backwards during normal play.
+
+**Mixer:** 48 kHz stereo float. Music, vocals and the preview have their own volume. "Original singer" controls the `#VOCALS` track and is greyed out for songs without separate tracks.
+
+**Video** is decoded on its own thread into a small queue of frames. The main thread shows the newest frame whose time is at or before the video position.
+
+- Start simple: decode, copy planes to GPU textures, convert YUV to RGB in a shader. Respect the colour matrix and range.
+- Late frames are dropped. If it falls more than 0.5 s behind, seek.
+- Cap the upload at 1080p.
+- Add hardware decoding (VA-API) only if measurements show a need.
+- Hide the decoder behind a small interface: `open`, `seek`, `frame_at(time)`.
+- If the codec is missing, use the fallback and say once which codec is missing and that RPM Fusion has it.
+
+**Background modes:** Video, Picture (`#BACKGROUND`, else a blurred cover), Plain (theme colour). Unless Video is on, the video file is not opened at all, except when it supplies the sound. `V` toggles it during a song. The choice can be remembered per song.
+
+**Resume after pause:** go back 3 seconds, count down 3, 2, 1, then play. Notes already scored are not scored again.
+
+## 6. Microphones and pitch
+
+- Up to four mics, one per player, each opened as its own recording stream, mono, 48 kHz.
+- Each mic runs on its own clock. Timestamp incoming blocks against the song clock and correct drift. Never assume that two mics stay aligned.
+- Window of 2048 samples, step of 480 samples (10 ms). Search 70 to 1100 Hz.
+- Below the sensitivity threshold, or with low clarity, the result is "no voice".
+- A median filter over 3 to 5 results removes single-frame jumps.
+- `midi = 69 + 12 * log2(freq / 440)`.
+- Subtract the mic delay (setting, default 120 ms) before comparing with notes.
+- The voice is not played through the speakers.
+
+**Two identical mics.** The owner's mics may have the same name. SDL reports names but may not report the USB port. In milestone 5, first find out what SDL, PipeWire and `/dev/snd/by-path` offer. If the port is available, remember it. If not, keep the last assignment and rely on the swap button and "sing into your mic". Tell the owner what you found.
+
+Never pick a controller's built-in microphone automatically. PlayStation 5 controllers have one.
+
+Mics can be plugged in or out at any time.
+
+## 7. Scoring
+
+A perfect performance is 10,000 points: 9,000 for notes and 1,000 for lines. Each voice is scored against its own notes, so duet parts with different lengths are fair.
+
+**Hit or not,** for each 10 ms step inside a note:
+
+- Compare pitch without octaves: `d = min((sung - target) mod 12, (target - sung) mod 12)`.
+- Normal and golden notes hit when `d` is within the tolerance: **Easy 2, Medium 1, Hard 0.5** semitones. (UltraStar Deluxe uses 2, 1 and 0 on rounded pitches.)
+- Rap notes hit whenever there is a voice.
+- Ignore the first 60 ms of a note, at most a quarter of it, because pitch is unstable there.
+
+`fraction` = hit steps / counted steps.
+
+```
+weight: normal 1, golden 2, rap 1, golden rap 2, freestyle 0
+note_points = 9000 * (length * weight / sum(length * weight)) * fraction
+line_points = 1000 / lines * clamp((line_fraction - 0.5) / 0.4, 0, 1)
+```
+
+- `line_fraction` is the weighted average over the line. Lines with only freestyle notes don't count.
+- With `#START` or `#END`, only notes inside the played part count.
+- Keep full precision and round once at the end.
+- **Note list:** a note counts as hit at a fraction of 0.5 or more. A line is "perfect" at 0.9 or more.
+
+**Stars:** `min(5, score / 1800)`, partly filled, so the fifth is full at 9,000. Colour shows the difficulty: Easy bronze, Medium silver, Hard gold.
+
+**Winner:** highest score, whatever the difficulty. Equal scores share the win. With four players in a duet song, P1+P2 play against P3+P4 and both winners get a crown. Alone, the crown appears only for a new personal best.
+
+**Best result for a song:** highest difficulty first, then most points.
+
+**Highlight,** one per player, the best that applies and not given to two players: all golden notes hit, longest streak of hit notes, best line, best long note, strongest finish, most improved.
+
+All of this lives in `scoring/` as pure functions with tests: perfect singer, silent singer, one octave off, one semitone off at each difficulty, freestyle and rap, uneven duet parts.
+
+## 8. Screens
+
+Design size is 1280x720. Scale everything by `min(width / 1280, height / 720)` and extend backgrounds and the note area to fill other shapes. Check 1280x800 (Steam Deck), 1920x1080 and 3840x2160.
+
+Flow: **start → songs → players → singing → results → songs**. Settings open from songs, pause from singing.
+
+### Start (`01`)
+
+Title, pulsing "Press Start", "Hold B to quit". A melody of bars in the player colours scrolls behind, sung by a marker, with sparkles on golden notes. Any confirm or start button continues. The library loads meanwhile. After 5 idle minutes in the song list, return here.
+
+### Songs (`02`, `03`)
+
+- Cover grid sorted by title, one section per letter with a sticky letter on the left. Ignore "The", "A" and "An" when sorting. `#` holds digits and symbols. After Z come あ, 한 and Я for Japanese, Korean and Cyrillic.
+- A to Z strip on the right. LT and RT jump by section.
+- Filters: All, Duets, With video, Not sung yet. LB and RB switch them.
+- Each cover shows title, artist, a Duet label and the stars of the best result by anyone.
+- The bottom bar shows the selected song, its best score with name and level, Surprise me and Sing.
+- After 0.6 s on a song, its preview fades in.
+- Only visible covers are in GPU memory. Thumbnails are cached on disk at 256 px.
+
+**On-screen keyboard:** A to Z, 0 to 9, Space, Delete, on the left with live results on the right. Keys that lead to no result are dimmed and skipped. A real keyboard can type at any time.
+
+### Players (`04`)
+
+One card per connected mic: slot colour and shape, picture, name with arrows, best score on this song, duet part, difficulty, live level bar. Empty slots say "Plug in a mic to join".
+
+- A profile can be used once, Guest any number of times. "Sitting out" ignores a mic.
+- The last line-up is preselected. Difficulty comes from the profile.
+- Default duet parts: two players take parts 1 and 2. With four, P1 and P2 take part 1, P3 and P4 part 2. Hide the part row for normal songs.
+
+### Singing (`05`)
+
+- Notes scroll right to left at constant speed. The "now" line is at 25% of the width. Default 200 px per second at 1280 wide (about 4.8 s ahead), Slow 150, Fast 270.
+- Height is pitch. One semitone is always the same distance, and the range is fixed for the whole song. If the song's range doesn't fit, glide slowly.
+- The sung pitch is moved to the octave nearest the target, so deep voices stay on screen.
+- The marker sits on the "now" line and leaves a trail. Bars fill in the player colour while hit. Missed notes stay dim. There is no red flash and no buzzer.
+- Golden notes: sparkles stream from the marker while hit, and burst when the whole note was hit.
+- Rap and freestyle notes get a different, hatched look.
+- Lyrics stand still at the bottom: current line, next line below. Syllables light up when sung. A tag shows who sings: a name or "Together".
+- In breaks over 6 s the note area fades out. It returns 3 s before the next note.
+- Arcade lifts the active syllable and shows "Perfect!" after a perfect line.
+
+**Lanes:** never more than two.
+
+| Singers | Normal song | Duet |
+|---|---|---|
+| 1 | one tall lane | one tall lane with the chosen part |
+| 2 | two lanes | two lanes, one per part |
+| 3 or 4 | two lanes, up to two singers each | two lanes, one per part |
+
+Two singers in one lane share the notes. Each has their own marker and trail, and bars are split into an upper and a lower half.
+
+Marker shapes: P1 circle, P2 rounded square, P3 triangle, P4 diamond.
+
+### Pause (`06`)
+
+Any controller can pause. Resume, Restart song, Change players, Quit to songs. The last three ask first, with Cancel selected. Beside them: background, dimming, sparkles, original singer, and lyric timing for this song in 25 ms steps. Losing the controller used last or an active mic also pauses, and says what was lost.
+
+### Results (`07`)
+
+| Time | What happens |
+|---|---|
+| 0.6 s | All scores rise at the same speed, stars fill with them |
+| 3.4 s | The last one stops, short pause |
+| 4.1 s | The crown drops onto the winner's avatar, bounces, lands at 4.65 s with sparkles |
+| 4.65 s | "Mika wins!", "Won by 120", highlights, personal best and song record |
+| 5.1 s | Buttons work: Next song (selected), Sing again, Change players, Show note list |
+
+Confirm during the count skips to the crown. "Show note list" folds a panel down from all cards with notes, golden notes and perfect lines, each with hits and points. Guests are offered "Save to a profile". The winner wears the crown in Players and Singing until someone else wins or the app closes. With scoring off, show a friendly message without scores.
+
+### Settings (`08`)
+
+Changes apply at once. Each section has its own reset. Look and Video show a live preview.
+
+- **Look:** theme, sparkles (full, subtle, off), text and bar size, syllables on notes
+- **Video:** background, dimming, fullscreen, monitor
+- **Sound:** output, music, original singer, preview on/off and volume
+- **Microphones:** level and sensitivity per mic, swap, delay
+- **Singing:** scoring, scroll speed, difficulty for guests
+- **Library and controls:** song folders, rescan, controller symbols, swap A and B, language (English, German)
+- **Profiles:** name, picture (built-in or own file), difficulty, star counts, delete with confirmation
+
+Put all interface text in one place from the start, so German can be added.
+
+## 9. Library and search
+
+- Default folder `~/Music/UltraStar`, more can be added. A song is any folder with a UltraStar `.txt`.
+- Cache parsed headers in the database with file size and time. On start show the cache at once, then look for changes in the background.
+- **Song identity** is a hash of the note lines only, so scores survive renamed folders and corrected headers.
+
+**Search** covers title, artist, year, genre, language, edition, tags and the word "duet". Split the query into words, and every word must appear. Show title matches first, then artist, then the rest. Ignore case and accents: "uber" finds "Über".
+
+**Other scripts:** also index a romanised form, so Latin letters find everything. `any_ascii` works for Cyrillic and kana and roughly for Korean. **It reads kanji as Chinese** ("夜の灯台" gives "YenoDengTai" instead of "yoru no todai"). So for Japanese titles with kanji, don't index its output. Use a reading from the file or folder name if it contains one, otherwise let the owner enter it. A Japanese dictionary would be a large dependency: ask first.
+
+Sort Japanese by reading, else by Unicode order. Use a CJK-capable font fallback.
+
+## 10. Data
+
+Follow the XDG folders: settings in `~/.config/karaoke-star/settings.toml`, database and avatars in `~/.local/share/karaoke-star/`, thumbnails in `~/.cache/karaoke-star/`.
+
+```sql
+profiles(id, name, avatar, difficulty, created_at)
+performances(id, profile_id, song_hash, score, difficulty, voice, players,
+             notes_hit, notes_total, golden_hit, golden_total,
+             lines_perfect, lines_total, sung_at)
+songs(hash, path, title, artist, ..., file_size, file_mtime)
+song_overrides(song_hash, lyric_offset_ms, background, reading)
+```
+
+Use `PRAGMA user_version` for migrations. Deleting a profile deletes its performances. Write a score before the results screen appears, so it can't get lost. Aborted songs are not saved.
+
+## 11. Controllers
+
+Screens receive actions. Symbols follow the controller used last, or show keyboard keys.
+
+| Action | Keyboard | Xbox | PlayStation | Nintendo | Steam |
+|---|---|---|---|---|---|
+| Confirm | Enter | A | ✕ | A (right) | A |
+| Back | Esc | B | ○ | B (bottom) | B |
+| Search | `/` | X | □ | Y (left) | X |
+| Random | F5 | Y | △ | X (top) | Y |
+| Previous, next tab | Page Up, Down | LB RB | L1 R1 | L R | L1 R1 |
+| Previous, next letter | Ctrl + Page Up, Down | LT RT | L2 R2 | ZL ZR | L2 R2 |
+| Pause, settings | F10 | Menu | Options | + | ☰ |
+
+- Confirm and Back follow the **printed** letter, the other two follow the **position**.
+- D-pad and left stick move. Holding repeats after 350 ms, then every 90 ms.
+- Focus moves to the nearest element in that direction. Each screen remembers its focus.
+- Every screen shows the available buttons in a hint bar.
+- If Steam runs in the background, one controller may appear twice, or with the wrong type. Ignore the duplicate, and offer a manual symbol setting.
+
+## 12. Budgets
+
+Measure in a release build with 250 songs.
+
+| What | Limit |
+|---|---|
+| Binary | 20 MB, without fonts |
+| Start to usable song list | 1 s with a warm cache |
+| Memory in menus | 150 MB |
+| Memory with 1080p video | 300 MB |
+| Frame rate | Display rate without visible stutter. When nothing moves in a menu, don't redraw |
+| Lyrics and notes against audio | Within 20 ms |
+| Video against audio | Within 60 ms |
+
+## 13. Milestones
+
+Do them in order. Each ends with something the owner can try.
+
+| # | Result | Done when |
+|---|---|---|
+| 0 | Project, SDL3 window, FFmpeg linked, GPU clears the screen | `cargo run` opens a window on the owner's machine and Esc closes it |
+| 1 | Parser and `check` command | All 250 songs parse or give a clear reason. Unit tests cover section 4 |
+| 2 | Audio playback and clock | A song plays. The log shows a steady position. Pause and seek work |
+| 3 | Singing screen without mic, Clean theme | Notes and lyrics run in time with a real song |
+| 4 | Video background | Video stays in sync after pausing and seeking. All three background modes work |
+| 5 | Microphones and live pitch | Two mics show two separate trails at the right height |
+| 6 | Scoring, sparkles, results | Two people sing and get plausible scores, stars and a crown |
+| 7 | Actions, focus, hint bar, shared widgets | A test screen works fully with each controller |
+| 8 | Library, song picker, search, on-screen keyboard | Finding and starting any song takes only a controller |
+| 9 | Profiles and player selection | Scores are saved and shown in the picker |
+| 10 | Pause menu and settings | Everything in section 8 can be changed and survives a restart |
+| 11 | Arcade theme, start screen, travelling crown, polish | Themes switch live. Budgets are met |
+| 12 | Packaging | Installs with an icon and menu entry. Ask the owner: Flatpak, RPM or both |
+
+Milestones 2 to 4 carry the most risk: sync and video. Don't build menus before they are solid.
+
+**Test song.** Generate it, don't download one: a script that writes a short `.txt`, matching sine-wave audio with clicks on each note, and a video showing a running timecode. Include a duet version. It makes sync visible and gives scoring tests a "perfect singer" by feeding the tones into the pitch detector.
+
+## 14. Later
+
+Keep the design open for these, but don't build them: phone queue by QR code, vocal separation as a separate tool that writes `#VOCALS` and `#INSTRUMENTAL` files, medley mode, automatic delay calibration, full button remapping, playlists, romanised lyrics.
+
+## 15. About the design files
+
+- `design/screens/*.png`: what each screen should look like, at 1280x720.
+- `design/source/*.html`: the mockups behind them, with exact positions, sizes and animation maths. They need their original editor to run, so read them as reference and don't port the code.
+- `themes/*.toml`: the colours and sizes as a starting point for the real theme files.
+- The mockups show placeholders for music videos, covers and avatars. Songs and names are invented.
+- Where a mockup and this document differ, this document wins.
+- Fonts: Figtree and Lilita One, both under the SIL Open Font License. Download the originals, put them in `assets/fonts/` and include their licence texts.

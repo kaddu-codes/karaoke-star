@@ -1,0 +1,67 @@
+# Colours are #rrggbb or #rrggbbaa. Sizes are in px at 1280x720.
+name = "Clean"
+font = "Figtree"
+
+[ui]
+ground = "#101c2a"
+card = "#1a2939"
+drawer = "#213348"
+bar = "#0a131d"
+well = "#0a131d"
+chip = "#ffffff1a"
+text = "#ffffff"
+text_soft = "#b9c5d1"
+text_off = "#5f7081"
+accent = "#ffffff"
+accent_text = "#0b1a28"
+rule = "#ffffff1f"
+card_radius = 16
+button_radius = 25
+key_radius = 10
+avatar_shape = "circle"
+bar_top_line = ""
+
+[players]
+colors = ["#ff7d76", "#7cc4ff", "#7ed69a", "#c3a2ff"]
+trail = ["#ffdcd9", "#d9ecff", "#dcf3e3", "#eee5ff"]
+on_color = "#0b1a28"
+
+[notes]
+bar_height = 14
+bar_radius = 7
+outline = 1.5
+track = "#ffffff33"
+edge = "#ffffff61"
+gold = "#ffdf8a"
+gold_track = "#ffdf8a3d"
+glow_radius = 18
+lane_background = "#00000000"
+pitch_line = "#ffffff17"
+phrase_line = "#ffffff47"
+now_line = "#ffffff73"
+now_line_width = 2
+marker_size = 18
+trail_width = 3
+
+[lyrics]
+size = 48
+next_size = 28
+weight = 600
+active_lift = 0
+sung = "player"          # "Together" lines use gold
+
+[stars]
+empty = "#3a4b5e"
+easy = "#d98e55"
+medium = "#d3dde8"
+hard = "#ffdf8a"
+
+[sparkles]
+shape = "dot"
+min_size = 2.5
+max_size = 7
+colors = ["#fff6da", "#ffdf8a", "#ffffff"]
+
+[defaults]
+video_dim = 50
+syllables_on_notes = false

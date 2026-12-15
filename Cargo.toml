@@ -1,0 +1,11 @@
+[package]
+name = "karaoke-star"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+ffmpeg-next = "9.1"
+sdl3 = "0.23"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
