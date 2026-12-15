@@ -55,10 +55,19 @@ impl MicInfo {
 }
 
 fn is_controller_name(name: &str) -> bool {
+    // Not plain "controller": sound cards are called that too
+    // ("Starship/Matisse HD Audio Controller Analog Stereo").
     let name = name.to_lowercase();
-    ["controller", "dualsense", "dualshock", "gamepad", "joy-con"]
-        .iter()
-        .any(|word| name.contains(word))
+    [
+        "wireless controller",
+        "dualsense",
+        "dualshock",
+        "gamepad",
+        "joy-con",
+        "xbox",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
 }
 
 /// Every recording device, in SDL's order.
@@ -310,5 +319,8 @@ mod tests {
         assert!(is_controller_name("Wireless Controller Analog Stereo"));
         assert!(!is_controller_name("Logitech USB Microphone Mono"));
         assert!(!is_controller_name("Built-in Audio Analog Stereo"));
+        assert!(!is_controller_name(
+            "Starship/Matisse HD Audio Controller Analog Stereo"
+        ));
     }
 }
