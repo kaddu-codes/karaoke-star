@@ -57,6 +57,8 @@ Package names change between releases, so check with `dnf search` if one is miss
 ```
 src/
   main.rs            start-up, argument parsing, main loop
+  lib.rs             the modules below as a library, used by main.rs and tests
+  check.rs           the `check` command
   song/              UltraStar parser, beat timing, voices            (pure)
   scoring/           hits, points, stars, highlights                  (pure)
   search/            normalising, romanising, matching, sorting       (pure)
@@ -97,7 +99,7 @@ Official format documents: <https://github.com/UltraStar-Deluxe/format>. Read "U
 | `#PREVIEWSTART` | Seconds. Without it use `#MEDLEYSTARTBEAT`, else a quarter into the song |
 | `#P1`, `#P2`, `#DUETSINGERP1`, `#DUETSINGERP2` | Names of the duet parts |
 | `#YEAR`, `#GENRE`, `#LANGUAGE`, `#EDITION`, `#TAGS`, `#CREATOR` | For search and display |
-| `#RELATIVE` | Old relative timing. Support it |
+| `#RELATIVE` | Old relative timing. Support it, see below |
 
 Format 2.0 is a draft that changes several units to milliseconds. If `#VERSION` starts with `2`, follow the v2 document.
 
@@ -125,6 +127,8 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 
 **Pitch** is in semitones relative to C4: 0 = C4 = MIDI note 60.
 
+**Relative timing** (`#RELATIVE:yes`). Each voice keeps an offset `rel` in beats. A note starts at `rel + start_beat`. A line break `- a b` sits at `rel + a`, then `rel` grows by `b`. The format document starts `rel` at the value of `#GAP`, which mixes milliseconds with beats. **Follow UltraStar Deluxe:** `rel` starts at 0 and `#GAP` applies as usual. Without `#RELATIVE`, the second number of `- a b` is ignored.
+
 **Video position.** The format document and UltraStar Deluxe disagree. The document says a positive `#VIDEOGAP` delays the video. UltraStar Deluxe's code does the opposite, `video_time = VIDEOGAP + audio_time`, and songs are made and tested with that program. **Follow UltraStar Deluxe.** When `video_time` is negative, show the fallback background. Keep this in one function with a comment, and let the owner confirm it with real songs.
 
 ### Things real files do
@@ -138,6 +142,12 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 - No audio file but a video with sound. Then play the video's sound.
 
 `karaoke-star check <folder>` prints one line per problem with file and line number, then a summary. This is milestone 1 and the owner's first useful tool.
+
+- **Error** (song skipped): `#TITLE`, `#ARTIST` or a usable `#BPM` missing, no notes, no sound at all (no audio file and no video to take it from), or an empty `Song.txt` next to other files of the same name (an unfinished download).
+- **Warning** (song plays): lines skipped, unknown note types read as freestyle, duplicate headers (the last wins, like UltraStar Deluxe), a guessed encoding, notes out of order, missing cover, background, vocals or instrumental files.
+- A missing video is only counted in the summary, because a whole library without videos would otherwise flood the report.
+- Other `.txt` files (a readme, a link list) are counted and ignored.
+- Exit code 0 when every song can be played, 1 when some were skipped, 2 for wrong arguments.
 
 ## 5. Playback and sync
 

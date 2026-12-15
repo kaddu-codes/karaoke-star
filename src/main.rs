@@ -1,19 +1,16 @@
-//! Karaoke Star: start-up and main loop.
+//! Karaoke Star: start-up, argument parsing and main loop.
 //!
-//! Milestone 0: open a window, link FFmpeg, clear the screen on the GPU,
-//! close on Esc.
+//! `karaoke-star` opens the window (so far it only clears the screen).
+//! `karaoke-star check <folder>` checks songs without a window.
 
-mod gpu;
-mod media;
+use std::process::ExitCode;
 
 use anyhow::{Context, Result, anyhow};
+use karaoke_star::{APP_NAME, check, gpu, media};
 use sdl3::event::{Event, WindowEvent};
 use sdl3::keyboard::Keycode;
 use sdl3::pixels::Color;
 use tracing::info;
-
-/// The app's name, used for the window title. SPEC section 1.
-pub const APP_NAME: &str = "Karaoke Star";
 
 /// The window opens at the design size, SPEC section 8.
 const DESIGN_WIDTH: u32 = 1280;
@@ -23,7 +20,33 @@ const DESIGN_HEIGHT: u32 = 720;
 /// From milestone 3 this colour comes from `themes/*.toml`.
 const CLEAR_COLOR: Color = Color::RGB(0x10, 0x1c, 0x2a);
 
-fn main() -> Result<()> {
+const USAGE: &str = "\
+Usage:
+  karaoke-star                  start the game
+  karaoke-star check <folder>   check the songs in a folder and report problems";
+
+fn main() -> Result<ExitCode> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [] => run_app().map(|()| ExitCode::SUCCESS),
+        ["check", folder] => check::main(folder),
+        ["-h" | "--help" | "help"] => {
+            println!("{USAGE}");
+            Ok(ExitCode::SUCCESS)
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            Ok(ExitCode::from(2))
+        }
+    }
+}
+
+fn run_app() -> Result<()> {
     init_logging();
     info!("{APP_NAME} {}", env!("CARGO_PKG_VERSION"));
 
