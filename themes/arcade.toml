@@ -41,7 +41,10 @@ phrase_line = "#ffffff4d"
 now_line = "#ffffff"
 now_line_width = 6
 marker_size = 32
+marker = "#ffffff"
+marker_glow = 0
 trail_width = 5
+trail_opacity = 1
 
 [lyrics]
 size = 56

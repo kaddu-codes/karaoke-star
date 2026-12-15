@@ -17,6 +17,30 @@ enum Mode {
     Shape = 0,
     Glyph = 1,
     Hatched = 2,
+    Segment = 3,
+    Triangle = 4,
+    Diamond = 5,
+}
+
+/// Marker shapes by player slot, SPEC section 8.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkerShape {
+    Circle,
+    RoundedSquare,
+    Triangle,
+    Diamond,
+}
+
+impl MarkerShape {
+    /// P1 circle, P2 rounded square, P3 triangle, P4 diamond.
+    pub fn for_slot(slot: usize) -> MarkerShape {
+        match slot {
+            0 => MarkerShape::Circle,
+            1 => MarkerShape::RoundedSquare,
+            2 => MarkerShape::Triangle,
+            _ => MarkerShape::Diamond,
+        }
+    }
 }
 
 /// One rectangle or glyph, as the shader reads it. Pixels, straight alpha.
@@ -166,6 +190,60 @@ impl DrawList {
         });
     }
 
+    /// A line from one point to another with round ends, `width` thick.
+    pub fn segment(&mut self, from: (f32, f32), to: (f32, f32), width: f32, color: Rgba) {
+        if color.a <= 0.0 || width <= 0.0 {
+            return;
+        }
+        let s = self.scale;
+        let half = width * s / 2.0;
+        let (x0, y0, x1, y1) = (from.0 * s, from.1 * s, to.0 * s, to.1 * s);
+        let left = x0.min(x1) - half;
+        let top = y0.min(y1) - half;
+        let w = (x0 - x1).abs() + 2.0 * half;
+        let h = (y0 - y1).abs() + 2.0 * half;
+        let (cx, cy) = (left + w / 2.0, top + h / 2.0);
+        self.instances.push(Instance {
+            rect: [left, top, w, h],
+            uv: [x0 - cx, y0 - cy, x1 - cx, y1 - cy],
+            fill: rgba(color),
+            edge: [0.0; 4],
+            glow: [0.0; 4],
+            params: [half, 0.0, 0.0, Mode::Segment as u8 as f32],
+        });
+    }
+
+    /// A singer's marker centred on a point, `size` across, with a glow.
+    pub fn marker(
+        &mut self,
+        centre: (f32, f32),
+        size: f32,
+        shape: MarkerShape,
+        fill: Rgba,
+        glow: f32,
+        glow_color: Rgba,
+    ) {
+        let half = size / 2.0;
+        let (x, y) = (centre.0 - half, centre.1 - half);
+        let look = match shape {
+            MarkerShape::Circle => Shape::rounded(fill, half),
+            // 22% corners, as in the design.
+            MarkerShape::RoundedSquare => Shape::rounded(fill, size * 0.22),
+            MarkerShape::Triangle | MarkerShape::Diamond => Shape::filled(fill),
+        }
+        .with_glow(glow, glow_color);
+        let before = self.instances.len();
+        self.rect(x, y, size, size, &look);
+        let mode = match shape {
+            MarkerShape::Triangle => Some(Mode::Triangle),
+            MarkerShape::Diamond => Some(Mode::Diamond),
+            _ => None,
+        };
+        if let (Some(mode), Some(instance)) = (mode, self.instances.get_mut(before)) {
+            instance.params[3] = mode as u8 as f32;
+        }
+    }
+
     /// A glyph from the atlas, already in pixels.
     pub(crate) fn glyph(&mut self, pixel_rect: [f32; 4], uv: [f32; 4], color: Rgba) {
         if color.a <= 0.0 {
@@ -230,6 +308,31 @@ mod tests {
         let instance = list.instances[0];
         assert_eq!(instance.rect, [20.0, 40.0, 60.0, 80.0]);
         assert_eq!(instance.params[0], 10.0);
+    }
+
+    #[test]
+    fn segments_carry_their_ends_from_the_centre() {
+        let mut list = DrawList::new(1280, 720, WHITE);
+        list.segment((10.0, 20.0), (30.0, 20.0), 4.0, WHITE);
+        let instance = list.instances[0];
+        assert_eq!(instance.rect, [8.0, 18.0, 24.0, 4.0]);
+        assert_eq!(instance.uv, [-10.0, 0.0, 10.0, 0.0]);
+        assert_eq!(instance.params[0], 2.0);
+        assert_eq!(instance.params[3], Mode::Segment as u8 as f32);
+    }
+
+    #[test]
+    fn markers_by_slot() {
+        let mut list = DrawList::new(1280, 720, WHITE);
+        for slot in 0..4 {
+            let shape = MarkerShape::for_slot(slot);
+            list.marker((100.0, 100.0), 18.0, shape, WHITE, 22.0, WHITE);
+        }
+        let modes: Vec<f32> = list.instances.iter().map(|i| i.params[3]).collect();
+        assert_eq!(modes, [0.0, 0.0, 4.0, 5.0]);
+        // The circle is fully round, the square only a little.
+        assert_eq!(list.instances[0].params[0], 9.0);
+        assert!((list.instances[1].params[0] - 3.96).abs() < 1e-4);
     }
 
     #[test]

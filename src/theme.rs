@@ -140,7 +140,11 @@ pub struct Notes {
     pub now_line: Rgba,
     pub now_line_width: f32,
     pub marker_size: f32,
+    /// The marker's own colour; its glow is the player's.
+    pub marker: Rgba,
+    pub marker_glow: f32,
     pub trail_width: f32,
+    pub trail_opacity: f32,
 }
 
 #[derive(Debug, Clone, Deserialize)]

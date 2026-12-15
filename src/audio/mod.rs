@@ -7,7 +7,10 @@
 //! - the main thread holds a `Playback` and reads the position.
 
 mod decode;
+pub mod mic;
+pub mod mic_clock;
 mod mixer;
+pub mod pitch;
 mod shared;
 
 use std::path::PathBuf;
@@ -129,6 +132,16 @@ impl Playback {
             latency_frames,
             clock: SmoothClock::new(),
         })
+    }
+
+    /// The timer the clock runs on. Microphone results are timed on it too.
+    pub fn origin(&self) -> std::time::Instant {
+        self.shared.origin
+    }
+
+    /// Seconds on that timer now.
+    pub fn now_s(&self) -> f64 {
+        self.shared.now_s()
     }
 
     pub fn is_paused(&self) -> bool {

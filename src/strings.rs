@@ -18,3 +18,16 @@ pub const VIDEO_BROKEN: &str = "This song's video can't be played.";
 pub fn missing_codec(codec: &str) -> String {
     format!("This video needs the {codec} codec, which is missing. RPM Fusion's FFmpeg has it.")
 }
+
+/// A player's short name: P1 to P4.
+pub fn player(slot: usize) -> String {
+    format!("P{}", slot + 1)
+}
+
+pub fn mic_joined(slot: usize, name: &str) -> String {
+    format!("{} joined: {name}", player(slot))
+}
+
+pub fn mic_lost(slot: usize, name: &str) -> String {
+    format!("{}'s mic was unplugged: {name}", player(slot))
+}

@@ -11,6 +11,7 @@ pub mod gpu;
 pub mod input;
 pub mod library;
 pub mod media;
+pub mod mics;
 pub mod play;
 pub mod screens;
 pub mod sing;

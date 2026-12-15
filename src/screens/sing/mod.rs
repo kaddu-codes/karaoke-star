@@ -1,5 +1,6 @@
-//! The singing screen, without microphones yet. SPEC section 8, "Singing",
-//! and design `05-singing-clean`.
+//! The singing screen: notes, lyrics, background, and a marker and trail
+//! for each microphone. No scoring yet (milestone 6). SPEC section 8,
+//! "Singing", and design `05-singing-clean`.
 //!
 //! Everything that moves takes its time from the audio clock (rule 1): the
 //! screen reads `Playback::position_s` once per frame and derives note
@@ -8,14 +9,18 @@
 //! music is paused, and for how long a notice stays up.
 //!
 //! The video's position is derived from the same clock, see
-//! `timing::video_time`.
+//! `timing::video_time`. So is what the mics heard: each result carries the
+//! moment it was sung, which `mic_clock::song_time_of` turns into song time.
 
 pub mod background;
+pub mod singers;
 pub mod view;
 
 use crate::audio::Playback;
+use crate::audio::mic::{Heard, Mic};
+use crate::audio::mic_clock::song_time_of;
 use crate::gpu::backdrop::Backdrop;
-use crate::gpu::draw::{DrawList, Shape};
+use crate::gpu::draw::{DrawList, MarkerShape, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
 use crate::input::Action;
 use crate::song::lyrics::{self, Phrase};
@@ -24,6 +29,7 @@ use crate::song::{NoteKind, Song};
 use crate::strings;
 use crate::theme::{Rgba, Theme};
 use background::{Background, BackgroundFiles, Mode};
+use singers::{Trail, lanes};
 use view::{PitchView, ScrollSpeed, TimedVoice, note_area_visibility};
 
 /// SPEC section 5, "Resume after pause": go back this far, then count down.
@@ -35,6 +41,12 @@ const SEEK_STEP_S: f64 = 5.0;
 const NOW_LINE_AT: f32 = 0.25;
 /// How long a notice (a missing codec, a background change) stays up.
 const NOTICE_S: f64 = 5.0;
+/// SPEC section 6: the mic delay, until settings can change it
+/// (milestone 10).
+const MIC_DELAY_S: f64 = 0.120;
+/// The position moved this much more or less than the time that passed:
+/// a seek or rewind, so the trails start over.
+const JUMP_S: f64 = 0.25;
 
 /// What the screen wants after an update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,10 +65,20 @@ enum State {
 
 struct Lane {
     voice: usize,
+    /// Indices into `SingScreen::singers`.
+    singers: Vec<usize>,
     notes: TimedVoice,
     view: PitchView,
     color: Rgba,
     label: Option<TextBlock>,
+}
+
+/// A player with a microphone.
+struct Singer {
+    /// 0 for P1: decides colour and marker shape (rule 8).
+    slot: usize,
+    mic: Mic,
+    trail: Trail,
 }
 
 /// A short message at the top right.
@@ -87,6 +109,11 @@ pub struct SingScreen {
     /// This frame's video frame or picture, chosen in `update`.
     backdrop: Option<Backdrop>,
     notice: Option<Notice>,
+    singers: Vec<Singer>,
+    heard: Vec<Heard>,
+    /// When the position last jumped, on the playback timer. Anything sung
+    /// before it belongs to the old position.
+    jumped_at_s: f64,
 
     title: TextBlock,
     paused: TextBlock,
@@ -103,37 +130,22 @@ impl SingScreen {
         song: Song,
         playback: Playback,
         files: BackgroundFiles,
+        mics: Vec<Mic>,
         text: &mut Text,
     ) -> SingScreen {
         let sing = &theme.sing;
-        let notes = &theme.notes;
         let start_s = song.start_s.unwrap_or(0.0);
-
-        // Lanes, SPEC section 8: one tall lane for a normal song, one lane
-        // per part for a duet (never more than two).
-        let lane_count = song.voices.len().clamp(1, 2);
-        let lane_height = lane_height(&theme, lane_count);
-        let span = f64::from((lane_height - notes.bar_height) / sing.semitone);
-        let label_style = TextStyle::new(sing.label_size, sing.label_weight);
-        let lanes = song
-            .voices
-            .iter()
-            .take(lane_count)
+        let singers: Vec<Singer> = mics
+            .into_iter()
+            .take(4)
             .enumerate()
-            .map(|(index, voice)| {
-                let timed = TimedVoice::new(&song, voice);
-                let label = song
-                    .is_duet()
-                    .then(|| text.layout(&voice_name(&song, index), label_style));
-                Lane {
-                    voice: index,
-                    view: PitchView::new(&timed, span),
-                    notes: timed,
-                    color: theme.players.colors[index],
-                    label,
-                }
+            .map(|(slot, mic)| Singer {
+                slot,
+                mic,
+                trail: Trail::default(),
             })
             .collect();
+        let lanes = build_lanes(&theme, &song, singers.len(), text);
 
         let who_style = TextStyle::new(sing.who_size, sing.who_weight);
         let mut who: Vec<TextBlock> = (0..song.voices.len())
@@ -169,6 +181,9 @@ impl SingScreen {
             background,
             backdrop: None,
             notice: None,
+            singers,
+            heard: Vec::new(),
+            jumped_at_s: 0.0,
             phrases: lyrics::phrases(&song),
             lanes,
             start_s,
@@ -215,7 +230,19 @@ impl SingScreen {
             }
         }
         // The only clock: read once per frame, used for everything drawn.
+        let previous_s = self.position_s;
         self.position_s = self.playback.position_s();
+        let now_s = self.playback.now_s();
+        let moved = self.position_s - previous_s;
+        let expected = if self.state == State::Playing {
+            dt
+        } else {
+            0.0
+        };
+        if (moved - expected).abs() > JUMP_S {
+            self.jumped(now_s);
+        }
+        self.listen(now_s);
         self.backdrop = self
             .background
             .backdrop_at(video_time(&self.song, self.position_s));
@@ -227,11 +254,7 @@ impl SingScreen {
             }
         }
         if let Some(text) = self.background.take_notice() {
-            self.notice = Some(Notice {
-                text,
-                block: None,
-                left_s: NOTICE_S,
-            });
+            self.show_notice(text);
         }
         Next::Stay
     }
@@ -247,6 +270,7 @@ impl SingScreen {
             (State::Paused, Action::Pause | Action::Confirm) => {
                 let back_to = (self.position_s - RESUME_REWIND_S).max(self.start_s);
                 self.playback.seek(back_to);
+                self.jumped(self.playback.now_s());
                 self.state = State::Countdown(COUNTDOWN_S);
             }
             // Until the pause menu exists (milestone 10), Back while paused
@@ -258,14 +282,91 @@ impl SingScreen {
             (_, Action::Left) => {
                 self.playback
                     .seek((self.position_s - SEEK_STEP_S).max(self.start_s));
+                self.jumped(self.playback.now_s());
             }
-            (_, Action::Right) => self.playback.seek(self.position_s + SEEK_STEP_S),
+            (_, Action::Right) => {
+                self.playback.seek(self.position_s + SEEK_STEP_S);
+                self.jumped(self.playback.now_s());
+            }
             (_, Action::Background) => self
                 .background
                 .cycle(video_time(&self.song, self.position_s)),
             _ => {}
         }
         None
+    }
+
+    /// The position jumped (seek, rewind): what was sung before belongs to
+    /// the old position, so the trails start over.
+    fn jumped(&mut self, now_s: f64) {
+        self.jumped_at_s = now_s;
+        for singer in &mut self.singers {
+            singer.trail.clear();
+        }
+    }
+
+    /// Takes what each mic heard and adds it to that singer's trail. Only
+    /// while playing: during a pause or the countdown the song doesn't move.
+    fn listen(&mut self, now_s: f64) {
+        let mut heard = std::mem::take(&mut self.heard);
+        for (index, singer) in self.singers.iter_mut().enumerate() {
+            heard.clear();
+            singer.mic.take(&mut heard);
+            if self.state != State::Playing {
+                continue;
+            }
+            let Some(lane) = self.lanes.iter().find(|l| l.singers.contains(&index)) else {
+                continue;
+            };
+            for h in &heard {
+                if h.at_s < self.jumped_at_s {
+                    continue;
+                }
+                let song_s = song_time_of(h.at_s, now_s, self.position_s, MIC_DELAY_S);
+                singer.trail.add(song_s, h.midi, &lane.notes);
+            }
+            singer.trail.forget_before(self.position_s);
+        }
+        self.heard = heard;
+    }
+
+    /// A mic was plugged in: it gets the lowest free slot. Returns false if
+    /// all four are taken.
+    pub fn add_mic(&mut self, mic: Mic, text: &mut Text) -> bool {
+        let Some(slot) = (0..4).find(|slot| !self.singers.iter().any(|s| s.slot == *slot)) else {
+            return false;
+        };
+        self.show_notice(strings::mic_joined(slot, &mic.info.name));
+        self.singers.push(Singer {
+            slot,
+            mic,
+            trail: Trail::default(),
+        });
+        self.singers.sort_by_key(|s| s.slot);
+        self.lanes = build_lanes(&self.theme, &self.song, self.singers.len(), text);
+        true
+    }
+
+    /// A mic was unplugged: its singer leaves; the others keep their slots.
+    pub fn remove_mic(&mut self, device_id: u32, text: &mut Text) {
+        let Some(index) = self.singers.iter().position(|s| s.mic.info.id == device_id) else {
+            return;
+        };
+        let gone = self.singers.remove(index);
+        self.show_notice(strings::mic_lost(gone.slot, &gone.mic.info.name));
+        self.lanes = build_lanes(&self.theme, &self.song, self.singers.len(), text);
+    }
+
+    pub fn has_mic(&self, device_id: u32) -> bool {
+        self.singers.iter().any(|s| s.mic.info.id == device_id)
+    }
+
+    fn show_notice(&mut self, text: String) {
+        self.notice = Some(Notice {
+            text,
+            block: None,
+            left_s: NOTICE_S,
+        });
     }
 
     pub fn draw(&mut self, list: &mut DrawList, text: &mut Text) {
@@ -331,6 +432,11 @@ impl SingScreen {
                 time_s: t,
             };
             draw_lane(list, theme, lane, &geometry, alpha);
+            for &index in &lane.singers {
+                if let Some(singer) = self.singers.get(index) {
+                    draw_singer(list, theme, lane, singer, &geometry);
+                }
+            }
             if let Some(label) = &lane.label {
                 let color = lane.color.faded(alpha);
                 text.draw(
@@ -562,15 +668,76 @@ impl LaneGeometry {
     }
 }
 
+/// Where a pitch sits in a lane, in design units from the top.
+fn lane_y(theme: &Theme, lane: &Lane, g: &LaneGeometry, pitch: f64) -> f32 {
+    let bar = theme.notes.bar_height;
+    let usable = g.height - bar;
+    let height = lane.view.height_of(pitch, g.time_s) as f32;
+    g.top + bar / 2.0 + (1.0 - height) * usable
+}
+
+/// A singer's trail and, while they are heard, their marker on the "now"
+/// line. Colours and shapes by slot (rule 8).
+fn draw_singer(list: &mut DrawList, theme: &Theme, lane: &Lane, singer: &Singer, g: &LaneGeometry) {
+    let notes = &theme.notes;
+    let slot = singer.slot.min(3);
+    let trail = theme.players.trail[slot].faded(notes.trail_opacity);
+    let point = |p: singers::TrailPoint| {
+        (
+            g.x_of(p.song_s),
+            lane_y(theme, lane, g, p.pitch.unwrap_or(0.0)),
+        )
+    };
+    for (a, b) in singer.trail.segments() {
+        list.segment(point(a), point(b), notes.trail_width, trail);
+    }
+    if let Some(latest) = singer.trail.latest() {
+        let (x, y) = point(latest);
+        // The trail runs on to the marker.
+        list.segment((x, y), (g.now_x, y), notes.trail_width, trail);
+        list.marker(
+            (g.now_x, y),
+            notes.marker_size,
+            MarkerShape::for_slot(slot),
+            notes.marker,
+            notes.marker_glow,
+            theme.players.colors[slot],
+        );
+    }
+}
+
+/// The lanes for this many singers, SPEC section 8.
+fn build_lanes(theme: &Theme, song: &Song, singers: usize, text: &mut Text) -> Vec<Lane> {
+    let sing = &theme.sing;
+    let specs = lanes(song.voices.len(), singers);
+    let height = lane_height(theme, specs.len());
+    let span = f64::from((height - theme.notes.bar_height) / sing.semitone);
+    let label_style = TextStyle::new(sing.label_size, sing.label_weight);
+    specs
+        .into_iter()
+        .filter_map(|spec| {
+            let voice = song.voices.get(spec.voice)?;
+            let timed = TimedVoice::new(song, voice);
+            let label = song
+                .is_duet()
+                .then(|| text.layout(&voice_name(song, spec.voice), label_style));
+            Some(Lane {
+                voice: spec.voice,
+                singers: spec.singers,
+                view: PitchView::new(&timed, span),
+                notes: timed,
+                color: theme.players.colors[spec.voice.min(3)],
+                label,
+            })
+        })
+        .collect()
+}
+
 fn draw_lane(list: &mut DrawList, theme: &Theme, lane: &Lane, g: &LaneGeometry, alpha: f32) {
     let sing = &theme.sing;
     let notes = &theme.notes;
     let bar = notes.bar_height;
-    let usable = g.height - bar;
-    let y_of = |pitch: f64| {
-        let height = lane.view.height_of(pitch, g.time_s) as f32;
-        g.top + bar / 2.0 + (1.0 - height) * usable
-    };
+    let y_of = |pitch: f64| lane_y(theme, lane, g, pitch);
     if notes.lane_background.a > 0.0 {
         list.rect(
             0.0,

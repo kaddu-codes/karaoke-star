@@ -61,6 +61,7 @@ src/
   check.rs           the `check` command
   play.rs            the `play` command: a song's audio and the clock, for testing
   sing.rs            the `sing` command: the singing screen for one song, until the song list exists
+  mics.rs            the `mics` command: lists the mics and shows what each one hears
   strings.rs         all interface text, so it can be translated
   testsong.rs        the generated test song (`make-test-song`)
   app.rs             SDL, window and GPU start-up, shared by the game and `play`
@@ -189,6 +190,10 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 - The voice is not played through the speakers.
 
 **Two identical mics.** The owner's mics may have the same name. SDL reports names but may not report the USB port. In milestone 5, first find out what SDL, PipeWire and `/dev/snd/by-path` offer. If the port is available, remember it. If not, keep the last assignment and rely on the swap button and "sing into your mic". Tell the owner what you found.
+
+What milestone 5 found, before the owner's mics were tried: SDL gives only a name (PipeWire's node description), no port or serial. PipeWire's device has `device.bus-path`, which for USB includes the port, and `/dev/snd/by-path` names cards the same way. Whether SDL's devices can be matched to PipeWire's reliably is still open: check with both mics plugged in.
+
+**Testing without the game:** `karaoke-star mics` lists the mics with a number each and shows each one's level and note live, so the owner can tell which is which by singing into one. Until player selection exists, `karaoke-star sing <song.txt> --mics 2,3` picks mics by those numbers, first is P1; without it every mic except controllers' sings, including ones plugged in during the song. `tests/mic_dummy.rs` runs the whole path on SDL's silent dummy driver.
 
 Never pick a controller's built-in microphone automatically. PlayStation 5 controllers have one.
 

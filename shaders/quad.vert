@@ -3,7 +3,8 @@
 #version 450
 
 layout(location = 0) in vec4 a_rect;   // x, y, width, height in pixels
-layout(location = 1) in vec4 a_uv;     // atlas u0, v0, u1, v1 (glyphs); hatch spacing in .x
+layout(location = 1) in vec4 a_uv;     // atlas u0, v0, u1, v1 (glyphs); hatch spacing in .x;
+                                       // segment ends x0, y0, x1, y1 from the centre (segments)
 layout(location = 2) in vec4 a_fill;   // straight alpha
 layout(location = 3) in vec4 a_edge;
 layout(location = 4) in vec4 a_glow;
@@ -20,6 +21,7 @@ layout(location = 3) out flat vec4 v_fill;
 layout(location = 4) out flat vec4 v_edge;
 layout(location = 5) out flat vec4 v_glow;
 layout(location = 6) out flat vec4 v_params;
+layout(location = 7) out flat vec4 v_extra;
 
 const vec2 CORNERS[6] = vec2[](
     vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),
@@ -40,6 +42,7 @@ void main() {
     v_edge = a_edge;
     v_glow = a_glow;
     v_params = a_params;
+    v_extra = a_uv;
 
     vec2 ndc = pos / screen.size.xy * 2.0 - 1.0;
     gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);

@@ -1,0 +1,252 @@
+//! Who sings in which lane, and the trail each singer leaves. SPEC section
+//! 8, "Singing" and "Lanes".
+//!
+//! Pure: no SDL. The screen feeds in what the mics heard, already turned
+//! into song time.
+
+use std::collections::VecDeque;
+
+use super::view::TimedVoice;
+use crate::audio::pitch::nearest_octave;
+
+/// One lane: which voice's notes it shows and which player slots sing in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneSpec {
+    pub voice: usize,
+    pub singers: Vec<usize>,
+}
+
+/// The lanes for a song with `voices` parts and `singers` mics (slots
+/// 0..singers). SPEC section 8:
+///
+/// | Singers | Normal song             | Duet                     |
+/// |---------|-------------------------|--------------------------|
+/// | 0       | one lane per part, to watch                        ||
+/// | 1       | one tall lane           | one lane, part 1         |
+/// | 2       | two lanes               | one lane per part        |
+/// | 3 or 4  | two lanes, two singers each at most (P1+P2, P3+P4)  ||
+///
+/// Choosing the duet part comes with player selection (milestone 9).
+pub fn lanes(voices: usize, singers: usize) -> Vec<LaneSpec> {
+    let duet = voices > 1;
+    if singers == 0 {
+        return (0..voices.clamp(1, 2))
+            .map(|voice| LaneSpec {
+                voice,
+                singers: Vec::new(),
+            })
+            .collect();
+    }
+    if singers == 1 {
+        return vec![LaneSpec {
+            voice: 0,
+            singers: vec![0],
+        }];
+    }
+    let singers = singers.min(4);
+    let first = singers.div_ceil(2);
+    vec![
+        LaneSpec {
+            voice: 0,
+            singers: (0..first).collect(),
+        },
+        LaneSpec {
+            voice: usize::from(duet),
+            singers: (first..singers).collect(),
+        },
+    ]
+}
+
+/// How long the trail is: the design shows the last 1.6 s.
+pub const TRAIL_S: f64 = 1.6;
+/// Points further apart than this are not joined: the singer paused.
+const JOIN_S: f64 = 0.05;
+/// The marker stays this long after the voice stops, so it doesn't flicker.
+const MARKER_HOLD_S: f64 = 0.15;
+/// Without a note to compare with, look this far for the nearest one.
+const TARGET_SEARCH_S: f64 = 2.0;
+
+/// One point heard, in song time. Pitch in semitones from C4, already moved
+/// to the octave nearest the notes; `None` is no voice.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrailPoint {
+    pub song_s: f64,
+    pub pitch: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Trail {
+    points: VecDeque<TrailPoint>,
+}
+
+impl Trail {
+    /// Adds what was heard at `song_s`. `midi` is the raw MIDI note. The
+    /// octave is chosen to be nearest the note being sung then, else the
+    /// nearest note, else the trail's last pitch.
+    pub fn add(&mut self, song_s: f64, midi: Option<f32>, voice: &TimedVoice) {
+        // Out of order (a jump the screen didn't tell us about): start over.
+        if self.points.back().is_some_and(|p| p.song_s > song_s) {
+            self.points.clear();
+        }
+        let pitch = midi.map(|midi| {
+            let sung = f64::from(midi) - 60.0;
+            let target = target_pitch(voice, song_s)
+                .or_else(|| self.points.iter().rev().find_map(|p| p.pitch));
+            target.map_or(sung, |target| nearest_octave(sung, target))
+        });
+        self.points.push_back(TrailPoint { song_s, pitch });
+    }
+
+    /// Drops points older than the trail's length before `now_s`.
+    pub fn forget_before(&mut self, now_s: f64) {
+        while self
+            .points
+            .front()
+            .is_some_and(|p| p.song_s < now_s - TRAIL_S)
+        {
+            self.points.pop_front();
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.points.clear();
+    }
+
+    /// Pairs of neighbouring voiced points to join with a line.
+    pub fn segments(&self) -> impl Iterator<Item = (TrailPoint, TrailPoint)> + '_ {
+        self.points
+            .iter()
+            .zip(self.points.iter().skip(1))
+            .filter(|(a, b)| {
+                a.pitch.is_some() && b.pitch.is_some() && b.song_s - a.song_s <= JOIN_S
+            })
+            .map(|(a, b)| (*a, *b))
+    }
+
+    /// The latest voiced point, if the voice was heard just now.
+    pub fn latest(&self) -> Option<TrailPoint> {
+        let last = self.points.back()?;
+        self.points
+            .iter()
+            .rev()
+            .take_while(|p| last.song_s - p.song_s <= MARKER_HOLD_S)
+            .find(|p| p.pitch.is_some())
+            .copied()
+    }
+
+    pub fn len(&self) -> usize {
+        self.points.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.points.is_empty()
+    }
+}
+
+/// The pitch to compare with at `song_s`: the note sung then, else the
+/// nearest note within a couple of seconds.
+fn target_pitch(voice: &TimedVoice, song_s: f64) -> Option<f64> {
+    let pitched = voice.notes.iter().filter(|n| n.kind.uses_pitch());
+    if let Some(note) = pitched
+        .clone()
+        .find(|n| n.start_s <= song_s && song_s < n.end_s)
+    {
+        return Some(f64::from(note.pitch));
+    }
+    pitched
+        .map(|n| {
+            let distance = if song_s < n.start_s {
+                n.start_s - song_s
+            } else {
+                song_s - n.end_s
+            };
+            (distance, n.pitch)
+        })
+        .filter(|(distance, _)| *distance <= TARGET_SEARCH_S)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, pitch)| f64::from(pitch))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::song;
+
+    fn voice() -> TimedVoice {
+        // #BPM 300: a beat is 0.05 s. Notes at 0-1 s (pitch 7) and 2-3 s
+        // (pitch 12), with #GAP 0.
+        let text = "#TITLE:T\n#ARTIST:A\n#MP3:a.mp3\n#BPM:300\n#GAP:0\n\
+                    : 0 20 7 a\n: 40 20 12 b\nE\n";
+        let song = song::parse(text.as_bytes()).expect("parses").song;
+        TimedVoice::new(&song, &song.voices[0])
+    }
+
+    fn slots(lanes: &[LaneSpec]) -> Vec<(usize, Vec<usize>)> {
+        lanes.iter().map(|l| (l.voice, l.singers.clone())).collect()
+    }
+
+    #[test]
+    fn lanes_follow_the_table() {
+        assert_eq!(slots(&lanes(1, 0)), [(0, vec![])]);
+        assert_eq!(slots(&lanes(2, 0)), [(0, vec![]), (1, vec![])]);
+        assert_eq!(slots(&lanes(1, 1)), [(0, vec![0])]);
+        assert_eq!(slots(&lanes(2, 1)), [(0, vec![0])]);
+        assert_eq!(slots(&lanes(1, 2)), [(0, vec![0]), (0, vec![1])]);
+        assert_eq!(slots(&lanes(2, 2)), [(0, vec![0]), (1, vec![1])]);
+        assert_eq!(slots(&lanes(1, 3)), [(0, vec![0, 1]), (0, vec![2])]);
+        assert_eq!(slots(&lanes(2, 4)), [(0, vec![0, 1]), (1, vec![2, 3])]);
+        // Never more than two lanes or four singers.
+        assert_eq!(lanes(2, 6).len(), 2);
+        assert_eq!(lanes(2, 6)[1].singers, vec![2, 3]);
+    }
+
+    #[test]
+    fn a_deep_voice_is_shown_at_the_notes_octave() {
+        let voice = voice();
+        let mut trail = Trail::default();
+        // Sings G3 (MIDI 55) during a G4 note (pitch 7 = MIDI 67).
+        trail.add(0.5, Some(55.0), &voice);
+        assert_eq!(trail.latest().and_then(|p| p.pitch), Some(7.0));
+        // A semitone flat stays a semitone flat.
+        trail.add(0.51, Some(54.0), &voice);
+        assert_eq!(trail.latest().and_then(|p| p.pitch), Some(6.0));
+    }
+
+    #[test]
+    fn between_notes_the_nearest_note_decides() {
+        let voice = voice();
+        let mut trail = Trail::default();
+        // At 1.8 s the next note (pitch 12, at 2 s) is nearest.
+        trail.add(1.8, Some(48.0), &voice);
+        assert_eq!(trail.latest().and_then(|p| p.pitch), Some(12.0));
+    }
+
+    #[test]
+    fn pauses_break_the_line_and_hide_the_marker() {
+        let voice = voice();
+        let mut trail = Trail::default();
+        for i in 0..5 {
+            trail.add(0.10 + f64::from(i) * 0.01, Some(67.0), &voice);
+        }
+        assert_eq!(trail.segments().count(), 4);
+        for i in 0..30 {
+            trail.add(0.20 + f64::from(i) * 0.01, None, &voice);
+        }
+        assert_eq!(trail.latest(), None);
+        trail.add(0.6, Some(67.0), &voice);
+        trail.add(0.61, Some(67.0), &voice);
+        assert_eq!(trail.segments().count(), 5);
+    }
+
+    #[test]
+    fn old_points_are_forgotten_and_jumps_start_over() {
+        let voice = voice();
+        let mut trail = Trail::default();
+        trail.add(1.0, Some(60.0), &voice);
+        trail.add(2.0, Some(60.0), &voice);
+        trail.forget_before(3.0);
+        assert_eq!(trail.len(), 1);
+        trail.add(0.5, Some(60.0), &voice);
+        assert_eq!(trail.len(), 1);
+    }
+}
