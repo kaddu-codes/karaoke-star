@@ -2,22 +2,38 @@
 //!
 //! A window of 2048 samples moves on by 480 (10 ms at 48 kHz). Each step
 //! gives a result: a pitch, or "no voice" when the sound is too quiet or
-//! too unclear. A median over the last five results removes single-step
+//! too unclear.
+//!
+//! The pitch is McLeod's method, built from the `pitch-detection` crate's
+//! parts rather than its `McLeodDetector`. That one takes the first peak
+//! above a fixed clarity, and its peaks shrink with the period (a pure
+//! 80 Hz tone reaches only 0.71), so deep voices were lost and strong
+//! overtones of higher voices won. Here each peak is scaled back up for
+//! the shrinking, and the first peak close to the best one is taken. A median over the last five results removes single-step
 //! jumps, at the cost of two steps (20 ms) of delay, which the timestamps
-//! account for.
+//! account for. Before the median, a result about a whole octave from the
+//! last one is moved back to that octave: the detector sometimes locks onto
+//! a harmonic for a few steps, and pitch is compared without octaves anyway.
 //!
 //! Pure: samples in, results out. No SDL, no threads.
 
-use pitch_detection::detector::PitchDetector;
-use pitch_detection::detector::mcleod::McLeodDetector;
+use pitch_detection::detector::internals::{DetectorInternals, normalized_square_difference};
+use pitch_detection::utils::peak::{PeakCorrection, correct_peak, detect_peaks};
 
 pub const RATE: u32 = 48_000;
 pub const WINDOW: usize = 2048;
 pub const STEP: usize = 480;
 pub const LOWEST_HZ: f32 = 70.0;
 pub const HIGHEST_HZ: f32 = 1100.0;
-/// How sure the detector must be, 0 to 1.
-const CLARITY: f32 = 0.7;
+/// How clear the best peak must be, 0 to 1 (a pure tone is 1 at any
+/// pitch). Below, the step is no voice.
+const CLARITY: f32 = 0.8;
+/// The first peak at least this share of the best one is the period. The
+/// McLeod paper suggests 0.8 to 1; lower picks overtones more often.
+const PEAK_PICK: f32 = 0.9;
+/// A result this close (in semitones) to a whole number of octaves away
+/// from the last one is taken as an octave error.
+const OCTAVE_ERROR_WITHIN: f32 = 1.0;
 /// Results in the median filter: SPEC says 3 to 5.
 const MEDIAN: usize = 5;
 /// Default sensitivity: quieter than this (RMS of the window) is no voice.
@@ -59,7 +75,10 @@ pub fn nearest_octave(sung: f64, target: f64) -> f64 {
 }
 
 pub struct PitchAnalyzer {
-    detector: McLeodDetector<f32>,
+    /// The crate's FFT buffers, reused for every step.
+    internals: DetectorInternals<f32>,
+    /// Peaks of the current step, reused.
+    peaks: Vec<(usize, f32, f32)>,
     min_level: f32,
     /// The last `WINDOW` samples as a circle: `next` is where the newest
     /// goes, which is also where the oldest is once it is full.
@@ -74,12 +93,15 @@ pub struct PitchAnalyzer {
     since_step: usize,
     /// Raw results waiting for the median, oldest first.
     recent: Vec<PitchStep>,
+    /// The last filtered pitch, while the voice goes on.
+    last: Option<f32>,
 }
 
 impl PitchAnalyzer {
     pub fn new(min_level: f32) -> PitchAnalyzer {
         PitchAnalyzer {
-            detector: McLeodDetector::new(WINDOW, WINDOW / 2),
+            internals: DetectorInternals::new(WINDOW, WINDOW / 2),
+            peaks: Vec::new(),
             min_level,
             ring: vec![0.0; WINDOW],
             next: 0,
@@ -88,6 +110,7 @@ impl PitchAnalyzer {
             total: 0,
             since_step: 0,
             recent: Vec::with_capacity(MEDIAN),
+            last: None,
         }
     }
 
@@ -119,6 +142,7 @@ impl PitchAnalyzer {
         self.filled = 0;
         self.since_step = 0;
         self.recent.clear();
+        self.last = None;
     }
 
     /// Restarts the sample count, so that `sample` in results is counted
@@ -138,10 +162,7 @@ impl PitchAnalyzer {
         let midi = if level < self.min_level {
             None
         } else {
-            // The level check above already stands for the power threshold.
-            self.detector
-                .get_pitch(&self.window, RATE as usize, 0.0, CLARITY)
-                .map(|p| p.frequency)
+            self.detect_hz()
                 .filter(|hz| (LOWEST_HZ..=HIGHEST_HZ).contains(hz))
                 .map(midi_from_hz)
         };
@@ -152,13 +173,44 @@ impl PitchAnalyzer {
         }
     }
 
+    /// McLeod's method on the current window: the frequency, if the window
+    /// is clear enough.
+    fn detect_hz(&mut self) -> Option<f32> {
+        let result = self.internals.buffers.get_real_buffer();
+        let result = &mut result.borrow_mut()[..];
+        normalized_square_difference(&self.window, &mut self.internals.buffers, result);
+        // Periods outside the range we search, in samples.
+        let shortest = (RATE as f32 / HIGHEST_HZ).floor() as usize;
+        let longest = (RATE as f32 / LOWEST_HZ).ceil() as usize;
+        self.peaks.clear();
+        for (lag, value) in detect_peaks(result) {
+            if (shortest..=longest).contains(&lag) {
+                // At lag t the crate's value shrinks to (WINDOW - t) / WINDOW
+                // of a perfect match.
+                let clarity = value / (1.0 - lag as f32 / WINDOW as f32);
+                self.peaks.push((lag, value, clarity));
+            }
+        }
+        let best = self.peaks.iter().map(|p| p.2).fold(0.0, f32::max);
+        if best < CLARITY {
+            return None;
+        }
+        let &(lag, value, _) = self.peaks.iter().find(|p| p.2 >= PEAK_PICK * best)?;
+        let (period, _) = correct_peak((lag, value), result, PeakCorrection::Quadratic);
+        Some(RATE as f32 / period)
+    }
+
     /// The median of the last five results, given for the middle one.
     /// Mostly silence in the five means silence.
     fn filter(&mut self, raw: PitchStep) -> Option<PitchStep> {
         if self.recent.len() == MEDIAN {
             self.recent.remove(0);
         }
-        self.recent.push(raw);
+        let midi = match (raw.midi, self.last) {
+            (Some(midi), Some(last)) => Some(undo_octave_error(midi, last)),
+            (midi, _) => midi,
+        };
+        self.recent.push(PitchStep { midi, ..raw });
         if self.recent.len() < MEDIAN {
             return None;
         }
@@ -170,7 +222,20 @@ impl PitchAnalyzer {
         } else {
             None
         };
+        self.last = midi;
         Some(PitchStep { midi, ..middle })
+    }
+}
+
+/// `midi` moved back to the octave of `last` if it is about a whole number
+/// of octaves away from it; otherwise unchanged.
+fn undo_octave_error(midi: f32, last: f32) -> f32 {
+    let octaves = ((last - midi) / 12.0).round();
+    let folded = midi + 12.0 * octaves;
+    if octaves != 0.0 && (folded - last).abs() <= OCTAVE_ERROR_WITHIN {
+        folded
+    } else {
+        midi
     }
 }
 
@@ -217,7 +282,7 @@ mod tests {
 
     #[test]
     fn the_whole_range_is_found() {
-        for hz in [80.0, 150.0, 330.0, 600.0, 1000.0] {
+        for hz in [70.0, 80.0, 150.0, 330.0, 600.0, 1000.0] {
             let results = analyse(&tone(hz, 0.3, 0.3));
             let midi = results.last().and_then(|r| r.midi).expect("voiced");
             // At the very bottom the window holds under four periods and the
@@ -225,6 +290,25 @@ mod tests {
             // inside Hard's 0.5.
             let allowed = if hz < 100.0 { 0.3 } else { 0.15 };
             assert!((midi - midi_from_hz(hz)).abs() < allowed, "{hz} Hz: {midi}");
+        }
+    }
+
+    #[test]
+    fn a_voice_with_strong_overtones_is_found_at_its_note() {
+        // Like a sung vowel: the 2nd and 3rd harmonics louder than the note.
+        for hz in [98.0, 196.0, 392.0] {
+            let count = RATE as usize / 2;
+            let samples: Vec<f32> = (0..count)
+                .map(|i| {
+                    let t = TAU * hz * i as f32 / RATE as f32;
+                    0.1 * t.sin() + 0.2 * (2.0 * t).sin() + 0.15 * (3.0 * t).sin()
+                })
+                .collect();
+            let results = analyse(&samples);
+            for step in &results {
+                let midi = step.midi.expect("voiced");
+                assert!((midi - midi_from_hz(hz)).abs() < 0.15, "{hz} Hz: {midi}");
+            }
         }
     }
 
@@ -269,6 +353,39 @@ mod tests {
         assert!(out.iter().all(|r| r.midi == Some(60.0)), "{out:?}");
         // Given for the middle of the five.
         assert_eq!(out[0].sample, 2);
+    }
+
+    #[test]
+    fn a_few_steps_an_octave_off_are_moved_back() {
+        let mut analyzer = PitchAnalyzer::new(DEFAULT_MIN_LEVEL);
+        // Three steps in a row on the octave above would win the median.
+        let steps = [
+            60.0, 60.0, 60.0, 60.0, 60.0, 72.2, 72.1, 71.9, 60.0, 60.0, 60.0,
+        ];
+        let mut out = Vec::new();
+        for (i, midi) in steps.iter().enumerate() {
+            let raw = PitchStep {
+                sample: i as u64,
+                midi: Some(*midi),
+                level: 0.1,
+            };
+            out.extend(analyzer.filter(raw));
+        }
+        for r in &out {
+            let midi = r.midi.expect("voiced");
+            assert!((midi - 60.0).abs() < 0.25, "{out:?}");
+        }
+    }
+
+    #[test]
+    fn only_octave_errors_are_undone() {
+        assert_eq!(undo_octave_error(72.0, 60.0), 60.0);
+        assert_eq!(undo_octave_error(47.5, 60.0), 59.5);
+        assert_eq!(undo_octave_error(84.0, 60.0), 60.0);
+        // A fifth up is a real change of note.
+        assert_eq!(undo_octave_error(67.0, 60.0), 67.0);
+        // So is a semitone.
+        assert_eq!(undo_octave_error(61.0, 60.0), 61.0);
     }
 
     /// SPEC section 13: the generated test song is a perfect singer. Every

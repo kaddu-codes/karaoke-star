@@ -185,6 +185,8 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 - Window of 2048 samples, step of 480 samples (10 ms). Search 70 to 1100 Hz.
 - Below the sensitivity threshold, or with low clarity, the result is "no voice".
 - A median filter over 3 to 5 results removes single-frame jumps.
+- Before the median, a result about a whole octave from the last one is moved back to that octave: the detector sometimes locks onto a harmonic.
+- McLeod's method as the paper describes it: correct each peak for the window (a plain implementation makes low notes look unclear), then take the first peak close to the best one. A fixed clarity threshold loses deep voices and lets overtones win.
 - `midi = 69 + 12 * log2(freq / 440)`.
 - Subtract the mic delay (setting, default 120 ms) before comparing with notes.
 - The voice is not played through the speakers.
@@ -268,6 +270,7 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 - Notes scroll right to left at constant speed. The "now" line is at 25% of the width. Default 200 px per second at 1280 wide (about 4.8 s ahead), Slow 150, Fast 270.
 - Height is pitch. One semitone is always the same distance (12 px at 1280x720, a line every 2 semitones), and the range is fixed for the whole song. If the song's range doesn't fit, glide slowly between lines. A duet lane holds about 13 semitones, so duets glide more often.
 - The sung pitch is moved to the octave nearest the target, so deep voices stay on screen. While the voice goes on it keeps that octave until it is more than 9 semitones from the target, so a steady voice never jumps an octave when the note changes. Where it does move octave, the trail breaks instead of drawing a vertical line.
+- The trail is smoothed a little for display (about 35 ms). The marker is drawn a short, measured time behind the newest pitch, so it moves evenly although pitch arrives in bursts. Scoring uses the unsmoothed pitch.
 - The marker sits on the "now" line and leaves a trail. Bars fill in the player colour while hit. Missed notes stay dim. There is no red flash and no buzzer.
 - Golden notes: sparkles stream from the marker while hit, and burst when the whole note was hit.
 - Rap and freestyle notes get a different, hatched look.

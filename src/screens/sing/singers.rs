@@ -70,6 +70,9 @@ const TARGET_SEARCH_S: f64 = 2.0;
 /// point flips a steady voice by an octave whenever it is about 6 semitones
 /// off, which draws a cliff into the trail.
 const KEEP_OCTAVE_WITHIN: f64 = 9.0;
+/// The trail follows the voice with this time constant, so the small wobble
+/// of every voice doesn't make it shake. For display only.
+const SMOOTH_S: f64 = 0.035;
 
 /// One point heard, in song time. Pitch in semitones from C4, already moved
 /// to the octave nearest the notes; `None` is no voice.
@@ -124,11 +127,27 @@ impl Trail {
             }
         };
         let wrapped = before.is_some() && self.shift.is_some() && before != self.shift;
+        let pitch = pitch.map(|pitch| self.smoothed(song_s, pitch, wrapped));
         self.points.push_back(TrailPoint {
             song_s,
             pitch,
             wrapped,
         });
+    }
+
+    /// `pitch` moved part of the way from the point before, if the line
+    /// joins that point.
+    fn smoothed(&self, song_s: f64, pitch: f64, wrapped: bool) -> f64 {
+        let Some(last) = self.points.back() else {
+            return pitch;
+        };
+        let dt = song_s - last.song_s;
+        match last.pitch {
+            Some(before) if !wrapped && dt <= JOIN_S => {
+                before + (1.0 - (-dt / SMOOTH_S).exp()) * (pitch - before)
+            }
+            _ => pitch,
+        }
     }
 
     /// Drops points older than the trail's length before `now_s`.
@@ -147,21 +166,57 @@ impl Trail {
         self.shift = None;
     }
 
-    /// Pairs of neighbouring voiced points to join with a line.
-    pub fn segments(&self) -> impl Iterator<Item = (TrailPoint, TrailPoint)> + '_ {
+    /// Pairs of neighbouring voiced points to join with a line, up to
+    /// `until_s`.
+    pub fn segments(&self, until_s: f64) -> impl Iterator<Item = (TrailPoint, TrailPoint)> + '_ {
         self.points
             .iter()
             .zip(self.points.iter().skip(1))
-            .filter(|(a, b)| {
-                a.pitch.is_some()
-                    && b.pitch.is_some()
-                    && !b.wrapped
-                    && b.song_s - a.song_s <= JOIN_S
-            })
+            .filter(move |(a, b)| joined(a, b) && b.song_s <= until_s)
             .map(|(a, b)| (*a, *b))
     }
 
+    /// Where the trail is at `song_s`, between the points heard around it,
+    /// with the voiced point it continues from. Pitch arrives in bursts of a
+    /// few steps; asked for a time a little behind the newest, this moves
+    /// evenly from frame to frame instead of jumping with each burst. `None`
+    /// while no voice is heard.
+    pub fn at(&self, song_s: f64) -> Option<(TrailPoint, TrailPoint)> {
+        let after = self.points.partition_point(|p| p.song_s <= song_s);
+        // The last voiced point at or before `song_s`, if recent: a short
+        // silence doesn't hide the marker.
+        let (index, from) = self
+            .points
+            .iter()
+            .enumerate()
+            .take(after)
+            .rev()
+            .take_while(|(_, p)| song_s - p.song_s <= MARKER_HOLD_S)
+            .find(|(_, p)| p.pitch.is_some())?;
+        let before = from.pitch?;
+        let pitch = match self.points.get(index + 1) {
+            Some(next) if index + 1 == after && joined(from, next) => {
+                let share = (song_s - from.song_s) / (next.song_s - from.song_s);
+                next.pitch
+                    .map_or(before, |next| before + share * (next - before))
+            }
+            _ => before,
+        };
+        let here = TrailPoint {
+            song_s,
+            pitch: Some(pitch),
+            wrapped: false,
+        };
+        Some((*from, here))
+    }
+
+    /// When the newest point was heard, in song time.
+    pub fn newest_s(&self) -> Option<f64> {
+        self.points.back().map(|p| p.song_s)
+    }
+
     /// The latest voiced point, if the voice was heard just now.
+    #[cfg(test)]
     pub fn latest(&self) -> Option<TrailPoint> {
         let last = self.points.back()?;
         self.points
@@ -179,6 +234,11 @@ impl Trail {
     pub fn is_empty(&self) -> bool {
         self.points.is_empty()
     }
+}
+
+/// Whether the line runs from `a` to the next point `b`.
+fn joined(a: &TrailPoint, b: &TrailPoint) -> bool {
+    a.pitch.is_some() && b.pitch.is_some() && !b.wrapped && b.song_s - a.song_s <= JOIN_S
 }
 
 /// The pitch to compare with at `song_s`: the note sung then, else the
@@ -246,8 +306,11 @@ mod tests {
         trail.add(0.5, Some(55.0), &voice);
         assert_eq!(trail.latest().and_then(|p| p.pitch), Some(7.0));
         // A semitone flat stays a semitone flat.
-        trail.add(0.51, Some(54.0), &voice);
-        assert_eq!(trail.latest().and_then(|p| p.pitch), Some(6.0));
+        for i in 1..=30 {
+            trail.add(0.5 + f64::from(i) * 0.01, Some(54.0), &voice);
+        }
+        let pitch = trail.latest().and_then(|p| p.pitch).expect("voiced");
+        assert!((pitch - 6.0).abs() < 0.01, "{pitch}");
     }
 
     #[test]
@@ -275,9 +338,44 @@ mod tests {
         trail.add(0.51, Some(57.0), &voice);
         assert_eq!(trail.latest().and_then(|p| p.pitch), Some(9.0));
         // The line breaks there instead of drawing a cliff, then goes on.
-        assert_eq!(trail.segments().count(), 0);
+        assert_eq!(trail.segments(f64::MAX).count(), 0);
         trail.add(0.52, Some(57.0), &voice);
-        assert_eq!(trail.segments().count(), 1);
+        assert_eq!(trail.segments(f64::MAX).count(), 1);
+    }
+
+    #[test]
+    fn small_wobbles_are_smoothed() {
+        let voice = voice();
+        let mut trail = Trail::default();
+        trail.add(0.5, Some(67.0), &voice);
+        // One step a semitone up moves the line only part of the way.
+        trail.add(0.51, Some(68.0), &voice);
+        let pitch = trail.latest().and_then(|p| p.pitch).expect("voiced");
+        assert!(pitch > 7.1 && pitch < 7.5, "{pitch}");
+    }
+
+    #[test]
+    fn the_marker_moves_evenly_between_points() {
+        let voice = voice();
+        let mut trail = Trail::default();
+        for i in 0..=30 {
+            trail.add(0.5 + f64::from(i) * 0.01, Some(67.0), &voice);
+        }
+        for i in 1..=30 {
+            trail.add(0.8 + f64::from(i) * 0.01, Some(69.0), &voice);
+        }
+        // Halfway between two points it is halfway between their pitches.
+        let a = trail.points[40].pitch.expect("voiced");
+        let b = trail.points[41].pitch.expect("voiced");
+        let (from, here) = trail.at(0.905).expect("heard");
+        assert_eq!(from.song_s, trail.points[40].song_s);
+        let pitch = here.pitch.expect("voiced");
+        assert!((pitch - (a + b) / 2.0).abs() < 1e-9, "{pitch}");
+        // Past the newest point it stays there for a moment, then goes.
+        assert!(trail.at(1.15).is_some());
+        assert!(trail.at(1.4).is_none());
+        // Segments stop at the asked time.
+        assert!(trail.segments(0.905).all(|(_, b)| b.song_s <= 0.905));
     }
 
     #[test]
@@ -296,14 +394,14 @@ mod tests {
         for i in 0..5 {
             trail.add(0.10 + f64::from(i) * 0.01, Some(67.0), &voice);
         }
-        assert_eq!(trail.segments().count(), 4);
+        assert_eq!(trail.segments(f64::MAX).count(), 4);
         for i in 0..30 {
             trail.add(0.20 + f64::from(i) * 0.01, None, &voice);
         }
         assert_eq!(trail.latest(), None);
         trail.add(0.6, Some(67.0), &voice);
         trail.add(0.61, Some(67.0), &voice);
-        assert_eq!(trail.segments().count(), 5);
+        assert_eq!(trail.segments(f64::MAX).count(), 5);
     }
 
     #[test]

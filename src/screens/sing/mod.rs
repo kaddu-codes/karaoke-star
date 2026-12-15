@@ -47,6 +47,16 @@ const MIC_DELAY_S: f64 = 0.120;
 /// The position moved this much more or less than the time that passed:
 /// a seek or rewind, so the trails start over.
 const JUMP_S: f64 = 0.25;
+/// How far the newest pitch lags behind the song, at least and at most.
+/// Pitch arrives in bursts; the marker is drawn this far back so it moves
+/// evenly instead of jumping with each burst.
+const MIN_LAG_S: f64 = 0.03;
+const MAX_LAG_S: f64 = 0.25;
+/// Where the lag starts: about what a PipeWire system shows.
+const START_LAG_S: f64 = 0.1;
+/// Each frame the lag eases this share of the way down to what is seen:
+/// it rises at once with a late burst and falls over a second or two.
+const LAG_EASE: f64 = 0.01;
 
 /// What the screen wants after an update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +89,9 @@ struct Singer {
     slot: usize,
     mic: Mic,
     trail: Trail,
+    /// How far behind the song (after the mic delay) the newest pitch
+    /// usually is. Starts high and settles.
+    lag_s: f64,
 }
 
 /// A short message at the top right.
@@ -143,6 +156,7 @@ impl SingScreen {
                 slot,
                 mic,
                 trail: Trail::default(),
+                lag_s: START_LAG_S,
             })
             .collect();
         let lanes = build_lanes(&theme, &song, singers.len(), text);
@@ -325,6 +339,15 @@ impl SingScreen {
                 let song_s = song_time_of(h.at_s, now_s, self.position_s, MIC_DELAY_S);
                 singer.trail.add(song_s, h.midi, &lane.notes);
             }
+            if let Some(newest_s) = singer.trail.newest_s() {
+                let seen = self.position_s - MIC_DELAY_S - newest_s;
+                singer.lag_s = if seen > singer.lag_s {
+                    seen
+                } else {
+                    singer.lag_s + LAG_EASE * (seen - singer.lag_s)
+                }
+                .clamp(MIN_LAG_S, MAX_LAG_S);
+            }
             singer.trail.forget_before(self.position_s);
         }
         self.heard = heard;
@@ -341,6 +364,7 @@ impl SingScreen {
             slot,
             mic,
             trail: Trail::default(),
+            lag_s: START_LAG_S,
         });
         self.singers.sort_by_key(|s| s.slot);
         self.lanes = build_lanes(&self.theme, &self.song, self.singers.len(), text);
@@ -688,12 +712,16 @@ fn draw_singer(list: &mut DrawList, theme: &Theme, lane: &Lane, singer: &Singer,
             lane_y(theme, lane, g, p.pitch.unwrap_or(0.0)),
         )
     };
-    for (a, b) in singer.trail.segments() {
+    // The trail is drawn up to a moment a little behind the newest pitch,
+    // and the marker shows the pitch at that moment.
+    let tip_s = g.time_s - MIC_DELAY_S - singer.lag_s;
+    for (a, b) in singer.trail.segments(tip_s) {
         list.segment(point(a), point(b), notes.trail_width, trail);
     }
-    if let Some(latest) = singer.trail.latest() {
-        let (x, y) = point(latest);
+    if let Some((from, here)) = singer.trail.at(tip_s) {
+        let (x, y) = point(here);
         // The trail runs on to the marker.
+        list.segment(point(from), (x, y), notes.trail_width, trail);
         list.segment((x, y), (g.now_x, y), notes.trail_width, trail);
         list.marker(
             (g.now_x, y),
