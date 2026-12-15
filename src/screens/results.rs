@@ -1,0 +1,710 @@
+//! The results screen. SPEC section 8, "Results", and design `07`.
+//!
+//! | Time   | What happens                                              |
+//! |--------|-----------------------------------------------------------|
+//! | 0.6 s  | All scores rise at the same speed, stars fill with them    |
+//! | 3.4 s  | The last one stops, short pause                           |
+//! | 4.1 s  | The crown drops onto the winner's avatar and bounces      |
+//! | 4.65 s | It lands with sparkles: title, margin and highlights      |
+//! | 5.1 s  | Buttons work                                              |
+//!
+//! Confirm during the count skips to the crown. Down opens the note list,
+//! Up closes it. Time here is frame time: there is no song playing.
+//!
+//! Not yet: avatars, names, personal bests and song records come with
+//! profiles (milestone 9), and so do "Change players" and "Save to a
+//! profile". The hint bar comes with the shared widgets (milestone 7).
+
+use crate::gpu::draw::{DrawList, MarkerShape, Shape};
+use crate::gpu::text::{Text, TextBlock, TextStyle};
+use crate::input::Action;
+use crate::scoring::highlights::Highlight;
+use crate::scoring::{self, Difficulty, POINTS_PER_STAR};
+use crate::screens::sing::{PlayerResult, Results};
+use crate::screens::sparkles::Sparkles;
+use crate::strings;
+use crate::theme::{Results as ResultsTheme, Rgba, Theme};
+
+/// The design's timeline, in seconds from the screen appearing.
+const COUNT: f64 = 0.6;
+const STOP: f64 = 3.4;
+const CROWN: f64 = 4.1;
+const LAND: f64 = 4.65;
+const OPEN: f64 = 5.1;
+/// After this nothing moves (but sparkles finishing).
+const SETTLED: f64 = 6.0;
+/// A star grows by this much as it fills, then shrinks back.
+const STAR_POP: f64 = 0.35;
+/// Cards that didn't win fade to this.
+const LOSER_DIM: f32 = 0.78;
+/// Buttons before they work.
+const FOOTER_WAITING: f32 = 0.3;
+/// The note list opens and closes in this long.
+const LIST_S: f64 = 0.3;
+
+/// What the screen wants after an update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResultsNext {
+    Stay,
+    NextSong,
+    SingAgain,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Button {
+    SingAgain,
+    NoteList,
+    NextSong,
+}
+
+const BUTTONS: [Button; 3] = [Button::SingAgain, Button::NoteList, Button::NextSong];
+
+/// One player's card, laid out once.
+struct Card {
+    result: PlayerResult,
+    won: bool,
+    tag: TextBlock,
+    level: TextBlock,
+    name: TextBlock,
+    highlight: Option<TextBlock>,
+    /// Name, hits and points of each note list row.
+    rows: [(TextBlock, TextBlock, TextBlock); 3],
+    /// The score shown now and its text.
+    shown: Option<(u32, TextBlock)>,
+}
+
+pub struct ResultsScreen {
+    theme: Theme,
+    cards: Vec<Card>,
+    /// The highest score: every count runs at the pace that reaches it.
+    top: u32,
+    t: f64,
+    focus: usize,
+    list_open: bool,
+    /// 0 closed to 1 open.
+    list_amount: f64,
+    sparkles: Sparkles,
+    crown_sparked: bool,
+    waiting: TextBlock,
+    title: TextBlock,
+    title_small: TextBlock,
+    sub: Option<TextBlock>,
+    buttons: Vec<TextBlock>,
+    hide_list: TextBlock,
+}
+
+impl ResultsScreen {
+    pub fn new(theme: Theme, results: Results, text: &mut Text) -> ResultsScreen {
+        let r = &theme.results;
+        let scores: Vec<u32> = results.players.iter().map(|p| p.outcome.total).collect();
+        let teams = results.teams.as_deref();
+        let won = scoring::winners(&scores, teams);
+        let top = scores.iter().copied().max().unwrap_or(0);
+
+        let names: Vec<String> = results
+            .players
+            .iter()
+            .map(|p| strings::player_name(p.slot))
+            .collect();
+        let winners: Vec<String> = names
+            .iter()
+            .zip(&won)
+            .filter(|(_, w)| **w)
+            .map(|(n, _)| n.clone())
+            .collect();
+        let title = match (results.players.len(), winners.len()) {
+            (0 | 1, _) if top == 0 => strings::NOTHING_HEARD.to_owned(),
+            (0 | 1, _) => strings::WELL_SUNG.to_owned(),
+            // Nobody scored.
+            (_, 0) => strings::NO_WINNER.to_owned(),
+            (n, w) if w == n && teams.is_none() => strings::A_DRAW.to_owned(),
+            _ => strings::wins(&winners),
+        };
+        let margin = scoring::margin(&scores, teams);
+        let sub = (results.players.len() > 1 && margin > 0)
+            .then(|| strings::won_by(&strings::points(margin), teams.is_some()));
+
+        let style = TextStyle::new;
+        let cards = results
+            .players
+            .into_iter()
+            .zip(won)
+            .zip(&names)
+            .map(|((result, won), name)| layout_card(text, r, result, won, name))
+            .collect();
+        let buttons = BUTTONS
+            .iter()
+            .map(|b| match b {
+                Button::SingAgain => button(text, r, strings::SING_AGAIN, false),
+                Button::NoteList => button(text, r, strings::SHOW_NOTE_LIST, false),
+                Button::NextSong => button(text, r, strings::NEXT_SONG, true),
+            })
+            .collect();
+        ResultsScreen {
+            waiting: text.layout(strings::WINNER_IS, style(r.title_size, r.title_weight)),
+            title: text.layout(&title, style(r.title_size, r.title_weight)),
+            title_small: text.layout(&title, style(r.title_small, r.title_weight)),
+            sub: sub.map(|s| text.layout(&s, style(r.sub_size, r.sub_weight))),
+            buttons,
+            hide_list: button(text, r, strings::HIDE_NOTE_LIST, false),
+            cards,
+            top,
+            t: 0.0,
+            focus: BUTTONS.len() - 1,
+            list_open: false,
+            list_amount: 0.0,
+            sparkles: Sparkles::default(),
+            crown_sparked: false,
+            theme,
+        }
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.t < SETTLED
+            || !self.sparkles.is_empty()
+            || (self.list_amount - f64::from(u8::from(self.list_open))).abs() > 0.0
+    }
+
+    pub fn update(&mut self, actions: &[Action], dt: f64) -> ResultsNext {
+        // A long frame (the window was moved) shouldn't skip the show.
+        self.t += dt.min(0.1);
+        for &action in actions {
+            let next = self.handle(action);
+            if next != ResultsNext::Stay {
+                return next;
+            }
+        }
+        let target = f64::from(u8::from(self.list_open));
+        let step = dt / LIST_S;
+        self.list_amount += (target - self.list_amount).clamp(-step, step);
+        self.sparkles.update(dt);
+        ResultsNext::Stay
+    }
+
+    fn handle(&mut self, action: Action) -> ResultsNext {
+        if self.t < OPEN {
+            // Confirm during the count skips to the crown.
+            if action == Action::Confirm && self.t < CROWN {
+                self.t = CROWN;
+            }
+            return ResultsNext::Stay;
+        }
+        match action {
+            Action::Left => self.focus = self.focus.saturating_sub(1),
+            Action::Right => self.focus = (self.focus + 1).min(BUTTONS.len() - 1),
+            Action::Down => self.list_open = true,
+            Action::Up => self.list_open = false,
+            // The hint bar's shortcuts: X sings again.
+            Action::Search => return ResultsNext::SingAgain,
+            Action::Back => return ResultsNext::NextSong,
+            Action::Confirm => match BUTTONS[self.focus] {
+                Button::SingAgain => return ResultsNext::SingAgain,
+                Button::NoteList => self.list_open = !self.list_open,
+                Button::NextSong => return ResultsNext::NextSong,
+            },
+            _ => {}
+        }
+        ResultsNext::Stay
+    }
+
+    pub fn draw(&mut self, list: &mut DrawList, text: &mut Text) {
+        let theme = &self.theme;
+        let r = &theme.results;
+        let ui = &theme.ui;
+        let top = list.top_offset();
+        let t = self.t;
+        let open = self.list_amount as f32;
+        list.rect(0.0, 0.0, list.width, list.height, &Shape::filled(ui.ground));
+
+        // The title, and the margin under it while the list is closed.
+        let landed = t >= LAND;
+        let title = match (landed, open > 0.5) {
+            (false, _) => &self.waiting,
+            (true, false) => &self.title,
+            (true, true) => &self.title_small,
+        };
+        let title_y = r.title_y + top - (r.title_y / 2.0) * open;
+        text.draw(
+            list,
+            title,
+            (list.width - title.width) / 2.0,
+            title_y,
+            |_| ui.text,
+        );
+        if landed && let Some(sub) = &self.sub {
+            let color = ui.text_soft.faded(1.0 - open);
+            let y = title_y + title.height;
+            text.draw(list, sub, (list.width - sub.width) / 2.0, y, |_| color);
+        }
+
+        // The cards, side by side.
+        let n = self.cards.len().max(1) as f32;
+        let room = list.width - 2.0 * r.card_margin - r.card_gap * (n - 1.0);
+        let width = (room / n).min(r.card_width);
+        let total = width * n + r.card_gap * (n - 1.0);
+        let cards_top = r.cards_top + (r.cards_top_small - r.cards_top) * open + top;
+        let run = progress(t, COUNT, STOP);
+        let pace = f64::from(self.top) * (1.0 - (1.0 - run) * (1.0 - run));
+        let crown_p = progress(t, CROWN, LAND);
+        let someone_won = self.cards.iter().any(|c| c.won);
+        for (i, card) in self.cards.iter_mut().enumerate() {
+            let x = (list.width - total) / 2.0 + i as f32 * (width + r.card_gap);
+            let alpha = if card.won || !someone_won {
+                1.0
+            } else {
+                1.0 - (1.0 - LOSER_DIM) * crown_p as f32
+            };
+            let shown = (f64::from(card.result.outcome.total)).min(pace).round() as u32;
+            if card.shown.as_ref().is_none_or(|(s, _)| *s != shown) {
+                let style = TextStyle::new(r.score_size, r.score_weight);
+                card.shown = Some((shown, text.layout(&strings::points(shown), style)));
+            }
+            draw_card(
+                list,
+                text,
+                theme,
+                card,
+                (x, cards_top, width),
+                alpha,
+                open,
+                (t, run),
+            );
+        }
+
+        // The crown falls onto the winner (each winner, if they share).
+        for (i, card) in self.cards.iter().enumerate() {
+            if !card.won || t < CROWN {
+                continue;
+            }
+            let x = (list.width - total) / 2.0 + i as f32 * (width + r.card_gap);
+            let avatar_x = x + (width - r.avatar_size) / 2.0;
+            let avatar_y = cards_top + r.head_height + r.avatar_top;
+            let fall = r.crown_drop * (1.0 - bounce(crown_p)) as f32;
+            list.crown(
+                (avatar_x + r.crown_x, avatar_y + r.crown_y - fall),
+                r.crown_width,
+                r.crown_turn.to_radians(),
+                (r.crown, r.crown_band),
+                (r.crown_glow, r.crown_glow_color),
+            );
+        }
+        if landed && !self.crown_sparked {
+            self.crown_sparked = true;
+            for (i, card) in self.cards.iter().enumerate() {
+                if card.won {
+                    let x = (list.width - total) / 2.0 + i as f32 * (width + r.card_gap);
+                    let avatar_y = cards_top + r.head_height + r.avatar_top;
+                    self.sparkles.crown(
+                        x + width / 2.0,
+                        avatar_y + r.crown_spark_y,
+                        &theme.sparkles,
+                    );
+                }
+            }
+        }
+        for spark in self.sparkles.iter() {
+            let o = spark.opacity();
+            let color = theme.sparkles.colors[spark.color % theme.sparkles.colors.len().max(1)];
+            let shape = Shape::rounded(color.faded(o), spark.size / 2.0)
+                .with_glow(theme.sparkles.glow_radius, theme.sparkles.glow.faded(o));
+            list.rect(
+                spark.x - spark.size / 2.0,
+                spark.y - spark.size / 2.0,
+                spark.size,
+                spark.size,
+                &shape,
+            );
+        }
+
+        self.draw_footer(list, text);
+    }
+
+    fn draw_footer(&self, list: &mut DrawList, text: &mut Text) {
+        let theme = &self.theme;
+        let r = &theme.results;
+        let ui = &theme.ui;
+        let y = list.height - r.footer_height;
+        list.rect(0.0, y, list.width, list.height - y, &Shape::filled(ui.bar));
+        let ready = self.t >= OPEN;
+        let alpha = if ready { 1.0 } else { FOOTER_WAITING };
+        let label = |i: usize| -> &TextBlock {
+            if BUTTONS[i] == Button::NoteList && self.list_open {
+                &self.hide_list
+            } else {
+                &self.buttons[i]
+            }
+        };
+        let widths: Vec<f32> = (0..BUTTONS.len())
+            .map(|i| {
+                let padding = if BUTTONS[i] == Button::NextSong {
+                    r.primary_padding
+                } else {
+                    r.button_padding
+                };
+                label(i).width + 2.0 * padding
+            })
+            .collect();
+        let total: f32 = widths.iter().sum::<f32>() + r.button_gap * (widths.len() - 1) as f32;
+        let mut x = (list.width - total) / 2.0;
+        let button_y = y + (r.footer_height - r.button_height) / 2.0;
+        for (i, &w) in widths.iter().enumerate() {
+            let primary = BUTTONS[i] == Button::NextSong;
+            let (fill, ink) = if primary {
+                (ui.accent, ui.accent_text)
+            } else {
+                (ui.chip, ui.text)
+            };
+            let radius = r.button_height / 2.0;
+            if ready && i == self.focus {
+                let o = r.focus_offset + r.focus_width;
+                let ring = Shape::rounded(Rgba::TRANSPARENT, radius + o)
+                    .with_outline(r.focus_width, ui.text);
+                list.rect(
+                    x - o,
+                    button_y - o,
+                    w + 2.0 * o,
+                    r.button_height + 2.0 * o,
+                    &ring,
+                );
+            }
+            list.rect(
+                x,
+                button_y,
+                w,
+                r.button_height,
+                &Shape::rounded(fill.faded(alpha), radius),
+            );
+            let block = label(i);
+            let ink = ink.faded(alpha);
+            text.draw(
+                list,
+                block,
+                x + (w - block.width) / 2.0,
+                button_y + (r.button_height - block.height) / 2.0,
+                |_| ink,
+            );
+            x += w + r.button_gap;
+        }
+    }
+}
+
+/// One card: its top left and width, how faded it is, how far the note
+/// list is open, and the time and the count's progress.
+#[allow(clippy::too_many_arguments)]
+fn draw_card(
+    list: &mut DrawList,
+    text: &mut Text,
+    theme: &Theme,
+    card: &Card,
+    (x, y, width): (f32, f32, f32),
+    alpha: f32,
+    open: f32,
+    (t, run): (f64, f64),
+) {
+    let r = &theme.results;
+    let ui = &theme.ui;
+    // Losers fade towards the background, staying solid so overlapping
+    // shapes don't show through each other.
+    let dim = |c: Rgba| c.mixed(ui.ground, 1.0 - alpha);
+    let slot = card.result.slot.min(3);
+    let color = theme.players.colors[slot];
+    let landed = t >= LAND;
+
+    // Heights from the top of the card down.
+    let avatar_y = y + r.head_height + r.avatar_top;
+    let name_y = avatar_y + r.avatar_size + r.name_top;
+    let score_y = name_y + card.name.height;
+    let score_h = card.shown.as_ref().map_or(r.score_size, |(_, b)| b.height);
+    let stars_y = score_y + score_h + r.stars_top;
+    let high_y = stars_y + r.star_size + r.highlight_top;
+    let high_h = card.highlight.as_ref().map_or(0.0, |h| h.height);
+    let body_bottom = high_y + high_h + r.card_bottom;
+    let list_h = (3.0 * r.row_height + 2.0 * r.list_top) * open;
+
+    // The card and its coloured head, square at the bottom.
+    let card_h = body_bottom + list_h - y;
+    list.rect(
+        x,
+        y,
+        width,
+        card_h,
+        &Shape::rounded(dim(ui.card), ui.card_radius),
+    );
+    list.rect(
+        x,
+        y,
+        width,
+        r.head_height,
+        &Shape::rounded(dim(color), ui.card_radius),
+    );
+    list.rect(
+        x,
+        y + r.head_height - ui.card_radius,
+        width,
+        ui.card_radius,
+        &Shape::filled(dim(color)),
+    );
+    let ink = dim(ui.accent_text);
+    let pad = r.head_padding;
+    let icon_y = y + r.head_height / 2.0;
+    list.marker(
+        (x + pad + r.head_icon / 2.0, icon_y),
+        r.head_icon,
+        MarkerShape::for_slot(slot),
+        ink,
+        0.0,
+        Rgba::TRANSPARENT,
+    );
+    let tag_x = x + pad + r.head_icon + r.head_gap;
+    text.draw(
+        list,
+        &card.tag,
+        tag_x,
+        icon_y - card.tag.height / 2.0,
+        |_| ink,
+    );
+    text.draw(
+        list,
+        &card.level,
+        x + width - pad - card.level.width,
+        icon_y - card.level.height / 2.0,
+        |_| ink,
+    );
+
+    // The avatar: a ring, gold for the winner once the crown lands, and the
+    // player's marker shape until avatars exist.
+    let centre = (x + width / 2.0, avatar_y + r.avatar_size / 2.0);
+    let ring = if card.won && landed {
+        theme.notes.gold
+    } else {
+        color
+    };
+    let outer = r.avatar_size + 2.0 * r.avatar_ring;
+    let ring_radius = r.avatar_radius * outer / r.avatar_size;
+    list.rect(
+        centre.0 - outer / 2.0,
+        centre.1 - outer / 2.0,
+        outer,
+        outer,
+        &Shape::rounded(dim(ring), ring_radius),
+    );
+    list.rect(
+        centre.0 - r.avatar_size / 2.0,
+        centre.1 - r.avatar_size / 2.0,
+        r.avatar_size,
+        r.avatar_size,
+        &Shape::rounded(dim(ui.drawer), r.avatar_radius),
+    );
+    list.marker(
+        centre,
+        r.avatar_mark,
+        MarkerShape::for_slot(slot),
+        dim(color),
+        0.0,
+        Rgba::TRANSPARENT,
+    );
+
+    let centred = |list: &mut DrawList, text: &mut Text, block: &TextBlock, y: f32, color: Rgba| {
+        text.draw(list, block, x + (width - block.width) / 2.0, y, |_| color);
+    };
+    centred(list, text, &card.name, name_y, dim(ui.text));
+    if let Some((shown, block)) = &card.shown {
+        centred(list, text, block, score_y, dim(ui.text));
+
+        // Five stars that fill with the score, in the difficulty's metal.
+        let metal = match card.result.difficulty {
+            Difficulty::Easy => theme.stars.easy,
+            Difficulty::Medium => theme.stars.medium,
+            Difficulty::Hard => theme.stars.hard,
+        };
+        let row = 5.0 * r.star_size + 4.0 * r.star_gap;
+        for k in 0..5 {
+            let over = f64::from(*shown) / POINTS_PER_STAR - f64::from(k);
+            let fill = over.clamp(0.0, 1.0) as f32;
+            let size = r.star_size * star_pop(over, run) as f32;
+            let cx =
+                x + (width - row) / 2.0 + r.star_size / 2.0 + k as f32 * (r.star_size + r.star_gap);
+            list.star(
+                (cx, stars_y + r.star_size / 2.0),
+                size,
+                fill,
+                dim(metal),
+                dim(theme.stars.empty),
+                (0.0, Rgba::TRANSPARENT),
+            );
+        }
+    }
+    if landed && let Some(high) = &card.highlight {
+        centred(list, text, high, high_y, dim(ui.text));
+    }
+
+    // The note list, folding down from the card.
+    if open > 0.0 {
+        let list_y = body_bottom;
+        // Rounded at the bottom like the card, square where it meets it.
+        let drawer = dim(ui.drawer).faded(open);
+        let corner = ui.card_radius.min(list_h / 2.0);
+        list.rect(x, list_y, width, list_h, &Shape::rounded(drawer, corner));
+        list.rect(x, list_y, width, corner, &Shape::filled(drawer));
+        let pad = r.list_padding;
+        for (k, (name, hit, points)) in card.rows.iter().enumerate() {
+            let row_y = list_y + r.list_top + k as f32 * r.row_height;
+            if row_y + r.row_height > list_y + list_h + 1.0 {
+                break;
+            }
+            let ink = if k == 1 { theme.notes.gold } else { ui.text }.faded(alpha * open);
+            let soft = ui.text_soft.faded(alpha * open);
+            let mid = row_y + r.row_height / 2.0;
+            text.draw(list, name, x + pad, mid - name.height / 2.0, |_| ink);
+            let points_x = x + width - pad - points.width;
+            text.draw(list, points, points_x, mid - points.height / 2.0, |_| ink);
+            let hit_x = points_x - r.row_gap - hit.width;
+            text.draw(list, hit, hit_x, mid - hit.height / 2.0, |_| soft);
+        }
+    }
+}
+
+/// A player's card with its text laid out.
+fn layout_card(
+    text: &mut Text,
+    r: &ResultsTheme,
+    result: PlayerResult,
+    won: bool,
+    name: &str,
+) -> Card {
+    let style = TextStyle::new;
+    let o = result.outcome;
+    let mut row = |label: &str, hit: u32, total: u32, points: f64| {
+        (
+            text.layout(label, style(r.row_size, r.row_weight)),
+            text.layout(
+                &strings::of(hit, total),
+                style(r.row_hit_size, r.row_weight),
+            ),
+            text.layout(
+                &strings::points(points.round() as u32),
+                style(r.row_size, r.head_weight),
+            ),
+        )
+    };
+    let rows = [
+        row(strings::NOTES, o.notes_hit, o.notes_total, o.note_points),
+        row(
+            strings::GOLDEN_NOTES,
+            o.golden_hit,
+            o.golden_total,
+            o.golden_points,
+        ),
+        row(
+            strings::PERFECT_LINES,
+            o.lines_perfect,
+            o.lines_total,
+            o.line_points,
+        ),
+    ];
+    Card {
+        tag: text.layout(
+            &strings::player(result.slot),
+            style(r.head_size, r.head_weight),
+        ),
+        level: text.layout(
+            difficulty_name(result.difficulty),
+            style(r.level_size, r.level_weight),
+        ),
+        name: text.layout(name, style(r.name_size, r.name_weight)),
+        highlight: result.highlight.map(|h| {
+            text.layout(
+                &highlight_text(h),
+                style(r.highlight_size, r.highlight_weight),
+            )
+        }),
+        rows,
+        shown: None,
+        result,
+        won,
+    }
+}
+
+/// A button's label: "Next song" is the big one.
+fn button(text: &mut Text, r: &ResultsTheme, label: &str, primary: bool) -> TextBlock {
+    if primary {
+        text.layout(label, TextStyle::new(r.primary_size, r.primary_weight))
+    } else {
+        text.layout(label, TextStyle::new(r.button_size, r.button_weight))
+    }
+}
+
+fn difficulty_name(difficulty: Difficulty) -> &'static str {
+    match difficulty {
+        Difficulty::Easy => strings::DIFFICULTY_EASY,
+        Difficulty::Medium => strings::DIFFICULTY_MEDIUM,
+        Difficulty::Hard => strings::DIFFICULTY_HARD,
+    }
+}
+
+fn highlight_text(highlight: Highlight) -> String {
+    match highlight {
+        Highlight::AllGolden => strings::ALL_GOLDEN.to_owned(),
+        Highlight::Streak(n) => strings::streak(n),
+        Highlight::BestLine(f) => strings::best_line((f * 100.0).round() as u32),
+        Highlight::LongNote(s) => strings::long_note(s),
+        Highlight::StrongFinish => strings::STRONG_FINISH.to_owned(),
+    }
+}
+
+/// How far `t` is from `from` to `to`, 0 to 1.
+fn progress(t: f64, from: f64, to: f64) -> f64 {
+    ((t - from) / (to - from)).clamp(0.0, 1.0)
+}
+
+/// The crown's fall: down, a bounce, a smaller one, rest. 0 to 1 in, 0 (up)
+/// to 1 (landed) out. The design's curve.
+fn bounce(p: f64) -> f64 {
+    if p < 0.55 {
+        (p / 0.55).powi(2)
+    } else if p < 0.82 {
+        1.0 - 0.16 * (1.0 - ((p - 0.685) / 0.135).powi(2))
+    } else {
+        1.0 - 0.04 * (1.0 - ((p - 0.91) / 0.09).powi(2))
+    }
+}
+
+/// A star's size while the count runs: it grows as it fills up, and
+/// settles back once the count stops.
+fn star_pop(over: f64, run: f64) -> f64 {
+    if run < 1.0 && (1.0..1.3).contains(&over) {
+        1.0 + STAR_POP * (1.3 - over) / 0.3
+    } else {
+        1.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_crown_falls_bounces_and_lands() {
+        assert_eq!(bounce(0.0), 0.0);
+        assert!((bounce(0.55) - 1.0).abs() < 1e-9);
+        // Up again a little, then down.
+        assert!(bounce(0.685) < 0.9);
+        assert!((bounce(0.82) - 1.0).abs() < 1e-9);
+        assert!((bounce(1.0) - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stars_pop_as_they_fill_during_the_count() {
+        assert_eq!(star_pop(0.5, 0.5), 1.0);
+        assert!(star_pop(1.0, 0.5) > 1.3);
+        assert_eq!(star_pop(1.0, 1.0), 1.0);
+        assert_eq!(star_pop(1.5, 0.5), 1.0);
+    }
+
+    #[test]
+    fn progress_is_clamped() {
+        assert_eq!(progress(0.0, COUNT, STOP), 0.0);
+        assert_eq!(progress(2.0, COUNT, STOP), 0.5);
+        assert_eq!(progress(9.0, COUNT, STOP), 1.0);
+    }
+}

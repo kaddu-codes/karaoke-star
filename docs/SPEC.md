@@ -195,7 +195,7 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 
 What milestone 5 found, before the owner's mics were tried: SDL gives only a name (PipeWire's node description), no port or serial. PipeWire's device has `device.bus-path`, which for USB includes the port, and `/dev/snd/by-path` names cards the same way. Whether SDL's devices can be matched to PipeWire's reliably is still open: check with both mics plugged in.
 
-**Testing without the game:** `karaoke-star mics` lists the mics with a number each and shows each one's level and note live, so the owner can tell which is which by singing into one. Until player selection exists, `karaoke-star sing <song.txt> --mics 2,3` picks mics by those numbers, first is P1; without it every mic except controllers' sings, including ones plugged in during the song. `tests/mic_dummy.rs` runs the whole path on SDL's silent dummy driver.
+**Testing without the game:** `karaoke-star mics` lists the mics with a number each and shows each one's level and note live, so the owner can tell which is which by singing into one. Until player selection exists, `karaoke-star sing <song.txt> --mics 2,3` picks mics by those numbers, first is P1, and `--difficulty hard` or `--difficulty easy,hard` sets the difficulty for everyone or by player (Medium otherwise); without it every mic except controllers' sings, including ones plugged in during the song. `tests/mic_dummy.rs` runs the whole path on SDL's silent dummy driver.
 
 Never pick a controller's built-in microphone automatically. PlayStation 5 controllers have one.
 
@@ -227,11 +227,11 @@ line_points = 1000 / lines * clamp((line_fraction - 0.5) / 0.4, 0, 1)
 
 **Stars:** `min(5, score / 1800)`, partly filled, so the fifth is full at 9,000. Colour shows the difficulty: Easy bronze, Medium silver, Hard gold.
 
-**Winner:** highest score, whatever the difficulty. Equal scores share the win. With four players in a duet song, P1+P2 play against P3+P4 and both winners get a crown. Alone, the crown appears only for a new personal best.
+**Winner:** highest score, whatever the difficulty. Equal scores share the win. Nobody wins with 0 points. With four players in a duet song, P1+P2 play against P3+P4 and both winners get a crown. Alone, the crown appears only for a new personal best.
 
 **Best result for a song:** highest difficulty first, then most points.
 
-**Highlight,** one per player, the best that applies and not given to two players: all golden notes hit, longest streak of hit notes, best line, best long note, strongest finish, most improved.
+**Highlight,** one per player, the best that applies and not given to two players: all golden notes hit, longest streak of hit notes, best line, best long note, strongest finish, most improved. Players choose in order of score. What applies: every golden note hit; a streak of 5 or more; a line at 90% or more; a note of 1 s or longer at 80% or more; the last three lines at 80% or more on average (only in songs with more than three lines); most improved needs earlier scores (milestone 9).
 
 All of this lives in `scoring/` as pure functions with tests: perfect singer, silent singer, one octave off, one semitone off at each difficulty, freestyle and rap, uneven duet parts.
 
@@ -272,7 +272,8 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 - What is sung is drawn as blocks on the note grid, like the notes: one pitch per beat (the median of its 10 ms steps), moved to the octave nearest the note so deep voices stay on screen, then rounded to a semitone. Beats at the same semitone in one note join into one block. A voice just past the half-way point between two semitones stays on the semitone it had, so it doesn't flicker.
 - **Snapping:** within the tolerance of the note (Medium's 1 semitone until difficulty exists, then the difficulty's), the block is drawn on the note in the full player colour, so the bar fills while it is hit. Off the note, it sits on its own semitone, fainter. Rap notes fill whenever a voice is heard. Nothing is drawn for freestyle notes or between notes.
 - The marker sits on the "now" line at the current sung pitch on the grid, also between notes, so singers can find the next note. Blocks are drawn up to a short, measured time behind the newest pitch, so they grow evenly although pitch arrives in bursts. Missed notes stay dim. There is no red flash and no buzzer.
-- Golden notes: sparkles stream from the marker while hit, and burst when the whole note was hit.
+- Golden notes fill in gold while hit, not the player colour. Sparkles stream from the marker while hit, and burst when the whole note (90% of its steps) was hit.
+- The live score sits above each lane: "P1 4,840", in a lighter tint of the player colour; singers sharing a lane sit side by side.
 - Rap and freestyle notes get a different, hatched look.
 - Lyrics stand still at the bottom: current line, next line below. Syllables light up when sung. A tag shows who sings: a name or "Together".
 - Duet lyrics share that one area, in time order. A line both parts sing with the same words at the same time is one line, "Together". When the parts sing different words at the same time, the later one shows as the next line while it is sung.
@@ -304,6 +305,8 @@ Any controller can pause, with Pause or Back. Resume, Restart song, Change playe
 | 4.1 s | The crown drops onto the winner's avatar, bounces, lands at 4.65 s with sparkles |
 | 4.65 s | "Mika wins!", "Won by 120", highlights, personal best and song record |
 | 5.1 s | Buttons work: Next song (selected), Sing again, Change players, Show note list |
+
+Until profiles exist (milestone 9) the cards show "Player 1" and the player's marker shape instead of a name and avatar, there are no personal bests or song records, and "Change players" is left out. A player alone gets "Well sung!", or "No singing was heard" at 0 points. `karaoke-star results-demo [1-4]` shows the screen with made-up scores, for trying it without singing.
 
 Confirm during the count skips to the crown. "Show note list" folds a panel down from all cards with notes, golden notes and perfect lines, each with hits and points. Guests are offered "Save to a profile". The winner wears the crown in Players and Singing until someone else wins or the app closes. With scoring off, show a friendly message without scores.
 

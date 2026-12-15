@@ -65,8 +65,20 @@ impl Playback {
         start_s: f64,
         end_s: Option<f64>,
     ) -> Result<Self> {
+        Playback::start_with_origin(audio, tracks, start_s, end_s, std::time::Instant::now())
+    }
+
+    /// Like `start`, with times counted from `origin`, such as an earlier
+    /// playback's: mics opened then stay in step (`Playback::origin`).
+    pub fn start_with_origin(
+        audio: &AudioSubsystem,
+        tracks: &[TrackFile],
+        start_s: f64,
+        end_s: Option<f64>,
+        origin: std::time::Instant,
+    ) -> Result<Self> {
         let start_frame = (start_s.max(0.0) * f64::from(OUTPUT_RATE)).round() as u64;
-        let shared = Arc::new(Shared::new(tracks.len(), start_frame));
+        let shared = Arc::new(Shared::with_origin(tracks.len(), start_frame, origin));
 
         let ring_samples = (RING_SECONDS * f64::from(OUTPUT_RATE)) as usize * OUTPUT_CHANNELS;
         let mut sources = Vec::new();

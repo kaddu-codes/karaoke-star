@@ -20,6 +20,8 @@ enum Mode {
     Segment = 3,
     Triangle = 4,
     Diamond = 5,
+    Star = 6,
+    Crown = 7,
 }
 
 /// Marker shapes by player slot, SPEC section 8.
@@ -242,6 +244,59 @@ impl DrawList {
         if let (Some(mode), Some(instance)) = (mode, self.instances.get_mut(before)) {
             instance.params[3] = mode as u8 as f32;
         }
+    }
+
+    /// A five-pointed star centred on a point, `size` across. The part left
+    /// of `filled` (0 to 1 of its width) is `fill`, the rest `empty`: for
+    /// stars that fill up partly. A glow of `glow` around it, if any.
+    pub fn star(
+        &mut self,
+        centre: (f32, f32),
+        size: f32,
+        filled: f32,
+        fill: Rgba,
+        empty: Rgba,
+        glow: (f32, Rgba),
+    ) {
+        let s = self.scale;
+        let half = size / 2.0;
+        self.instances.push(Instance {
+            rect: [
+                (centre.0 - half) * s,
+                (centre.1 - half) * s,
+                size * s,
+                size * s,
+            ],
+            uv: [filled, 0.0, 0.0, 0.0],
+            fill: rgba(fill),
+            edge: rgba(empty),
+            glow: rgba(glow.1),
+            params: [0.0, 0.0, glow.0 * s, Mode::Star as u8 as f32],
+        });
+    }
+
+    /// The winner's crown, its box's top left at `x`, `y`, `width` across
+    /// (it is 80 by 56 in the design), turned by `angle` radians around its
+    /// centre. The band at the bottom is `band`.
+    pub fn crown(
+        &mut self,
+        (x, y): (f32, f32),
+        width: f32,
+        angle: f32,
+        (fill, band): (Rgba, Rgba),
+        glow: (f32, Rgba),
+    ) {
+        let s = self.scale;
+        let height = width * 56.0 / 80.0;
+        self.instances.push(Instance {
+            rect: [x * s, y * s, width * s, height * s],
+            uv: [angle, 0.0, 0.0, 0.0],
+            fill: rgba(fill),
+            edge: rgba(band),
+            glow: rgba(glow.1),
+            // At least a little padding: the balls stick out of the box.
+            params: [0.0, 0.0, glow.0.max(6.0) * s, Mode::Crown as u8 as f32],
+        });
     }
 
     /// A glyph from the atlas, already in pixels.

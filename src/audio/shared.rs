@@ -49,9 +49,16 @@ pub struct Shared {
 }
 
 impl Shared {
+    #[cfg(test)]
     pub fn new(track_count: usize, start_frame: u64) -> Self {
+        Shared::with_origin(track_count, start_frame, Instant::now())
+    }
+
+    /// Times are counted from `origin`: a mic opened for an earlier
+    /// playback keeps its timestamps meaningful.
+    pub fn with_origin(track_count: usize, start_frame: u64, origin: Instant) -> Self {
         Shared {
-            origin: Instant::now(),
+            origin,
             sequence: AtomicU64::new(0),
             frames_handed: AtomicU64::new(start_frame),
             report_at_ns: AtomicU64::new(0),

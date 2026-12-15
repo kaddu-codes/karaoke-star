@@ -1,0 +1,122 @@
+//! `karaoke-star results-demo [players]`: the results screen with made-up
+//! scores, no song and no mics. For trying the screen's look and buttons
+//! without singing a whole song.
+
+use std::time::Instant;
+
+use anyhow::{Context, Result, anyhow};
+use sdl3::event::Event;
+
+use crate::app;
+use crate::gpu::draw::DrawList;
+use crate::gpu::text::Text;
+use crate::input::{self, Controllers};
+use crate::scoring::highlights::Highlight;
+use crate::scoring::{Difficulty, Outcome};
+use crate::screens::results::{ResultsNext, ResultsScreen};
+use crate::screens::sing::{PlayerResult, Results};
+use crate::theme::{Rgba, Theme};
+
+/// Made-up results for `players` singers, like the design's.
+pub fn sample(players: usize) -> Results {
+    let made_up = [
+        (
+            8460,
+            Difficulty::Medium,
+            Some(Highlight::AllGolden),
+            (148, 171, 12, 12, 16, 20),
+        ),
+        (
+            8340,
+            Difficulty::Hard,
+            Some(Highlight::Streak(31)),
+            (152, 175, 10, 12, 16, 20),
+        ),
+        (
+            7910,
+            Difficulty::Hard,
+            Some(Highlight::BestLine(0.98)),
+            (141, 171, 10, 12, 15, 20),
+        ),
+        (
+            6480,
+            Difficulty::Easy,
+            Some(Highlight::StrongFinish),
+            (118, 175, 8, 12, 12, 20),
+        ),
+    ];
+    let players = made_up
+        .iter()
+        .take(players.clamp(1, 4))
+        .enumerate()
+        .map(|(slot, &(total, difficulty, highlight, counts))| {
+            let (notes_hit, notes_total, golden_hit, golden_total, lines_perfect, lines_total) =
+                counts;
+            let total_f = f64::from(total);
+            PlayerResult {
+                slot,
+                difficulty,
+                highlight,
+                outcome: Outcome {
+                    total,
+                    note_points: total_f * 0.7,
+                    golden_points: total_f * 0.2,
+                    line_points: total_f * 0.1,
+                    notes_hit,
+                    notes_total,
+                    golden_hit,
+                    golden_total,
+                    lines_perfect,
+                    lines_total,
+                },
+            }
+        })
+        .collect();
+    Results {
+        players,
+        teams: None,
+    }
+}
+
+pub fn run(players: usize) -> Result<()> {
+    let theme = Theme::clean();
+    let family = theme.font.clone();
+    let fonts = std::thread::Builder::new()
+        .name("font loader".into())
+        .spawn(move || Text::load(&family))
+        .context("could not start the font loader")?;
+    let mut app = app::open(Some("Results"))?;
+    app.gpu.clear(&app.window, theme.ui.ground)?;
+    let mut controllers = Controllers::new(&app.sdl);
+    let mut text = fonts
+        .join()
+        .map_err(|_| anyhow!("the font loader stopped unexpectedly"))?;
+    let mut screen = ResultsScreen::new(theme, sample(players), &mut text);
+    let mut last_frame = Instant::now();
+    loop {
+        let mut actions = Vec::new();
+        for event in app.events.poll_iter() {
+            if matches!(event, Event::Quit { .. }) {
+                return Ok(());
+            }
+            controllers.handle(&event);
+            actions.extend(input::action_for(&event));
+        }
+        let now = Instant::now();
+        let dt = (now - last_frame).as_secs_f64();
+        last_frame = now;
+        match screen.update(&actions, dt) {
+            ResultsNext::Stay => {}
+            ResultsNext::NextSong => return Ok(()),
+            // Again from the start, to watch the count once more.
+            ResultsNext::SingAgain => {
+                screen = ResultsScreen::new(Theme::clean(), sample(players), &mut text);
+            }
+        }
+        let (width, height) = app.window.size_in_pixels();
+        let mut list = DrawList::new(width, height, Rgba::TRANSPARENT);
+        text.begin_frame();
+        screen.draw(&mut list, &mut text);
+        app.gpu.render(&app.window, &list, text.take_uploads())?;
+    }
+}

@@ -60,10 +60,6 @@ pub fn lanes(voices: usize, singers: usize) -> Vec<LaneSpec> {
 /// How long blocks are kept after they end: past the left edge at the
 /// slowest scroll speed.
 pub const KEEP_S: f64 = 3.0;
-/// Within this many semitones of the note (in any octave) the block is
-/// drawn on the note. Medium's tolerance until difficulty exists
-/// (milestone 6 ties it to the setting).
-pub const SNAP_SEMITONES: f64 = 1.0;
 /// A block next to the one before stays at that one's semitone until the
 /// voice is this far past the half-way point, so a voice between two
 /// semitones doesn't flicker.
@@ -82,6 +78,8 @@ pub struct SungBlock {
     pub pitch: f64,
     /// Close enough to the note: drawn on it, in the full player colour.
     pub on_note: bool,
+    /// On a golden note: drawn in gold when on it.
+    pub golden: bool,
     start_beat: i64,
     end_beat: i64,
     /// Index of the note in the voice.
@@ -98,8 +96,11 @@ struct Beat {
 }
 
 /// One singer's blocks, built beat by beat from what the mic heard.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Sung {
+    /// Within this many semitones of the note (in any octave) a block is
+    /// drawn on it: the singer's difficulty's tolerance, as in scoring.
+    snap: f64,
     blocks: VecDeque<SungBlock>,
     beat: Option<Beat>,
     /// The newest step, in song time.
@@ -109,6 +110,16 @@ pub struct Sung {
 }
 
 impl Sung {
+    pub fn new(snap: f64) -> Sung {
+        Sung {
+            snap,
+            blocks: VecDeque::new(),
+            beat: None,
+            newest_s: None,
+            marker: None,
+        }
+    }
+
     /// Adds what was heard at `song_s`. `midi` is the raw MIDI note, `None`
     /// for no voice.
     pub fn add(&mut self, song_s: f64, midi: Option<f32>, voice: &TimedVoice) {
@@ -131,8 +142,8 @@ impl Sung {
             beat.pitches.push(sung);
             let previous = self.marker.map(|(_, pitch)| pitch);
             let pitch = match target_pitch(voice, song_s) {
-                Some(target) => on_grid(sung, f64::from(target), previous),
-                None => on_grid(sung, previous.unwrap_or(sung), previous),
+                Some(target) => on_grid(sung, f64::from(target), previous, self.snap),
+                None => on_grid(sung, previous.unwrap_or(sung), previous, self.snap),
             };
             self.marker = Some((song_s, pitch.0));
         }
@@ -175,7 +186,7 @@ impl Sung {
                 .back()
                 .filter(|b| b.end_beat == beat.index && b.note == note_index)
                 .map(|b| b.pitch);
-            on_grid(sung, target, previous)
+            on_grid(sung, target, previous, self.snap)
         } else if note.kind.is_scored() {
             // Rap is hit by any voice.
             (target, true)
@@ -189,6 +200,7 @@ impl Sung {
             end_s: start_s + voice.beat_s,
             pitch,
             on_note,
+            golden: note.kind.is_golden(),
             start_beat: beat.index,
             end_beat: beat.index + 1,
             note: note_index,
@@ -247,7 +259,7 @@ impl Sung {
     }
 
     pub fn clear(&mut self) {
-        *self = Sung::default();
+        *self = Sung::new(self.snap);
     }
 }
 
@@ -258,12 +270,12 @@ fn continues(last: &SungBlock, next: &SungBlock) -> bool {
 }
 
 /// `sung` moved to the octave of `target` and onto the grid: the target if
-/// within `SNAP_SEMITONES`, else the nearest semitone, or `previous` while
+/// within `snap`, else the nearest semitone, or `previous` while
 /// the voice is not clearly past the half-way point from it. Gives the
 /// pitch and whether it is on the target.
-fn on_grid(sung: f64, target: f64, previous: Option<f64>) -> (f64, bool) {
+fn on_grid(sung: f64, target: f64, previous: Option<f64>, snap: f64) -> (f64, bool) {
     let sung = nearest_octave(sung, target);
-    if (sung - target).abs() <= SNAP_SEMITONES {
+    if (sung - target).abs() <= snap {
         return (target, true);
     }
     match previous {
@@ -329,6 +341,9 @@ mod tests {
         assert_eq!(lanes(2, 6)[1].singers, vec![2, 3]);
     }
 
+    /// Medium's tolerance.
+    const MEDIUM: f64 = 1.0;
+
     /// Steps every 10 ms from `from_s` to `to_s`, all at `midi`.
     fn sing(sung: &mut Sung, voice: &TimedVoice, from_s: f64, to_s: f64, midi: Option<f32>) {
         let mut t = from_s;
@@ -347,7 +362,7 @@ mod tests {
     #[test]
     fn a_held_note_is_one_block_on_the_note() {
         let voice = voice();
-        let mut sung = Sung::default();
+        let mut sung = Sung::new(MEDIUM);
         // G4 (pitch 7) through the first note, 0 to 1 s.
         sing(&mut sung, &voice, 0.0, 1.0, Some(67.0));
         let blocks = blocks(&sung, &voice);
@@ -362,7 +377,7 @@ mod tests {
     fn close_and_deep_voices_snap_to_the_note() {
         let voice = voice();
         for midi in [66.4, 67.9, 55.0, 43.5] {
-            let mut sung = Sung::default();
+            let mut sung = Sung::new(MEDIUM);
             sing(&mut sung, &voice, 0.0, 0.5, Some(midi));
             let blocks = blocks(&sung, &voice);
             assert!(
@@ -375,7 +390,7 @@ mod tests {
     #[test]
     fn off_the_note_is_the_nearest_semitone() {
         let voice = voice();
-        let mut sung = Sung::default();
+        let mut sung = Sung::new(MEDIUM);
         // A4 is two above the note: not snapped. An octave down too.
         sing(&mut sung, &voice, 0.0, 0.5, Some(57.2));
         let blocks = blocks(&sung, &voice);
@@ -386,9 +401,21 @@ mod tests {
     }
 
     #[test]
+    fn easier_difficulties_snap_from_further_away() {
+        let voice = voice();
+        // Two semitones flat of the G4 note.
+        let mut easy = Sung::new(2.0);
+        let mut medium = Sung::new(MEDIUM);
+        sing(&mut easy, &voice, 0.0, 0.5, Some(65.0));
+        sing(&mut medium, &voice, 0.0, 0.5, Some(65.0));
+        assert!(blocks(&easy, &voice).iter().all(|b| b.on_note));
+        assert!(blocks(&medium, &voice).iter().all(|b| !b.on_note));
+    }
+
+    #[test]
     fn a_voice_between_two_semitones_does_not_flicker() {
         let voice = voice();
-        let mut sung = Sung::default();
+        let mut sung = Sung::new(MEDIUM);
         // Around 9.5 (2.5 above the note), wobbling across the half-way point.
         let mut t = 0.0;
         let mut up = true;
@@ -404,14 +431,14 @@ mod tests {
     #[test]
     fn nothing_is_drawn_between_notes_or_in_silence() {
         let voice = voice();
-        let mut sung = Sung::default();
+        let mut sung = Sung::new(MEDIUM);
         // 1 to 2 s has no note.
         sing(&mut sung, &voice, 1.0, 2.0, Some(67.0));
         assert!(blocks(&sung, &voice).is_empty());
         // But the marker shows the voice, near the next note's octave.
         assert_eq!(sung.marker_at(2.0), Some(7.0));
         // A silent stretch splits a note into two blocks.
-        let mut sung = Sung::default();
+        let mut sung = Sung::new(MEDIUM);
         sing(&mut sung, &voice, 0.0, 0.3, Some(67.0));
         sing(&mut sung, &voice, 0.3, 0.5, None);
         sing(&mut sung, &voice, 0.5, 0.9, Some(67.0));
@@ -423,7 +450,7 @@ mod tests {
     #[test]
     fn the_beat_being_sung_shows_and_is_cut_at_the_time_asked() {
         let voice = voice();
-        let mut sung = Sung::default();
+        let mut sung = Sung::new(MEDIUM);
         sing(&mut sung, &voice, 0.0, 0.42, Some(67.0));
         let mut out = Vec::new();
         sung.blocks_until(0.42, &voice, &mut out);
@@ -436,7 +463,7 @@ mod tests {
     #[test]
     fn old_blocks_are_forgotten_and_jumps_start_over() {
         let voice = voice();
-        let mut sung = Sung::default();
+        let mut sung = Sung::new(MEDIUM);
         sing(&mut sung, &voice, 0.0, 1.0, Some(67.0));
         sing(&mut sung, &voice, 2.0, 2.5, Some(72.0));
         sung.forget_before(4.5);

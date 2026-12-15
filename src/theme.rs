@@ -43,6 +43,19 @@ impl Rgba {
     }
 
     /// The same colour with its alpha multiplied by `factor`, for fading.
+    /// Part of the way to `other`: 0 is this colour, 1 is `other`. Alpha
+    /// mixes too. For dimming something solid without making it see-through.
+    pub fn mixed(self, other: Rgba, amount: f32) -> Rgba {
+        let t = amount.clamp(0.0, 1.0);
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Rgba {
+            r: mix(self.r, other.r),
+            g: mix(self.g, other.g),
+            b: mix(self.b, other.b),
+            a: mix(self.a, other.a),
+        }
+    }
+
     pub fn faded(self, factor: f32) -> Rgba {
         Rgba {
             a: self.a * factor.clamp(0.0, 1.0),
@@ -90,6 +103,7 @@ pub struct Theme {
     pub sparkles: Sparkles,
     pub defaults: Defaults,
     pub sing: Sing,
+    pub results: Results,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -119,6 +133,8 @@ pub struct Ui {
 pub struct Players {
     /// By slot: P1 red, P2 blue, P3 green, P4 purple (rule 8).
     pub colors: [Rgba; 4],
+    /// A lighter tint of each, for text such as the live score.
+    pub label: [Rgba; 4],
     pub on_color: Rgba,
 }
 
@@ -173,6 +189,84 @@ pub struct Sparkles {
     pub min_size: f32,
     pub max_size: f32,
     pub colors: Vec<Rgba>,
+    pub glow: Rgba,
+    pub glow_radius: f32,
+}
+
+/// The results screen, design `07`. Sizes in design units.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Results {
+    pub title_y: f32,
+    pub title_size: f32,
+    /// The title while the note list is open.
+    pub title_small: f32,
+    pub title_weight: u16,
+    pub sub_size: f32,
+    pub sub_weight: u16,
+    pub cards_top: f32,
+    /// Cards top while the note list is open: the title is smaller.
+    pub cards_top_small: f32,
+    pub card_width: f32,
+    pub card_gap: f32,
+    pub card_margin: f32,
+    pub head_height: f32,
+    pub head_size: f32,
+    pub head_weight: u16,
+    pub head_icon: f32,
+    pub head_padding: f32,
+    pub head_gap: f32,
+    pub level_size: f32,
+    pub level_weight: u16,
+    pub avatar_top: f32,
+    pub avatar_size: f32,
+    pub avatar_ring: f32,
+    pub avatar_radius: f32,
+    pub avatar_mark: f32,
+    pub name_top: f32,
+    pub name_size: f32,
+    pub name_weight: u16,
+    pub score_size: f32,
+    pub score_weight: u16,
+    pub stars_top: f32,
+    pub star_size: f32,
+    pub star_gap: f32,
+    pub highlight_top: f32,
+    pub highlight_size: f32,
+    pub highlight_weight: u16,
+    pub card_bottom: f32,
+    pub row_height: f32,
+    pub row_size: f32,
+    pub row_hit_size: f32,
+    pub row_weight: u16,
+    pub list_padding: f32,
+    pub list_top: f32,
+    pub row_gap: f32,
+    pub footer_height: f32,
+    pub button_height: f32,
+    pub button_size: f32,
+    pub button_weight: u16,
+    pub button_padding: f32,
+    pub button_gap: f32,
+    pub primary_size: f32,
+    pub primary_weight: u16,
+    pub primary_padding: f32,
+    pub focus_width: f32,
+    pub focus_offset: f32,
+    pub crown_width: f32,
+    /// Where the crown sits, from the avatar's top left.
+    pub crown_x: f32,
+    pub crown_y: f32,
+    /// How far above its place it starts falling.
+    pub crown_drop: f32,
+    /// Its tilt, in degrees.
+    pub crown_turn: f32,
+    pub crown: Rgba,
+    pub crown_band: Rgba,
+    pub crown_glow: f32,
+    pub crown_glow_color: Rgba,
+    /// Where the crown's sparkles start, from the avatar's top.
+    pub crown_spark_y: f32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -197,6 +291,10 @@ pub struct Sing {
     pub label_above: f32,
     pub label_size: f32,
     pub label_weight: u16,
+    /// The live score beside a singer's name.
+    pub score_weight: u16,
+    /// Space between a name and its score.
+    pub label_gap: f32,
     pub lane_top: f32,
     pub lane_bottom: f32,
     pub lane_gap: f32,

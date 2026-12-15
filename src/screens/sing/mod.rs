@@ -1,12 +1,13 @@
-//! The singing screen: notes, lyrics, background, and a marker and trail
-//! for each microphone. No scoring yet (milestone 6). SPEC section 8,
-//! "Singing", and design `05-singing-clean`.
+//! The singing screen: notes, lyrics, background, and for each microphone
+//! a marker, sung blocks and a live score. SPEC section 8, "Singing", and
+//! design `05-singing-clean`.
 //!
 //! Everything that moves takes its time from the audio clock (rule 1): the
 //! screen reads `Playback::position_s` once per frame and derives note
 //! positions, the pitch view, lyric highlights and the progress bar from it.
 //! Frame time is only used for the 3-2-1 countdown, which runs while the
-//! music is paused, and for how long a notice stays up.
+//! music is paused, for how long a notice stays up, and to move sparkles,
+//! which are decoration and stop while paused.
 //!
 //! The video's position is derived from the same clock, see
 //! `timing::video_time`. So is what the mics heard: each result carries the
@@ -23,11 +24,14 @@ use crate::gpu::backdrop::Backdrop;
 use crate::gpu::draw::{DrawList, MarkerShape, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
 use crate::input::Action;
+use crate::scoring::highlights::{self, Highlight};
+use crate::scoring::{Difficulty, Outcome, Score, Sheet};
+use crate::screens::sparkles::Sparkles;
 use crate::song::lyrics::{self, Phrase};
 use crate::song::timing::{last_note_end_s, video_time};
 use crate::song::{NoteKind, Song};
 use crate::strings;
-use crate::theme::{Rgba, Theme};
+use crate::theme::{Rgba, Sparkles as SparkleTheme, Theme};
 use background::{Background, BackgroundFiles, Mode};
 use singers::{Sung, SungBlock, lanes};
 use view::{PitchView, ScrollSpeed, TimedVoice, note_area_visibility};
@@ -57,12 +61,42 @@ const START_LAG_S: f64 = 0.1;
 /// Each frame the lag eases this share of the way down to what is seen:
 /// it rises at once with a late burst and falls over a second or two.
 const LAG_EASE: f64 = 0.01;
+/// The newest block counts as "being sung" if it ends this close to the tip.
+const GOLD_STREAM_GAP_S: f64 = 0.05;
+/// A golden note gets its burst if it ended at most this long ago.
+const BURST_WITHIN_S: f64 = 0.3;
+/// Sparkles drift left at this share of the notes' speed (the design's).
+const SPARK_DRIFT: f64 = 0.45;
+/// "Hit as a whole": this share of the note's steps.
+const WHOLE_NOTE: f64 = 0.9;
 
 /// What the screen wants after an update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Next {
     Stay,
+    /// Left during the song: nothing to show or save (SPEC section 10).
     Quit,
+    /// The song is over: show the results.
+    Results,
+}
+
+/// One singer's performance, for the results screen.
+#[derive(Debug, Clone)]
+pub struct PlayerResult {
+    /// 0 for P1.
+    pub slot: usize,
+    pub difficulty: Difficulty,
+    pub outcome: Outcome,
+    pub highlight: Option<Highlight>,
+}
+
+/// Everyone's results, and the teams for a duet with four singers.
+#[derive(Debug, Clone)]
+pub struct Results {
+    pub players: Vec<PlayerResult>,
+    /// For each player, team 0 (P1 and P2's part) or 1. `None` when everyone
+    /// plays for themselves.
+    pub teams: Option<Vec<usize>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -93,6 +127,12 @@ struct Singer {
     slot: usize,
     mic: Mic,
     sung: Sung,
+    difficulty: Difficulty,
+    /// The voice this singer is scored against, and the score.
+    voice: usize,
+    score: Score,
+    /// The score shown and its text, laid out again when it changes.
+    shown: Option<(u32, TextBlock)>,
     /// How far behind the song (after the mic delay) the newest pitch
     /// usually is. Starts high and settles.
     lag_s: f64,
@@ -118,6 +158,13 @@ pub struct SingScreen {
     song: Song,
     phrases: Vec<Phrase>,
     lanes: Vec<Lane>,
+    /// What counts for scoring, one per voice.
+    sheets: Vec<Sheet>,
+    /// Difficulty by slot, for singers who join later too.
+    difficulties: [Difficulty; 4],
+    sparkles: Sparkles,
+    /// Golden notes already given their burst, per singer slot.
+    burst: [Option<usize>; 4],
     start_s: f64,
     speed: ScrollSpeed,
     state: State,
@@ -135,6 +182,8 @@ pub struct SingScreen {
     blocks: Vec<SungBlock>,
 
     title: TextBlock,
+    /// "P1" to "P4", for the score labels.
+    names: [TextBlock; 4],
     paused: TextBlock,
     countdown: [TextBlock; 3],
     /// Who sings: one per voice, then "Together".
@@ -150,22 +199,24 @@ impl SingScreen {
         playback: Playback,
         files: BackgroundFiles,
         mics: Vec<Mic>,
+        difficulties: [Difficulty; 4],
         text: &mut Text,
     ) -> SingScreen {
         let sing = &theme.sing;
         let start_s = song.start_s.unwrap_or(0.0);
-        let singers: Vec<Singer> = mics
+        let mut sheets: Vec<Sheet> = song.voices.iter().map(|v| Sheet::new(&song, v)).collect();
+        // A song always has a voice, but an empty sheet keeps indexing safe.
+        if sheets.is_empty() {
+            sheets.push(Sheet::default());
+        }
+        let mut singers: Vec<Singer> = mics
             .into_iter()
             .take(4)
             .enumerate()
-            .map(|(slot, mic)| Singer {
-                slot,
-                mic,
-                sung: Sung::default(),
-                lag_s: START_LAG_S,
-            })
+            .map(|(slot, mic)| new_singer(slot, mic, difficulties[slot], &sheets))
             .collect();
         let lanes = build_lanes(&theme, &song, singers.len(), text);
+        assign_voices(&mut singers, &lanes, &sheets);
 
         let who_style = TextStyle::new(sing.who_size, sing.who_weight);
         let mut who: Vec<TextBlock> = (0..song.voices.len())
@@ -178,6 +229,8 @@ impl SingScreen {
             &song.title,
             TextStyle::new(sing.title_size, sing.title_weight),
         );
+        let name_style = TextStyle::new(sing.label_size, sing.label_weight);
+        let names = [0, 1, 2, 3].map(|slot| text.layout(&strings::player(slot), name_style));
         let paused = text.layout(
             strings::PAUSED,
             TextStyle::new(theme.lyrics.size, theme.lyrics.weight),
@@ -202,6 +255,10 @@ impl SingScreen {
             backdrop: None,
             notice: None,
             singers,
+            sheets,
+            difficulties,
+            sparkles: Sparkles::default(),
+            burst: [None; 4],
             blocks: Vec::new(),
             heard: Vec::new(),
             jumped_at_s: 0.0,
@@ -212,6 +269,7 @@ impl SingScreen {
             state: State::Playing,
             position_s: start_s,
             title,
+            names,
             paused,
             countdown,
             who,
@@ -230,7 +288,10 @@ impl SingScreen {
             State::Paused => false,
             State::Countdown(_) => true,
         };
-        moving || self.notice.is_some() || self.background.is_loading()
+        moving
+            || self.notice.is_some()
+            || self.background.is_loading()
+            || (self.state == State::Playing && !self.sparkles.is_empty())
     }
 
     /// Handles this frame's actions. `dt` is the frame time, used only for
@@ -264,6 +325,12 @@ impl SingScreen {
             self.jumped(now_s);
         }
         self.listen(now_s);
+        if self.state == State::Playing {
+            self.sparkles.update(dt);
+        }
+        if self.state == State::Playing && self.playback.is_finished() {
+            return Next::Results;
+        }
         self.backdrop = self
             .background
             .backdrop_at(video_time(&self.song, self.position_s));
@@ -283,7 +350,7 @@ impl SingScreen {
     fn handle(&mut self, action: Action) -> Option<Next> {
         let finished = self.playback.is_finished();
         match (self.state, action) {
-            (_, Action::Back | Action::Confirm) if finished => return Some(Next::Quit),
+            (_, Action::Back | Action::Confirm) if finished => return Some(Next::Results),
             (State::Playing, Action::Pause | Action::Back) => {
                 self.playback.set_paused(true);
                 self.state = State::Paused;
@@ -345,6 +412,9 @@ impl SingScreen {
                 }
                 let song_s = song_time_of(h.at_s, now_s, self.position_s, MIC_DELAY_S);
                 singer.sung.add(song_s, h.midi, &lane.notes);
+                if let Some(sheet) = self.sheets.get(singer.voice) {
+                    singer.score.add(sheet, song_s, h.midi);
+                }
             }
             if let Some(newest_s) = singer.sung.newest_s() {
                 let seen = self.position_s - MIC_DELAY_S - newest_s;
@@ -367,14 +437,11 @@ impl SingScreen {
             return false;
         };
         self.show_notice(strings::mic_joined(slot, &mic.info.name));
-        self.singers.push(Singer {
-            slot,
-            mic,
-            sung: Sung::default(),
-            lag_s: START_LAG_S,
-        });
+        let singer = new_singer(slot, mic, self.difficulties[slot], &self.sheets);
+        self.singers.push(singer);
         self.singers.sort_by_key(|s| s.slot);
         self.lanes = build_lanes(&self.theme, &self.song, self.singers.len(), text);
+        assign_voices(&mut self.singers, &self.lanes, &self.sheets);
         true
     }
 
@@ -386,6 +453,42 @@ impl SingScreen {
         let gone = self.singers.remove(index);
         self.show_notice(strings::mic_lost(gone.slot, &gone.mic.info.name));
         self.lanes = build_lanes(&self.theme, &self.song, self.singers.len(), text);
+        assign_voices(&mut self.singers, &self.lanes, &self.sheets);
+    }
+
+    /// Everyone's results, for the results screen.
+    pub fn results(&self) -> Results {
+        let scores: Vec<u32> = self
+            .singers
+            .iter()
+            .map(|s| s.score.outcome(&self.sheets[s.voice]).total)
+            .collect();
+        let earned: Vec<Vec<Highlight>> = self
+            .singers
+            .iter()
+            .map(|s| highlights::earned(&self.sheets[s.voice], &s.score))
+            .collect();
+        let picked = highlights::assign(&earned, &scores);
+        let players = self
+            .singers
+            .iter()
+            .zip(picked)
+            .map(|(singer, highlight)| PlayerResult {
+                slot: singer.slot,
+                difficulty: singer.difficulty,
+                outcome: singer.score.outcome(&self.sheets[singer.voice]),
+                highlight,
+            })
+            .collect();
+        // SPEC section 7: four singers in a duet play part against part.
+        let teams = (self.song.is_duet() && self.singers.len() == 4)
+            .then(|| self.singers.iter().map(|s| s.voice.min(1)).collect());
+        Results { players, teams }
+    }
+
+    /// The mics, back for the next song.
+    pub fn into_mics(self) -> Vec<Mic> {
+        self.singers.into_iter().map(|s| s.mic).collect()
     }
 
     pub fn has_mic(&self, device_id: u32) -> bool {
@@ -446,6 +549,7 @@ impl SingScreen {
         // The note area.
         let now_x = list.width * NOW_LINE_AT;
         let pps = f64::from(self.speed.pixels_per_second());
+        let sparkle_theme = &theme.sparkles;
         let lane_h = lane_height(theme, self.lanes.len());
         let mut most_visible: f32 = 0.0;
         for (index, lane) in self.lanes.iter().enumerate() {
@@ -464,18 +568,63 @@ impl SingScreen {
             };
             draw_lane(list, theme, lane, &geometry, alpha);
             for &index in &lane.singers {
-                if let Some(singer) = self.singers.get(index) {
-                    draw_singer(
-                        list,
-                        theme,
-                        lane,
-                        (index, singer),
-                        &geometry,
-                        &mut self.blocks,
-                    );
+                let Some(singer) = self.singers.get(index) else {
+                    continue;
+                };
+                let golden = draw_singer(
+                    list,
+                    theme,
+                    lane,
+                    (index, singer),
+                    &geometry,
+                    &mut self.blocks,
+                );
+                if self.state != State::Playing {
+                    continue;
+                }
+                // SPEC section 8: sparkles stream from the marker while a
+                // golden note is hit, and burst when it was hit as a whole.
+                let drift = (pps * SPARK_DRIFT) as f32;
+                if let Some((x, y)) = golden {
+                    self.sparkles
+                        .stream(singer.slot, x, y, t, drift, sparkle_theme);
+                }
+                let tip_s = t - MIC_DELAY_S - singer.lag_s;
+                if let Some((note, x, y)) =
+                    finished_golden_note(lane, singer, &self.sheets, tip_s, &geometry)
+                    && self.burst[singer.slot.min(3)] != Some(note)
+                {
+                    self.burst[singer.slot.min(3)] = Some(note);
+                    self.sparkles.burst(x, y, drift, sparkle_theme);
                 }
             }
-            if let Some(label) = &lane.label {
+            let mut label_x = sing.label_x;
+            let label_y = lane_top - sing.label_above;
+            for &index in &lane.singers {
+                let Some(singer) = self.singers.get_mut(index) else {
+                    continue;
+                };
+                let points = singer.score.outcome(&self.sheets[singer.voice]).total;
+                if singer
+                    .shown
+                    .as_ref()
+                    .is_none_or(|(shown, _)| *shown != points)
+                {
+                    let style = TextStyle::new(sing.label_size, sing.score_weight);
+                    singer.shown = Some((points, text.layout(&strings::points(points), style)));
+                }
+                let color = theme.players.label[singer.slot.min(3)].faded(alpha);
+                let name = &self.names[singer.slot.min(3)];
+                text.draw(list, name, label_x, label_y, |_| color);
+                label_x += name.width + sing.label_gap;
+                if let Some((_, score)) = &singer.shown {
+                    text.draw(list, score, label_x, label_y, |_| color);
+                    label_x += score.width + sing.label_gap * 3.0;
+                }
+            }
+            if lane.singers.is_empty()
+                && let Some(label) = &lane.label
+            {
                 let color = lane.color.faded(alpha);
                 text.draw(
                     list,
@@ -486,6 +635,7 @@ impl SingScreen {
                 );
             }
         }
+        draw_sparkles(list, &self.sparkles, sparkle_theme);
         if most_visible > 0.0 {
             let width = theme.notes.now_line_width;
             let area_bottom = sing.lane_bottom + top;
@@ -736,7 +886,7 @@ fn draw_singer(
     (index, singer): (usize, &Singer),
     g: &LaneGeometry,
     blocks: &mut Vec<SungBlock>,
-) {
+) -> Option<(f32, f32)> {
     let notes = &theme.notes;
     let gap = theme.sing.note_gap;
     let slot = singer.slot.min(3);
@@ -761,24 +911,95 @@ fn draw_singer(
             continue;
         }
         let top = lane_y(lane, g, block.pitch) - bar / 2.0 + place as f32 * height;
-        let fill = if block.on_note {
-            color
-        } else {
-            color.faded(notes.off_note_opacity)
+        // Gold means golden notes (rule 8): hit, they fill in gold.
+        let fill = match (block.on_note, block.golden) {
+            (true, true) => notes.gold,
+            (true, false) => color,
+            (false, _) => color.faded(notes.off_note_opacity),
         };
         let shape = Shape::rounded(fill, radius.min((end_x - x) / 2.0));
         list.rect(x, top, end_x - x, height, &shape);
     }
-    if let Some(pitch) = singer.sung.marker_at(tip_s) {
-        let y = lane_y(lane, g, pitch);
-        list.marker(
-            (g.now_x, y),
-            notes.marker_size,
-            MarkerShape::for_slot(slot),
-            notes.marker,
-            notes.marker_glow,
-            color,
+    let pitch = singer.sung.marker_at(tip_s)?;
+    let y = lane_y(lane, g, pitch);
+    list.marker(
+        (g.now_x, y),
+        notes.marker_size,
+        MarkerShape::for_slot(slot),
+        notes.marker,
+        notes.marker_glow,
+        color,
+    );
+    // A golden note being hit right now: the newest block reaches the tip.
+    let hitting_gold = blocks
+        .last()
+        .is_some_and(|b| b.golden && b.on_note && tip_s - b.end_s < GOLD_STREAM_GAP_S);
+    hitting_gold.then_some((g.now_x, y))
+}
+
+/// A golden note of this lane that has just ended and that `singer` hit as
+/// a whole: its index in the lane, and where its burst goes (the marker).
+fn finished_golden_note(
+    lane: &Lane,
+    singer: &Singer,
+    sheets: &[Sheet],
+    tip_s: f64,
+    g: &LaneGeometry,
+) -> Option<(usize, f32, f32)> {
+    let sheet = sheets.get(singer.voice)?;
+    let (index, note) = lane.notes.notes.iter().enumerate().find(|(_, n)| {
+        n.kind.is_golden() && n.end_s <= tip_s && tip_s - n.end_s < BURST_WITHIN_S
+    })?;
+    let scored = sheet.note_at((note.start_s + note.end_s) / 2.0)?;
+    (singer.score.fraction(sheet, scored) >= WHOLE_NOTE)
+        .then(|| (index, g.now_x, lane_y(lane, g, f64::from(note.pitch))))
+}
+
+fn draw_sparkles(list: &mut DrawList, sparkles: &Sparkles, theme: &SparkleTheme) {
+    for spark in sparkles.iter() {
+        let opacity = spark.opacity();
+        let color = theme.colors[spark.color % theme.colors.len()].faded(opacity);
+        let size = spark.size;
+        let shape = Shape::rounded(color, size / 2.0)
+            .with_glow(theme.glow_radius, theme.glow.faded(opacity));
+        list.rect(
+            spark.x - size / 2.0,
+            spark.y - size / 2.0,
+            size,
+            size,
+            &shape,
         );
+    }
+}
+
+/// A new singer in `slot`, scored against the first voice until the lanes
+/// say otherwise.
+fn new_singer(slot: usize, mic: Mic, difficulty: Difficulty, sheets: &[Sheet]) -> Singer {
+    Singer {
+        slot,
+        mic,
+        sung: Sung::new(difficulty.tolerance()),
+        difficulty,
+        voice: 0,
+        score: Score::new(&sheets[0], difficulty),
+        shown: None,
+        lag_s: START_LAG_S,
+    }
+}
+
+/// Each singer is scored against their lane's voice. A singer whose voice
+/// changed (a mic joined or left) starts that voice afresh.
+fn assign_voices(singers: &mut [Singer], lanes: &[Lane], sheets: &[Sheet]) {
+    for (index, singer) in singers.iter_mut().enumerate() {
+        let voice = lanes
+            .iter()
+            .find(|l| l.singers.contains(&index))
+            .map_or(0, |l| l.voice)
+            .min(sheets.len() - 1);
+        if voice != singer.voice {
+            singer.voice = voice;
+            singer.score = Score::new(&sheets[voice], singer.difficulty);
+        }
     }
 }
 

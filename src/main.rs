@@ -4,18 +4,20 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::Result;
-use karaoke_star::sing::MicChoice;
-use karaoke_star::{app, check, mics, play, sing, testsong};
+use karaoke_star::sing::SingOptions;
+use karaoke_star::{app, check, mics, play, results_demo, sing, testsong};
 
 const USAGE: &str = "\
 Usage:
   karaoke-star                          start the game (for now: sings the test song)
   karaoke-star check <folder>           check the songs in a folder and report problems
-  karaoke-star sing <song.txt> [--mics 2,3]
+  karaoke-star sing <song.txt> [--mics 2,3] [--difficulty easy,hard]
                                         sing one song; every mic sings, or the ones
-                                        numbered as in `karaoke-star mics`, first is P1
+                                        numbered as in `karaoke-star mics`, first is P1.
+                                        One difficulty for all, or one per player
   karaoke-star play <song.txt>          play a song's audio and log the clock (for testing)
   karaoke-star mics                     list the microphones and show what each one hears
+  karaoke-star results-demo [1-4]       the results screen with made-up scores
   karaoke-star make-test-song <folder>  write the generated test song and duet into a folder";
 
 fn main() -> Result<ExitCode> {
@@ -27,21 +29,38 @@ fn main() -> Result<ExitCode> {
             run_game().map(|()| ExitCode::SUCCESS)
         }
         ["check", folder] => check::main(folder),
-        ["sing", song] => {
-            app::init_logging();
-            sing::run(Path::new(song), &MicChoice::All).map(|()| ExitCode::SUCCESS)
-        }
-        ["sing", song, "--mics", numbers] => {
-            let Some(choice) = MicChoice::parse(numbers) else {
-                eprintln!("--mics wants numbers like 2,3\n\n{USAGE}");
-                return Ok(ExitCode::from(2));
+        ["sing", song, options @ ..] => {
+            let options = match sing::parse_options(options) {
+                Ok(options) => options,
+                Err(problem) => {
+                    eprintln!("{problem}\n\n{USAGE}");
+                    return Ok(ExitCode::from(2));
+                }
             };
             app::init_logging();
-            sing::run(Path::new(song), &choice).map(|()| ExitCode::SUCCESS)
+            sing::run(Path::new(song), &options).map(|()| ExitCode::SUCCESS)
         }
         ["play", song] => {
             app::init_logging();
             play::run(Path::new(song)).map(|()| ExitCode::SUCCESS)
+        }
+        ["results-demo", rest @ ..] => {
+            let players = match rest {
+                [] => 2,
+                [n] => match n.parse::<usize>() {
+                    Ok(n @ 1..=4) => n,
+                    _ => {
+                        eprintln!("results-demo wants 1 to 4 players\n\n{USAGE}");
+                        return Ok(ExitCode::from(2));
+                    }
+                },
+                _ => {
+                    eprintln!("{USAGE}");
+                    return Ok(ExitCode::from(2));
+                }
+            };
+            app::init_logging();
+            results_demo::run(players).map(|()| ExitCode::SUCCESS)
         }
         ["mics"] => {
             app::init_logging();
@@ -65,5 +84,5 @@ fn main() -> Result<ExitCode> {
 /// generated test song, so a plain `cargo run` shows something useful.
 fn run_game() -> Result<()> {
     let song = testsong::ensure_in_cache()?;
-    sing::run(&song, &MicChoice::All)
+    sing::run(&song, &SingOptions::default())
 }

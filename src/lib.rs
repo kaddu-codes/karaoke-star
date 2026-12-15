@@ -1,7 +1,7 @@
 //! Karaoke Star as a library. `main.rs` is the program that uses it.
 //!
-//! The pure parts (song parsing, timing, lyrics, the note view, themes and
-//! the clock) have no SDL or FFmpeg in them and are tested with `cargo test`.
+//! The pure parts (song parsing, timing, lyrics, the note view, scoring,
+//! themes and the clock) have no SDL or FFmpeg in them and are tested with `cargo test`.
 
 pub mod app;
 pub mod audio;
@@ -13,6 +13,8 @@ pub mod library;
 pub mod media;
 pub mod mics;
 pub mod play;
+pub mod results_demo;
+pub mod scoring;
 pub mod screens;
 pub mod sing;
 pub mod song;
