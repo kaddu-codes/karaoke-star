@@ -65,6 +65,11 @@ const JOIN_S: f64 = 0.05;
 const MARKER_HOLD_S: f64 = 0.15;
 /// Without a note to compare with, look this far for the nearest one.
 const TARGET_SEARCH_S: f64 = 2.0;
+/// The voice stays in the octave it is shown in until it is this many
+/// semitones from the note. Choosing the nearest octave afresh for every
+/// point flips a steady voice by an octave whenever it is about 6 semitones
+/// off, which draws a cliff into the trail.
+const KEEP_OCTAVE_WITHIN: f64 = 9.0;
 
 /// One point heard, in song time. Pitch in semitones from C4, already moved
 /// to the octave nearest the notes; `None` is no voice.
@@ -72,29 +77,58 @@ const TARGET_SEARCH_S: f64 = 2.0;
 pub struct TrailPoint {
     pub song_s: f64,
     pub pitch: Option<f64>,
+    /// The voice was moved to another octave here: the line breaks instead
+    /// of drawing a cliff from the point before.
+    pub wrapped: bool,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Trail {
     points: VecDeque<TrailPoint>,
+    /// Semitones added to the sung pitch (a multiple of 12) while the voice
+    /// goes on; `None` once it stops.
+    shift: Option<f64>,
 }
 
 impl Trail {
     /// Adds what was heard at `song_s`. `midi` is the raw MIDI note. The
     /// octave is chosen to be nearest the note being sung then, else the
-    /// nearest note, else the trail's last pitch.
+    /// nearest note, else the trail's last pitch. While the voice goes on
+    /// it keeps its octave unless it gets far from the notes.
     pub fn add(&mut self, song_s: f64, midi: Option<f32>, voice: &TimedVoice) {
         // Out of order (a jump the screen didn't tell us about): start over.
         if self.points.back().is_some_and(|p| p.song_s > song_s) {
-            self.points.clear();
+            self.clear();
         }
-        let pitch = midi.map(|midi| {
-            let sung = f64::from(midi) - 60.0;
-            let target = target_pitch(voice, song_s)
-                .or_else(|| self.points.iter().rev().find_map(|p| p.pitch));
-            target.map_or(sung, |target| nearest_octave(sung, target))
+        let before = self.shift;
+        let pitch = match midi {
+            None => {
+                self.shift = None;
+                None
+            }
+            Some(midi) => {
+                let sung = f64::from(midi) - 60.0;
+                let target = target_pitch(voice, song_s)
+                    .or_else(|| self.points.iter().rev().find_map(|p| p.pitch));
+                let shift = match (target, self.shift) {
+                    (Some(target), Some(kept))
+                        if (sung + kept - target).abs() <= KEEP_OCTAVE_WITHIN =>
+                    {
+                        kept
+                    }
+                    (Some(target), _) => nearest_octave(sung, target) - sung,
+                    (None, kept) => kept.unwrap_or(0.0),
+                };
+                self.shift = Some(shift);
+                Some(sung + shift)
+            }
+        };
+        let wrapped = before.is_some() && self.shift.is_some() && before != self.shift;
+        self.points.push_back(TrailPoint {
+            song_s,
+            pitch,
+            wrapped,
         });
-        self.points.push_back(TrailPoint { song_s, pitch });
     }
 
     /// Drops points older than the trail's length before `now_s`.
@@ -110,6 +144,7 @@ impl Trail {
 
     pub fn clear(&mut self) {
         self.points.clear();
+        self.shift = None;
     }
 
     /// Pairs of neighbouring voiced points to join with a line.
@@ -118,7 +153,10 @@ impl Trail {
             .iter()
             .zip(self.points.iter().skip(1))
             .filter(|(a, b)| {
-                a.pitch.is_some() && b.pitch.is_some() && b.song_s - a.song_s <= JOIN_S
+                a.pitch.is_some()
+                    && b.pitch.is_some()
+                    && !b.wrapped
+                    && b.song_s - a.song_s <= JOIN_S
             })
             .map(|(a, b)| (*a, *b))
     }
@@ -210,6 +248,36 @@ mod tests {
         // A semitone flat stays a semitone flat.
         trail.add(0.51, Some(54.0), &voice);
         assert_eq!(trail.latest().and_then(|p| p.pitch), Some(6.0));
+    }
+
+    #[test]
+    fn a_steady_voice_keeps_its_octave_when_the_note_changes() {
+        let voice = voice();
+        let mut trail = Trail::default();
+        // Holds D#4 (pitch 3): 4 below the first note (7), then 9 below the
+        // second (12). Nearest octave alone would jump it up to 15.
+        for i in 0..=120 {
+            trail.add(0.9 + f64::from(i) * 0.01, Some(63.0), &voice);
+            assert_eq!(trail.latest().and_then(|p| p.pitch), Some(3.0));
+        }
+        // After a pause the octave is chosen afresh.
+        trail.add(2.11, None, &voice);
+        trail.add(2.12, Some(63.0), &voice);
+        assert_eq!(trail.latest().and_then(|p| p.pitch), Some(15.0));
+    }
+
+    #[test]
+    fn a_voice_far_from_the_notes_moves_octave() {
+        let voice = voice();
+        let mut trail = Trail::default();
+        trail.add(0.5, Some(67.0), &voice);
+        // 10 semitones below the note: the octave above is nearer.
+        trail.add(0.51, Some(57.0), &voice);
+        assert_eq!(trail.latest().and_then(|p| p.pitch), Some(9.0));
+        // The line breaks there instead of drawing a cliff, then goes on.
+        assert_eq!(trail.segments().count(), 0);
+        trail.add(0.52, Some(57.0), &voice);
+        assert_eq!(trail.segments().count(), 1);
     }
 
     #[test]

@@ -267,7 +267,7 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 
 - Notes scroll right to left at constant speed. The "now" line is at 25% of the width. Default 200 px per second at 1280 wide (about 4.8 s ahead), Slow 150, Fast 270.
 - Height is pitch. One semitone is always the same distance (12 px at 1280x720, a line every 2 semitones), and the range is fixed for the whole song. If the song's range doesn't fit, glide slowly between lines. A duet lane holds about 13 semitones, so duets glide more often.
-- The sung pitch is moved to the octave nearest the target, so deep voices stay on screen.
+- The sung pitch is moved to the octave nearest the target, so deep voices stay on screen. While the voice goes on it keeps that octave until it is more than 9 semitones from the target, so a steady voice never jumps an octave when the note changes. Where it does move octave, the trail breaks instead of drawing a vertical line.
 - The marker sits on the "now" line and leaves a trail. Bars fill in the player colour while hit. Missed notes stay dim. There is no red flash and no buzzer.
 - Golden notes: sparkles stream from the marker while hit, and burst when the whole note was hit.
 - Rap and freestyle notes get a different, hatched look.
