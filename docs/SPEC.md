@@ -59,6 +59,9 @@ src/
   main.rs            start-up, argument parsing, main loop
   lib.rs             the modules below as a library, used by main.rs and tests
   check.rs           the `check` command
+  play.rs            the `play` command: a song's audio and the clock, for testing
+  testsong.rs        the generated test song (`make-test-song`)
+  app.rs             SDL, window and GPU start-up, shared by the game and `play`
   song/              UltraStar parser, beat timing, voices            (pure)
   scoring/           hits, points, stars, highlights                  (pure)
   search/            normalising, romanising, matching, sorting       (pure)
@@ -152,6 +155,10 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 ## 5. Playback and sync
 
 **The song position comes from the audio device.** The mixer counts the frames it hands to the device. `clock.rs` turns that count, minus the device's buffered amount, into seconds. Because the count moves in steps, the display interpolates between updates with a monotonic timer and corrects small errors gradually. Position never jumps backwards during normal play.
+
+**Latency:** the device's buffer size is the estimate of how long samples take to be heard (21 ms with PipeWire on the owner's machine). If notes turn out early or late against the speakers, the estimate needs a correction.
+
+**Testing without the game:** `karaoke-star play <song.txt>` plays a song in an empty window and logs the position every second. Space pauses, the arrow keys seek 5 s, Home restarts, V toggles the original singer. `tests/playback.rs` checks the same on SDL's silent dummy driver. `tests/playback_real_device.rs` measures the clock on the real output in silence (`cargo test --release -- --ignored`).
 
 **Mixer:** 48 kHz stereo float. Music, vocals and the preview have their own volume. "Original singer" controls the `#VOCALS` track and is greyed out for songs without separate tracks.
 

@@ -3,6 +3,8 @@
 //! Milestone 0 only starts FFmpeg, logs its version and checks that the codecs
 //! most songs need are present.
 
+pub mod audio;
+
 use anyhow::Result;
 use ffmpeg_next as ffmpeg;
 use ffmpeg_next::codec::Id;
