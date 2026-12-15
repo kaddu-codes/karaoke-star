@@ -1,7 +1,8 @@
 //! Text: shaping with `cosmic-text`, glyphs drawn into a texture atlas.
 //!
-//! Figtree is built into the program. Letters it lacks (Japanese, Korean
-//! and so on) come from the system's fonts through `cosmic-text`'s fallback.
+//! Figtree and Lilita One (Arcade) are built into the program. Letters they
+//! lack (Japanese, Korean and so on) come from the system's fonts through
+//! `cosmic-text`'s fallback.
 //!
 //! Text is shaped once into a `TextBlock` and drawn from it every frame.
 //! Glyphs are rasterised the first time they are drawn at a size, and the
@@ -23,10 +24,12 @@ use crate::theme::Rgba;
 /// Width and height of the glyph texture. One byte per pixel: 4 MB.
 pub const ATLAS_SIZE: u32 = 2048;
 
-const BUILT_IN_FONTS: [&[u8]; 3] = [
+const BUILT_IN_FONTS: [&[u8]; 4] = [
     include_bytes!("../../assets/fonts/Figtree-Medium.ttf"),
     include_bytes!("../../assets/fonts/Figtree-SemiBold.ttf"),
     include_bytes!("../../assets/fonts/Figtree-Bold.ttf"),
+    // The Arcade theme's. One weight only: every Arcade weight is 400.
+    include_bytes!("../../assets/fonts/LilitaOne-Regular.ttf"),
 ];
 
 /// Size, line height and weight, in design units.
@@ -299,5 +302,23 @@ impl Text {
         };
         self.glyphs.insert(key, entry);
         entry
+    }
+}
+
+#[cfg(test)]
+mod font_tests {
+    use super::*;
+
+    #[test]
+    fn both_theme_fonts_are_built_in() {
+        let text = Text::built_in_only();
+        for family in ["Figtree", "Lilita One"] {
+            let found = text
+                .fonts
+                .db()
+                .faces()
+                .any(|face| face.families.iter().any(|(name, _)| name == family));
+            assert!(found, "{family}");
+        }
     }
 }
