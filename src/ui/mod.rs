@@ -9,6 +9,7 @@
 
 pub mod focus;
 pub mod hints;
+pub mod text_cache;
 pub mod widgets;
 
 /// A rectangle in design units.

@@ -57,7 +57,8 @@ Package names change between releases, so check with `dnf search` if one is miss
 ```
 src/
   main.rs            start-up, argument parsing, the `add-folder` command
-  game.rs            the game loop: songs → singing → results → songs
+  game.rs            the game loop: songs → players → singing → results → songs
+  avatars.rs         the built-in profile pictures, drawn from simple shapes (pure)
   lib.rs             the modules below as a library, used by main.rs and tests
   check.rs           the `check` command
   play.rs            the `play` command: a song's audio and the clock, for testing
@@ -79,12 +80,12 @@ src/
   ui/                focus navigation; shared widgets: button, segmented control, slider, switch, side navigation, settings row, hint bar
   screens/           start, songs, players, sing, pause, results, settings
   library/           folder scan, cache, cover thumbnails
-  store/             database, settings file
+  store/             database, settings file, profiles and scores in memory, the store thread
   theme.rs           loads themes/*.toml
 shaders/  themes/  assets/fonts/  tests/fixtures/
 ```
 
-**Threads:** main (input and drawing), SDL audio callback, one decoder each for audio and video, one worker per microphone, one library scanner.
+**Threads:** main (input and drawing), SDL audio callback, one decoder each for audio and video, one worker per microphone, one library scanner, one for thumbnails and pictures, one store writer.
 
 **Screens:** a stack of screens, each with `update(actions, dt)` and `draw()`. The pause menu is a screen on top of the singing screen, which keeps drawing but frozen.
 
@@ -234,7 +235,7 @@ line_points = 1000 / lines * clamp((line_fraction - 0.5) / 0.4, 0, 1)
 
 **Best result for a song:** highest difficulty first, then most points.
 
-**Highlight,** one per player, the best that applies and not given to two players: all golden notes hit, longest streak of hit notes, best line, best long note, strongest finish, most improved. Players choose in order of score. What applies: every golden note hit; a streak of 5 or more; a line at 90% or more; a note of 1 s or longer at 80% or more; the last three lines at 80% or more on average (only in songs with more than three lines); most improved needs earlier scores (milestone 9).
+**Highlight,** one per player, the best that applies and not given to two players: all golden notes hit, longest streak of hit notes, best line, best long note, strongest finish, most improved. Players choose in order of score. What applies: every golden note hit; a streak of 5 or more; a line at 90% or more; a note of 1 s or longer at 80% or more; the last three lines at 80% or more on average (only in songs with more than three lines); most improved: at least 500 points more than the player's last time on this song, and only for whoever improved most.
 
 All of this lives in `scoring/` as pure functions with tests: perfect singer, silent singer, one octave off, one semitone off at each difficulty, freestyle and rap, uneven duet parts.
 
@@ -268,7 +269,9 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 
 - A profile can be used once, Guest any number of times. "Sitting out" ignores a mic.
 - The last line-up is preselected. Difficulty comes from the profile.
-- Default duet parts: two players take parts 1 and 2. With four, P1 and P2 take part 1, P3 and P4 part 2. Hide the part row for normal songs.
+- Default duet parts: two players take parts 1 and 2. With three or four, P1 and P2 take part 1, the others part 2. Hide the part row for normal songs. In a duet, each part that someone sings gets a lane.
+- Mics open when a song is picked, so the level bars move here. A mic sitting out stays open for the next song, ignored.
+- Y names a new singer for the focused card: a dialog with an on-screen keyboard (A types, B deletes or closes, X space, Menu done; on a real keyboard Enter is done and Esc cancels). Names are unique, ignoring case. A new profile gets the next built-in picture (eight animals) and Medium. Changing a profile's difficulty here keeps it. Renaming, own pictures and deleting are in Settings (milestone 10).
 
 ### Singing (`05`)
 
@@ -311,9 +314,9 @@ Any controller can pause, with Pause or Back. Resume, Restart song, Change playe
 | 4.65 s | "Mika wins!", "Won by 120", highlights, personal best and song record |
 | 5.1 s | Buttons work: Next song (selected), Sing again, Change players, Show note list |
 
-Until profiles exist (milestone 9) the cards show "Player 1" and the player's marker shape instead of a name and avatar, there are no personal bests or song records, and "Change players" is left out. A player alone gets "Well sung!", or "No singing was heard" at 0 points. `karaoke-star results-demo [1-4]` shows the screen with made-up scores, for trying it without singing.
+Cards show the singer's name and picture, and "New personal best" when it is one (the first time on a song isn't). The line under the title says when someone set a new record for the song. The `sing` command has no profiles: its cards show "Player 1" and the marker shape, and "Change players" is left out. A player alone gets "Well sung!", or "No singing was heard" at 0 points; alone, the crown comes with a personal best. `karaoke-star results-demo [1-4]` shows the screen with made-up scores, for trying it without singing.
 
-Confirm during the count skips to the crown. "Show note list" folds a panel down from all cards with notes, golden notes and perfect lines, each with hits and points. Guests are offered "Save to a profile". The winner wears the crown in Players and Singing until someone else wins or the app closes. With scoring off, show a friendly message without scores.
+Confirm during the count skips to the crown. "Show note list" folds a panel down from all cards with notes, golden notes and perfect lines, each with hits and points. Guests are offered "Save to a profile" (milestone 10, with the profiles in Settings). The winner wears the crown in Players and Singing until someone else wins or the app closes. With scoring off, show a friendly message without scores.
 
 ### Settings (`08`)
 
@@ -354,7 +357,9 @@ songs(hash, path, title, artist, ..., file_size, file_mtime)
 song_overrides(song_hash, lyric_offset_ms, background, reading)
 ```
 
-Use `PRAGMA user_version` for migrations. Deleting a profile deletes its performances. Write a score before the results screen appears, so it can't get lost. Aborted songs are not saved.
+Use `PRAGMA user_version` for migrations. Deleting a profile deletes its performances. Write a score before the results screen appears, so it can't get lost. Aborted songs are not saved, and neither are guests' scores or 0 points (a silent mic). `lineup(slot, seat)` keeps the last line-up; a built-in picture is stored as `builtin:<n>`.
+
+Profiles and scores are read once at start (by the library thread, before the songs) and kept in memory. Changes are sent to a store thread that writes them, so the main thread never waits on the disk; it finishes what was sent before the app closes. The database runs in WAL mode, as two threads open it.
 
 ## 11. Controllers
 

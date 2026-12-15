@@ -11,22 +11,32 @@ use tracing::{debug, warn};
 pub const THUMB_SIZE: u32 = 256;
 const JPEG_QUALITY: u8 = 88;
 
+/// Something drawn from the cover texture: a song's cover or a profile
+/// picture.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Picture {
+    Cover(PathBuf),
+    /// A built-in picture, `avatars::render`.
+    Avatar(usize),
+    Guest,
+}
+
 /// A finished thumbnail: `THUMB_SIZE` squared RGBA pixels, or `None` when
 /// the cover can't be read (the list then draws a placeholder).
 pub struct Thumb {
-    pub cover: PathBuf,
+    pub picture: Picture,
     pub pixels: Option<Vec<u8>>,
 }
 
 pub struct Thumbs {
-    requests: Sender<PathBuf>,
+    requests: Sender<Picture>,
     done: Receiver<Thumb>,
 }
 
 impl Thumbs {
     /// `cache`: the folder for thumbnail files, or `None` to keep none.
     pub fn new(cache: Option<PathBuf>) -> Thumbs {
-        let (requests, wanted) = channel::<PathBuf>();
+        let (requests, wanted) = channel::<Picture>();
         let (finished, done) = channel();
         let spawned = std::thread::Builder::new()
             .name("thumbnails".into())
@@ -35,9 +45,13 @@ impl Thumbs {
                 if let Some(folder) = &folder {
                     let _ = std::fs::create_dir_all(folder);
                 }
-                for cover in wanted {
-                    let pixels = thumbnail(&cover, folder.as_deref());
-                    if finished.send(Thumb { cover, pixels }).is_err() {
+                for picture in wanted {
+                    let pixels = match &picture {
+                        Picture::Cover(cover) => thumbnail(cover, folder.as_deref()),
+                        Picture::Avatar(n) => Some(crate::avatars::render(*n)),
+                        Picture::Guest => Some(crate::avatars::render_guest()),
+                    };
+                    if finished.send(Thumb { picture, pixels }).is_err() {
                         return;
                     }
                 }
@@ -48,9 +62,9 @@ impl Thumbs {
         Thumbs { requests, done }
     }
 
-    /// Asks for a cover's thumbnail. It arrives through `finished`.
-    pub fn request(&self, cover: &Path) {
-        let _ = self.requests.send(cover.to_path_buf());
+    /// Asks for a picture. It arrives through `finished`.
+    pub fn request(&self, picture: &Picture) {
+        let _ = self.requests.send(picture.clone());
     }
 
     /// Thumbnails done since the last call.

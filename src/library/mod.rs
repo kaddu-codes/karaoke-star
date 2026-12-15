@@ -68,6 +68,8 @@ impl LibrarySong {
 /// What the library thread sends.
 #[derive(Debug)]
 pub enum LibraryEvent {
+    /// Profiles, scores and the last line-up, read before the songs.
+    Records(Box<crate::store::records::Records>),
     /// The songs as the cache last knew them: shown at once.
     Cached(Vec<LibrarySong>),
     /// The songs after looking through the folders.
@@ -96,6 +98,21 @@ fn run(folders: &[PathBuf], database: &std::path::Path, sender: &Sender<LibraryE
             None
         }
     };
+    let records = db
+        .as_ref()
+        .map(|db| {
+            db.records().unwrap_or_else(|error| {
+                warn!("could not read the scores: {error:#}");
+                Default::default()
+            })
+        })
+        .unwrap_or_default();
+    if sender
+        .send(LibraryEvent::Records(Box::new(records)))
+        .is_err()
+    {
+        return;
+    }
     let cached = db
         .as_ref()
         .map(|db| {

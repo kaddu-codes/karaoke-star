@@ -34,6 +34,17 @@ use crate::strings;
 use crate::theme::{Rgba, Sparkles as SparkleTheme, Theme};
 use background::{Background, BackgroundFiles, Mode};
 use singers::{Sung, SungBlock, lanes};
+
+/// Someone about to sing: from the players screen, or the `sing` command.
+pub struct SingerSetup {
+    /// 0 for P1.
+    pub slot: usize,
+    pub mic: Mic,
+    pub name: String,
+    pub difficulty: Difficulty,
+    /// The duet part: 0 for part 1. Ignored for other songs.
+    pub part: usize,
+}
 use view::{PitchView, ScrollSpeed, TimedVoice, note_area_visibility};
 
 /// SPEC section 5, "Resume after pause": go back this far, then count down.
@@ -85,8 +96,12 @@ pub enum Next {
 pub struct PlayerResult {
     /// 0 for P1.
     pub slot: usize,
+    /// The voice sung: 0 for part 1.
+    pub voice: usize,
     pub difficulty: Difficulty,
     pub outcome: Outcome,
+    /// Every highlight earned, and the one picked (`pick_highlights`).
+    pub earned: Vec<Highlight>,
     pub highlight: Option<Highlight>,
 }
 
@@ -97,6 +112,24 @@ pub struct Results {
     /// For each player, team 0 (P1 and P2's part) or 1. `None` when everyone
     /// plays for themselves.
     pub teams: Option<Vec<usize>>,
+}
+
+impl Results {
+    /// One highlight each (SPEC section 7). `improved[i]`: player `i`'s
+    /// points up on their last time, for "most improved".
+    pub fn pick_highlights(&mut self, improved: &[Option<u32>]) {
+        let mut earned: Vec<Vec<Highlight>> =
+            self.players.iter().map(|p| p.earned.clone()).collect();
+        highlights::most_improved(&mut earned, improved);
+        let scores: Vec<u32> = self.players.iter().map(|p| p.outcome.total).collect();
+        for (player, pick) in self
+            .players
+            .iter_mut()
+            .zip(highlights::assign(&earned, &scores))
+        {
+            player.highlight = pick;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -126,6 +159,9 @@ struct Singer {
     /// 0 for P1: decides colour and marker shape (rule 8).
     slot: usize,
     mic: Mic,
+    name: TextBlock,
+    /// The duet part chosen.
+    part: usize,
     sung: Sung,
     difficulty: Difficulty,
     /// The voice this singer is scored against, and the score.
@@ -182,8 +218,6 @@ pub struct SingScreen {
     blocks: Vec<SungBlock>,
 
     title: TextBlock,
-    /// "P1" to "P4", for the score labels.
-    names: [TextBlock; 4],
     paused: TextBlock,
     countdown: [TextBlock; 3],
     /// Who sings: one per voice, then "Together".
@@ -198,7 +232,7 @@ impl SingScreen {
         song: Song,
         playback: Playback,
         files: BackgroundFiles,
-        mics: Vec<Mic>,
+        setups: Vec<SingerSetup>,
         difficulties: [Difficulty; 4],
         text: &mut Text,
     ) -> SingScreen {
@@ -209,13 +243,18 @@ impl SingScreen {
         if sheets.is_empty() {
             sheets.push(Sheet::default());
         }
-        let mut singers: Vec<Singer> = mics
+        let name_style = TextStyle::new(sing.label_size, sing.label_weight);
+        let mut singers: Vec<Singer> = setups
             .into_iter()
             .take(4)
-            .enumerate()
-            .map(|(slot, mic)| new_singer(slot, mic, difficulties[slot], &sheets))
+            .map(|setup| {
+                let name = text.layout(&setup.name, name_style);
+                new_singer(setup, name, &sheets)
+            })
             .collect();
-        let lanes = build_lanes(&theme, &song, singers.len(), text);
+        singers.sort_by_key(|s| s.slot);
+        let parts: Vec<usize> = singers.iter().map(|s| s.part).collect();
+        let lanes = build_lanes(&theme, &song, &parts, text);
         assign_voices(&mut singers, &lanes, &sheets);
 
         let who_style = TextStyle::new(sing.who_size, sing.who_weight);
@@ -229,8 +268,6 @@ impl SingScreen {
             &song.title,
             TextStyle::new(sing.title_size, sing.title_weight),
         );
-        let name_style = TextStyle::new(sing.label_size, sing.label_weight);
-        let names = [0, 1, 2, 3].map(|slot| text.layout(&strings::player(slot), name_style));
         let paused = text.layout(
             strings::PAUSED,
             TextStyle::new(theme.lyrics.size, theme.lyrics.weight),
@@ -269,7 +306,6 @@ impl SingScreen {
             state: State::Playing,
             position_s: start_s,
             title,
-            names,
             paused,
             countdown,
             who,
@@ -437,10 +473,25 @@ impl SingScreen {
             return false;
         };
         self.show_notice(strings::mic_joined(slot, &mic.info.name));
-        let singer = new_singer(slot, mic, self.difficulties[slot], &self.sheets);
+        // A duet's newcomer takes the part with fewer singers.
+        let on = |part: usize| self.singers.iter().filter(|s| s.part == part).count();
+        let part = usize::from(self.song.is_duet() && on(1) < on(0));
+        let sing = &self.theme.sing;
+        let name = text.layout(
+            strings::GUEST,
+            TextStyle::new(sing.label_size, sing.label_weight),
+        );
+        let setup = SingerSetup {
+            slot,
+            mic,
+            name: String::new(),
+            difficulty: self.difficulties[slot],
+            part,
+        };
+        let singer = new_singer(setup, name, &self.sheets);
         self.singers.push(singer);
         self.singers.sort_by_key(|s| s.slot);
-        self.lanes = build_lanes(&self.theme, &self.song, self.singers.len(), text);
+        self.rebuild_lanes(text);
         assign_voices(&mut self.singers, &self.lanes, &self.sheets);
         true
     }
@@ -452,32 +503,28 @@ impl SingScreen {
         };
         let gone = self.singers.remove(index);
         self.show_notice(strings::mic_lost(gone.slot, &gone.mic.info.name));
-        self.lanes = build_lanes(&self.theme, &self.song, self.singers.len(), text);
+        self.rebuild_lanes(text);
+    }
+
+    fn rebuild_lanes(&mut self, text: &mut Text) {
+        let parts: Vec<usize> = self.singers.iter().map(|s| s.part).collect();
+        self.lanes = build_lanes(&self.theme, &self.song, &parts, text);
         assign_voices(&mut self.singers, &self.lanes, &self.sheets);
     }
 
-    /// Everyone's results, for the results screen.
+    /// Everyone's results, for the results screen. Highlights are picked
+    /// after with `Results::pick_highlights`.
     pub fn results(&self) -> Results {
-        let scores: Vec<u32> = self
-            .singers
-            .iter()
-            .map(|s| s.score.outcome(&self.sheets[s.voice]).total)
-            .collect();
-        let earned: Vec<Vec<Highlight>> = self
-            .singers
-            .iter()
-            .map(|s| highlights::earned(&self.sheets[s.voice], &s.score))
-            .collect();
-        let picked = highlights::assign(&earned, &scores);
         let players = self
             .singers
             .iter()
-            .zip(picked)
-            .map(|(singer, highlight)| PlayerResult {
+            .map(|singer| PlayerResult {
                 slot: singer.slot,
+                voice: singer.voice,
                 difficulty: singer.difficulty,
                 outcome: singer.score.outcome(&self.sheets[singer.voice]),
-                highlight,
+                earned: highlights::earned(&self.sheets[singer.voice], &singer.score),
+                highlight: None,
             })
             .collect();
         // SPEC section 7: four singers in a duet play part against part.
@@ -486,9 +533,9 @@ impl SingScreen {
         Results { players, teams }
     }
 
-    /// The mics, back for the next song.
-    pub fn into_mics(self) -> Vec<Mic> {
-        self.singers.into_iter().map(|s| s.mic).collect()
+    /// The mics and their slots, back for the next song.
+    pub fn into_mics(self) -> Vec<(usize, Mic)> {
+        self.singers.into_iter().map(|s| (s.slot, s.mic)).collect()
     }
 
     pub fn has_mic(&self, device_id: u32) -> bool {
@@ -614,7 +661,7 @@ impl SingScreen {
                     singer.shown = Some((points, text.layout(&strings::points(points), style)));
                 }
                 let color = theme.players.label[singer.slot.min(3)].faded(alpha);
-                let name = &self.names[singer.slot.min(3)];
+                let name = &singer.name;
                 text.draw(list, name, label_x, label_y, |_| color);
                 label_x += name.width + sing.label_gap;
                 if let Some((_, score)) = &singer.shown {
@@ -974,10 +1021,19 @@ fn draw_sparkles(list: &mut DrawList, sparkles: &Sparkles, theme: &SparkleTheme)
 
 /// A new singer in `slot`, scored against the first voice until the lanes
 /// say otherwise.
-fn new_singer(slot: usize, mic: Mic, difficulty: Difficulty, sheets: &[Sheet]) -> Singer {
+fn new_singer(setup: SingerSetup, name: TextBlock, sheets: &[Sheet]) -> Singer {
+    let SingerSetup {
+        slot,
+        mic,
+        difficulty,
+        part,
+        ..
+    } = setup;
     Singer {
         slot,
         mic,
+        name,
+        part,
         sung: Sung::new(difficulty.tolerance()),
         difficulty,
         voice: 0,
@@ -1004,9 +1060,9 @@ fn assign_voices(singers: &mut [Singer], lanes: &[Lane], sheets: &[Sheet]) {
 }
 
 /// The lanes for this many singers, SPEC section 8.
-fn build_lanes(theme: &Theme, song: &Song, singers: usize, text: &mut Text) -> Vec<Lane> {
+fn build_lanes(theme: &Theme, song: &Song, parts: &[usize], text: &mut Text) -> Vec<Lane> {
     let sing = &theme.sing;
-    let specs = lanes(song.voices.len(), singers);
+    let specs = lanes(song.voices.len(), parts);
     let height = lane_height(theme, specs.len());
     let label_style = TextStyle::new(sing.label_size, sing.label_weight);
     specs

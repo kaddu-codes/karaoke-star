@@ -2,7 +2,9 @@
 //! SPEC section 10. Folders follow XDG.
 
 pub mod db;
+pub mod records;
 pub mod settings;
+pub mod writer;
 
 use std::path::PathBuf;
 

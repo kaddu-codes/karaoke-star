@@ -32,7 +32,7 @@ pub fn mic_lost(slot: usize, name: &str) -> String {
     format!("{}'s mic was unplugged: {name}", player(slot))
 }
 
-/// A player's name until profiles exist (milestone 9).
+/// A player's name without a profile: the `sing` command.
 pub fn player_name(slot: usize) -> String {
     format!("Player {}", slot + 1)
 }
@@ -220,6 +220,67 @@ pub fn points(points: u32) -> String {
         out.push(digit);
     }
     out
+}
+
+// The players screen (design 04) and profiles.
+pub const WHO_SINGS: &str = "Who\u{2019}s singing?";
+pub const GUEST: &str = "Guest";
+pub const SITTING_OUT: &str = "Sitting out";
+pub const SINGS: &str = "Sings";
+pub const DIFFICULTY: &str = "Difficulty";
+pub const BACK_TO_SONGS: &str = "Back to songs";
+pub const START: &str = "Start";
+pub const SCORE_NOT_SAVED: &str = "Score is not saved";
+pub const MIC_IGNORED: &str = "Mic is ignored";
+pub const FIRST_TIME: &str = "First time on this song";
+pub const PLUG_IN_MIC: &str = "Plug in a mic to join";
+pub const NO_MICS: &str = "No microphone found. Plug one in, or start to just watch.";
+pub const HINT_CHANGE: &str = "Change";
+pub const HINT_BACK_TO_SONGS: &str = "Back to songs";
+pub const HINT_NEXT_PLAYER: &str = "Next player";
+pub const HINT_START: &str = "Start";
+pub const HINT_NEW_SINGER: &str = "New singer";
+pub const NEW_SINGER: &str = "New singer";
+pub const NAME_HELP: &str = "A name for the new singer";
+pub const DONE: &str = "Done";
+pub const CANCEL: &str = "Cancel";
+pub const HINT_DONE: &str = "Done";
+pub const HINT_CANCEL: &str = "Cancel";
+pub const NAME_TAKEN: &str = "That name is taken";
+
+pub fn mic_number(n: usize) -> String {
+    format!("Mic {n}")
+}
+
+pub fn best_here(points: u32) -> String {
+    format!("Best here: {}", self::points(points))
+}
+
+pub fn singers(n: usize) -> String {
+    if n == 1 {
+        "1 singer".to_owned()
+    } else {
+        format!("{n} singers")
+    }
+}
+
+// Results with profiles.
+pub const CHANGE_PLAYERS: &str = "Change players";
+pub const PERSONAL_BEST: &str = "New personal best";
+pub const SONG_RECORD: &str = "a new record for this song";
+pub const NEW_SONG_RECORD: &str = "New record for this song!";
+pub fn improved(points: &str) -> String {
+    format!("Up {points} on last time")
+}
+/// "Won by 120, with a new record for this song".
+pub fn with_record(won_by: &str) -> String {
+    format!("{won_by}, with {SONG_RECORD}")
+}
+
+// The song list with scores.
+/// "8,840 by Robin, Medium".
+pub fn song_best(points: &str, name: &str, level: &str) -> String {
+    format!("{points} by {name}, {level}")
 }
 
 #[cfg(test)]

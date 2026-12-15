@@ -16,19 +16,17 @@ pub struct LaneSpec {
     pub singers: Vec<usize>,
 }
 
-/// The lanes for a song with `voices` parts and `singers` mics (slots
-/// 0..singers). SPEC section 8:
+/// The lanes for a song with `voices` parts and one singer per entry of
+/// `parts` (singer `i` sings part `parts[i]` of a duet). SPEC section 8:
 ///
-/// | Singers | Normal song             | Duet                     |
-/// |---------|-------------------------|--------------------------|
-/// | 0       | one lane per part, to watch                        ||
-/// | 1       | one tall lane           | one lane, part 1         |
-/// | 2       | two lanes               | one lane per part        |
-/// | 3 or 4  | two lanes, two singers each at most (P1+P2, P3+P4)  ||
-///
-/// Choosing the duet part comes with player selection (milestone 9).
-pub fn lanes(voices: usize, singers: usize) -> Vec<LaneSpec> {
+/// | Singers | Normal song                      | Duet                     |
+/// |---------|----------------------------------|--------------------------|
+/// | 0       | one lane per part, to watch                                 ||
+/// | 1       | one tall lane                    | one lane, their part     |
+/// | 2 to 4  | two lanes, P1+P2 and P3+P4 (two each at most) | one lane per part sung |
+pub fn lanes(voices: usize, parts: &[usize]) -> Vec<LaneSpec> {
     let duet = voices > 1;
+    let singers = parts.len().min(4);
     if singers == 0 {
         return (0..voices.clamp(1, 2))
             .map(|voice| LaneSpec {
@@ -37,13 +35,25 @@ pub fn lanes(voices: usize, singers: usize) -> Vec<LaneSpec> {
             })
             .collect();
     }
+    if duet {
+        let mut out: Vec<LaneSpec> = Vec::new();
+        for voice in 0..2 {
+            let singing: Vec<usize> = (0..singers).filter(|&i| parts[i].min(1) == voice).collect();
+            if !singing.is_empty() {
+                out.push(LaneSpec {
+                    voice,
+                    singers: singing,
+                });
+            }
+        }
+        return out;
+    }
     if singers == 1 {
         return vec![LaneSpec {
             voice: 0,
             singers: vec![0],
         }];
     }
-    let singers = singers.min(4);
     let first = singers.div_ceil(2);
     vec![
         LaneSpec {
@@ -51,10 +61,20 @@ pub fn lanes(voices: usize, singers: usize) -> Vec<LaneSpec> {
             singers: (0..first).collect(),
         },
         LaneSpec {
-            voice: usize::from(duet),
+            voice: 0,
             singers: (first..singers).collect(),
         },
     ]
+}
+
+/// SPEC section 8, "Players": two players take parts 1 and 2; with three
+/// or four, P1 and P2 take part 1 and the others part 2.
+pub fn default_part(slot: usize, players: usize) -> usize {
+    if players <= 2 {
+        slot % 2
+    } else {
+        usize::from(slot >= 2)
+    }
 }
 
 /// How long blocks are kept after they end: past the left edge at the
@@ -328,17 +348,38 @@ mod tests {
 
     #[test]
     fn lanes_follow_the_table() {
-        assert_eq!(slots(&lanes(1, 0)), [(0, vec![])]);
-        assert_eq!(slots(&lanes(2, 0)), [(0, vec![]), (1, vec![])]);
-        assert_eq!(slots(&lanes(1, 1)), [(0, vec![0])]);
-        assert_eq!(slots(&lanes(2, 1)), [(0, vec![0])]);
-        assert_eq!(slots(&lanes(1, 2)), [(0, vec![0]), (0, vec![1])]);
-        assert_eq!(slots(&lanes(2, 2)), [(0, vec![0]), (1, vec![1])]);
-        assert_eq!(slots(&lanes(1, 3)), [(0, vec![0, 1]), (0, vec![2])]);
-        assert_eq!(slots(&lanes(2, 4)), [(0, vec![0, 1]), (1, vec![2, 3])]);
+        assert_eq!(slots(&lanes(1, &[])), [(0, vec![])]);
+        assert_eq!(slots(&lanes(2, &[])), [(0, vec![]), (1, vec![])]);
+        assert_eq!(slots(&lanes(1, &[0])), [(0, vec![0])]);
+        assert_eq!(slots(&lanes(2, &[0])), [(0, vec![0])]);
+        assert_eq!(slots(&lanes(2, &[1])), [(1, vec![0])]);
+        assert_eq!(slots(&lanes(1, &[0, 1])), [(0, vec![0]), (0, vec![1])]);
+        assert_eq!(slots(&lanes(2, &[0, 1])), [(0, vec![0]), (1, vec![1])]);
+        assert_eq!(slots(&lanes(2, &[1, 1])), [(1, vec![0, 1])]);
+        assert_eq!(
+            slots(&lanes(1, &[0, 0, 0])),
+            [(0, vec![0, 1]), (0, vec![2])]
+        );
+        assert_eq!(
+            slots(&lanes(2, &[0, 0, 1, 1])),
+            [(0, vec![0, 1]), (1, vec![2, 3])]
+        );
+        assert_eq!(
+            slots(&lanes(2, &[0, 1, 0, 1])),
+            [(0, vec![0, 2]), (1, vec![1, 3])]
+        );
         // Never more than two lanes or four singers.
-        assert_eq!(lanes(2, 6).len(), 2);
-        assert_eq!(lanes(2, 6)[1].singers, vec![2, 3]);
+        assert_eq!(lanes(1, &[0; 6]).len(), 2);
+        assert_eq!(lanes(1, &[0; 6])[1].singers, vec![2, 3]);
+    }
+
+    #[test]
+    fn default_parts_follow_the_spec() {
+        let parts = |n: usize| (0..n).map(|s| default_part(s, n)).collect::<Vec<_>>();
+        assert_eq!(parts(1), [0]);
+        assert_eq!(parts(2), [0, 1]);
+        assert_eq!(parts(3), [0, 0, 1]);
+        assert_eq!(parts(4), [0, 0, 1, 1]);
     }
 
     /// Medium's tolerance.

@@ -11,15 +11,17 @@
 //! Confirm during the count skips to the crown. Down opens the note list,
 //! Up closes it. Time here is frame time: there is no song playing.
 //!
-//! Not yet: avatars, names, personal bests and song records come with
-//! profiles (milestone 9), and so do "Change players" and "Save to a
-//! profile".
+//! Names, pictures, personal bests and the song record come from the game,
+//! which compares with the saved scores (`ResultsInfo`). Not yet: "Save to
+//! a profile" for guests.
 
 use crate::gpu::draw::{DrawList, MarkerShape, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
 use crate::input::Action;
+use crate::library::thumbs::Picture;
 use crate::scoring::highlights::Highlight;
 use crate::scoring::{self, Difficulty, POINTS_PER_STAR};
+use crate::screens::covers::Covers;
 use crate::screens::sing::{PlayerResult, Results};
 use crate::screens::sparkles::Sparkles;
 use crate::strings;
@@ -50,16 +52,35 @@ pub enum ResultsNext {
     Stay,
     NextSong,
     SingAgain,
+    ChangePlayers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Button {
+    ChangePlayers,
     SingAgain,
     NoteList,
     NextSong,
 }
 
-const BUTTONS: [Button; 3] = [Button::SingAgain, Button::NoteList, Button::NextSong];
+/// Who each card belongs to, and what the saved scores say.
+#[derive(Debug, Clone, Default)]
+pub struct ResultsInfo {
+    /// One per player, in the order of `Results::players`.
+    pub players: Vec<PlayerInfo>,
+    /// Someone set a new record for this song.
+    pub song_record: bool,
+    /// Offer "Change players" (not for the `sing` command).
+    pub can_change_players: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PlayerInfo {
+    pub name: String,
+    /// `None`: the player's marker shape instead.
+    pub picture: Option<Picture>,
+    pub personal_best: bool,
+}
 
 /// One player's card, laid out once.
 struct Card {
@@ -68,7 +89,9 @@ struct Card {
     tag: TextBlock,
     level: TextBlock,
     name: TextBlock,
+    picture: Option<Picture>,
     highlight: Option<TextBlock>,
+    personal_best: Option<TextBlock>,
     /// Name, hits and points of each note list row.
     rows: [(TextBlock, TextBlock, TextBlock); 3],
     /// The score shown now and its text.
@@ -81,6 +104,7 @@ pub struct ResultsScreen {
     /// The highest score: every count runs at the pace that reaches it.
     top: u32,
     t: f64,
+    buttons_shown: Vec<Button>,
     focus: usize,
     list_open: bool,
     /// 0 closed to 1 open.
@@ -96,17 +120,35 @@ pub struct ResultsScreen {
 }
 
 impl ResultsScreen {
-    pub fn new(theme: Theme, results: Results, text: &mut Text) -> ResultsScreen {
+    pub fn new(
+        theme: Theme,
+        results: Results,
+        info: ResultsInfo,
+        text: &mut Text,
+    ) -> ResultsScreen {
         let r = &theme.results;
         let scores: Vec<u32> = results.players.iter().map(|p| p.outcome.total).collect();
         let teams = results.teams.as_deref();
-        let won = scoring::winners(&scores, teams);
+        let mut won = scoring::winners(&scores, teams);
+        // SPEC section 7: alone, the crown comes only with a personal best.
+        if let ([alone], [player]) = (won.as_mut_slice(), info.players.as_slice()) {
+            *alone = player.personal_best;
+        }
         let top = scores.iter().copied().max().unwrap_or(0);
 
+        let mut infos = info.players.clone();
+        infos.resize_with(results.players.len(), PlayerInfo::default);
         let names: Vec<String> = results
             .players
             .iter()
-            .map(|p| strings::player_name(p.slot))
+            .zip(&mut infos)
+            .map(|(p, info)| {
+                if info.name.is_empty() {
+                    strings::player_name(p.slot)
+                } else {
+                    info.name.clone()
+                }
+            })
             .collect();
         let winners: Vec<String> = names
             .iter()
@@ -123,20 +165,36 @@ impl ResultsScreen {
             _ => strings::wins(&winners),
         };
         let margin = scoring::margin(&scores, teams);
-        let sub = (results.players.len() > 1 && margin > 0)
+        let won_by = (results.players.len() > 1 && margin > 0)
             .then(|| strings::won_by(&strings::points(margin), teams.is_some()));
+        let sub = match (won_by, info.song_record) {
+            (Some(by), true) => Some(strings::with_record(&by)),
+            (Some(by), false) => Some(by),
+            (None, true) => Some(strings::NEW_SONG_RECORD.to_owned()),
+            (None, false) => None,
+        };
 
         let style = TextStyle::new;
         let cards = results
             .players
             .into_iter()
             .zip(won)
-            .zip(&names)
-            .map(|((result, won), name)| layout_card(text, r, result, won, name))
+            .zip(names.iter().zip(infos))
+            .map(|((result, won), (name, info))| layout_card(text, r, result, won, name, info))
             .collect();
-        let buttons = BUTTONS
+        let shown: Vec<Button> = [
+            Button::ChangePlayers,
+            Button::SingAgain,
+            Button::NoteList,
+            Button::NextSong,
+        ]
+        .into_iter()
+        .filter(|b| *b != Button::ChangePlayers || info.can_change_players)
+        .collect();
+        let buttons = shown
             .iter()
             .map(|b| match b {
+                Button::ChangePlayers => button(text, r, strings::CHANGE_PLAYERS, false),
                 Button::SingAgain => button(text, r, strings::SING_AGAIN, false),
                 Button::NoteList => button(text, r, strings::SHOW_NOTE_LIST, false),
                 Button::NextSong => button(text, r, strings::NEXT_SONG, true),
@@ -152,7 +210,8 @@ impl ResultsScreen {
             cards,
             top,
             t: 0.0,
-            focus: BUTTONS.len() - 1,
+            focus: shown.len() - 1,
+            buttons_shown: shown,
             list_open: false,
             list_amount: 0.0,
             sparkles: Sparkles::default(),
@@ -193,13 +252,18 @@ impl ResultsScreen {
         }
         match action {
             Action::Left => self.focus = self.focus.saturating_sub(1),
-            Action::Right => self.focus = (self.focus + 1).min(BUTTONS.len() - 1),
+            Action::Right => self.focus = (self.focus + 1).min(self.buttons_shown.len() - 1),
             Action::Down => self.list_open = true,
             Action::Up => self.list_open = false,
             // The hint bar's shortcuts: X sings again.
             Action::Search => return ResultsNext::SingAgain,
+            // Y changes players, when it is offered.
+            Action::Random if self.buttons_shown.contains(&Button::ChangePlayers) => {
+                return ResultsNext::ChangePlayers;
+            }
             Action::Back => return ResultsNext::NextSong,
-            Action::Confirm => match BUTTONS[self.focus] {
+            Action::Confirm => match self.buttons_shown[self.focus] {
+                Button::ChangePlayers => return ResultsNext::ChangePlayers,
                 Button::SingAgain => return ResultsNext::SingAgain,
                 Button::NoteList => self.list_open = !self.list_open,
                 Button::NextSong => return ResultsNext::NextSong,
@@ -209,7 +273,8 @@ impl ResultsScreen {
         ResultsNext::Stay
     }
 
-    pub fn draw(&mut self, list: &mut DrawList, text: &mut Text) {
+    /// `covers`: for the players' pictures.
+    pub fn draw(&mut self, list: &mut DrawList, text: &mut Text, covers: &mut Covers) {
         let theme = &self.theme;
         let r = &theme.results;
         let ui = &theme.ui;
@@ -261,11 +326,17 @@ impl ResultsScreen {
                 let style = TextStyle::new(r.score_size, r.score_weight);
                 card.shown = Some((shown, text.layout(&strings::points(shown), style)));
             }
+            let picture = card.picture.as_ref().and_then(|p| {
+                let mut uploads = Vec::new();
+                let slot = covers.slot(p, &mut uploads);
+                list.cover_uploads.extend(uploads);
+                slot
+            });
             draw_card(
                 list,
                 text,
                 theme,
-                card,
+                (card, picture),
                 (x, cards_top, width),
                 alpha,
                 open,
@@ -329,16 +400,17 @@ impl ResultsScreen {
         list.rect(0.0, y, list.width, list.height - y, &Shape::filled(ui.bar));
         let ready = self.t >= OPEN;
         let alpha = if ready { 1.0 } else { FOOTER_WAITING };
+        let buttons = &self.buttons_shown;
         let label = |i: usize| -> &TextBlock {
-            if BUTTONS[i] == Button::NoteList && self.list_open {
+            if buttons[i] == Button::NoteList && self.list_open {
                 &self.hide_list
             } else {
                 &self.buttons[i]
             }
         };
-        let widths: Vec<f32> = (0..BUTTONS.len())
+        let widths: Vec<f32> = (0..buttons.len())
             .map(|i| {
-                let padding = if BUTTONS[i] == Button::NextSong {
+                let padding = if buttons[i] == Button::NextSong {
                     r.primary_padding
                 } else {
                     r.button_padding
@@ -350,7 +422,7 @@ impl ResultsScreen {
         let mut x = (list.width - total) / 2.0;
         let button_y = y + (r.footer_height - r.button_height) / 2.0;
         for (i, &w) in widths.iter().enumerate() {
-            let kind = if BUTTONS[i] == Button::NextSong {
+            let kind = if buttons[i] == Button::NextSong {
                 ButtonKind::Primary
             } else {
                 ButtonKind::Secondary
@@ -370,7 +442,7 @@ fn draw_card(
     list: &mut DrawList,
     text: &mut Text,
     theme: &Theme,
-    card: &Card,
+    (card, picture): (&Card, Option<usize>),
     (x, y, width): (f32, f32, f32),
     alpha: f32,
     open: f32,
@@ -393,7 +465,9 @@ fn draw_card(
     let stars_y = score_y + score_h + r.stars_top;
     let high_y = stars_y + r.star_size + r.highlight_top;
     let high_h = card.highlight.as_ref().map_or(0.0, |h| h.height);
-    let body_bottom = high_y + high_h + r.card_bottom;
+    let best_y = high_y + high_h;
+    let best_h = card.personal_best.as_ref().map_or(0.0, |h| h.height);
+    let body_bottom = best_y + best_h + r.card_bottom;
     let list_h = (3.0 * r.row_height + 2.0 * r.list_top) * open;
 
     // The card and its coloured head, square at the bottom.
@@ -447,7 +521,7 @@ fn draw_card(
     );
 
     // The avatar: a ring, gold for the winner once the crown lands, and the
-    // player's marker shape until avatars exist.
+    // picture, or the player's marker shape without one.
     let centre = (x + width / 2.0, avatar_y + r.avatar_size / 2.0);
     let ring = if card.won && landed {
         theme.notes.gold
@@ -470,14 +544,35 @@ fn draw_card(
         r.avatar_size,
         &Shape::rounded(dim(ui.drawer), r.avatar_radius),
     );
-    list.marker(
-        centre,
-        r.avatar_mark,
-        MarkerShape::for_slot(slot),
-        dim(color),
-        0.0,
-        Rgba::TRANSPARENT,
-    );
+    match picture {
+        Some(picture) => {
+            let rect = (
+                centre.0 - r.avatar_size / 2.0,
+                centre.1 - r.avatar_size / 2.0,
+                r.avatar_size,
+                r.avatar_size,
+            );
+            list.cover(rect, picture, r.avatar_radius, 1.0);
+            if alpha < 1.0 {
+                let fade = ui.ground.faded(1.0 - alpha);
+                list.rect(
+                    rect.0,
+                    rect.1,
+                    rect.2,
+                    rect.3,
+                    &Shape::rounded(fade, r.avatar_radius),
+                );
+            }
+        }
+        None => list.marker(
+            centre,
+            r.avatar_mark,
+            MarkerShape::for_slot(slot),
+            dim(color),
+            0.0,
+            Rgba::TRANSPARENT,
+        ),
+    }
 
     let centred = |list: &mut DrawList, text: &mut Text, block: &TextBlock, y: f32, color: Rgba| {
         text.draw(list, block, x + (width - block.width) / 2.0, y, |_| color);
@@ -511,6 +606,9 @@ fn draw_card(
     }
     if landed && let Some(high) = &card.highlight {
         centred(list, text, high, high_y, dim(ui.text));
+    }
+    if landed && let Some(best) = &card.personal_best {
+        centred(list, text, best, best_y, dim(theme.notes.gold));
     }
 
     // The note list, folding down from the card.
@@ -546,6 +644,7 @@ fn layout_card(
     result: PlayerResult,
     won: bool,
     name: &str,
+    info: PlayerInfo,
 ) -> Card {
     let style = TextStyle::new;
     let o = result.outcome;
@@ -587,6 +686,13 @@ fn layout_card(
             style(r.level_size, r.level_weight),
         ),
         name: text.layout(name, style(r.name_size, r.name_weight)),
+        picture: info.picture,
+        personal_best: info.personal_best.then(|| {
+            text.layout(
+                strings::PERSONAL_BEST,
+                style(r.highlight_size * 0.88, r.highlight_weight),
+            )
+        }),
         highlight: result.highlight.map(|h| {
             text.layout(
                 &highlight_text(h),
@@ -624,6 +730,7 @@ fn highlight_text(highlight: Highlight) -> String {
         Highlight::BestLine(f) => strings::best_line((f * 100.0).round() as u32),
         Highlight::LongNote(s) => strings::long_note(s),
         Highlight::StrongFinish => strings::STRONG_FINISH.to_owned(),
+        Highlight::MostImproved(up) => strings::improved(&strings::points(up)),
     }
 }
 

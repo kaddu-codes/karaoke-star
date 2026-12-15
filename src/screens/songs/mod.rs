@@ -9,10 +9,10 @@
 //! The screen doesn't play anything itself: `preview` says which song's
 //! preview should be playing, and the game plays it.
 //!
-//! Not yet: stars and best scores (milestone 9), the settings button
+//! Each cover shows the stars of the best result by anyone, and the footer
+//! that result's points, singer and level. Not yet: the settings button
 //! (milestone 10).
 
-pub mod covers;
 pub mod list;
 
 use std::collections::HashMap;
@@ -23,13 +23,17 @@ use crate::gpu::text::{Text, TextBlock, TextStyle};
 use crate::input::glyphs::{Glyph, Symbols};
 use crate::input::{Action, Press};
 use crate::library::LibrarySong;
+use crate::library::thumbs::Picture;
+use crate::scoring::{Difficulty, POINTS_PER_STAR};
+use crate::screens::covers::Covers;
 use crate::search::Section;
+use crate::store::records::SongBest;
 use crate::strings;
 use crate::theme::{Rgba, Theme};
 use crate::ui::hints::HintBar;
+use crate::ui::text_cache::TextCache;
 use crate::ui::widgets::{self, ButtonKind};
 use crate::ui::{Rect, focus};
-use covers::Covers;
 use list::{Entry, FILTERS, Filter, Grid, Group, Heading, Spot};
 
 /// A song's preview starts after this long on it.
@@ -84,6 +88,9 @@ struct Changing {
 pub struct SongsScreen {
     theme: Theme,
     entries: Vec<Entry>,
+    /// The best result on each song, by song hash.
+    bests: HashMap<String, SongBest>,
+    cache: TextCache,
     /// Still looking through the folders.
     loading: bool,
     folders: String,
@@ -101,7 +108,6 @@ pub struct SongsScreen {
     since: f64,
     /// Keys of the on-screen keyboard that would still find a song.
     keys_ok: [bool; KEY_COUNT],
-    covers: Covers,
     hints: HintBar,
     laid: Option<Laid>,
     changing: Changing,
@@ -115,10 +121,12 @@ pub struct SongsScreen {
 
 impl SongsScreen {
     /// `folders` names the song folders, for "no songs found".
-    pub fn new(theme: Theme, covers: Covers, folders: String) -> SongsScreen {
+    pub fn new(theme: Theme, folders: String) -> SongsScreen {
         let mut screen = SongsScreen {
             theme,
             entries: Vec::new(),
+            bests: HashMap::new(),
+            cache: TextCache::default(),
             loading: true,
             folders,
             filter: Filter::All,
@@ -132,7 +140,6 @@ impl SongsScreen {
             scroll: 0.0,
             since: 0.0,
             keys_ok: [true; KEY_COUNT],
-            covers,
             hints: HintBar::new(&[]),
             laid: None,
             changing: Changing::default(),
@@ -150,9 +157,24 @@ impl SongsScreen {
     pub fn set_songs(&mut self, songs: Vec<LibrarySong>, done: bool) {
         let keep = self.selected_song().map(|s| s.path.clone());
         self.entries = list::entries(songs);
+        for entry in &mut self.entries {
+            entry.best = self.bests.get(&entry.song.hash).cloned();
+        }
         self.loading = !done;
         self.items.clear();
         self.rebuild(keep);
+    }
+
+    /// The best result on each song, after a song was sung or at start.
+    pub fn set_bests(&mut self, bests: HashMap<String, SongBest>) {
+        let keep = self.selected_song().map(|s| s.path.clone());
+        for entry in &mut self.entries {
+            entry.best = bests.get(&entry.song.hash).cloned();
+        }
+        self.bests = bests;
+        let since = self.since;
+        self.rebuild(keep);
+        self.since = since;
     }
 
     pub fn song_count(&self) -> usize {
@@ -226,7 +248,6 @@ impl SongsScreen {
     pub fn is_animating(&self) -> bool {
         let target = self.scroll_target();
         (self.scroll - target).abs() > 0.5
-            || self.covers.is_loading()
             || (self.since < PREVIEW_AFTER_S && !self.spots.is_empty())
     }
 
@@ -546,7 +567,7 @@ impl SongsScreen {
 
     fn row_height(&self, grid: &Grid) -> f32 {
         let s = &self.theme.songs;
-        grid.cover + s.item_top + s.item_title_height + s.item_artist_height
+        grid.cover + s.item_top + s.item_title_height + s.item_artist_height + s.item_stars_height
     }
 
     fn rows(&self, grid: &Grid) -> list::Rows {
@@ -754,7 +775,14 @@ impl SongsScreen {
         }
     }
 
-    pub fn draw(&mut self, list: &mut DrawList, text: &mut Text, symbols: Symbols) {
+    /// `covers`: the pictures on the GPU, shared by all screens.
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        text: &mut Text,
+        symbols: Symbols,
+        covers: &mut Covers,
+    ) {
         self.size = (list.width, list.height);
         let grid = self.grid();
         if grid.columns != self.columns {
@@ -770,19 +798,18 @@ impl SongsScreen {
         }
         self.lay_out(text);
         self.lay_out_changing(text);
-        self.covers.begin_frame();
 
-        self.draw_backdrop(list);
-        self.draw_grid(list, text, &grid);
+        self.draw_backdrop(list, covers);
+        self.draw_grid(list, text, &grid, covers);
         self.draw_strip(list, text);
         if self.keyboard {
             self.draw_keyboard(list, text);
         }
         self.draw_header(list, text);
-        self.draw_footer(list, text, symbols);
+        self.draw_footer(list, text, symbols, covers);
     }
 
-    fn draw_backdrop(&mut self, list: &mut DrawList) {
+    fn draw_backdrop(&mut self, list: &mut DrawList, covers: &mut Covers) {
         let theme = &self.theme;
         let s = &theme.songs;
         list.rect(
@@ -796,7 +823,7 @@ impl SongsScreen {
             && let Some(cover) = self.selected_song().and_then(|song| song.cover.clone())
         {
             let mut uploads = Vec::new();
-            if let Some(slot) = self.covers.slot(&cover, &mut uploads) {
+            if let Some(slot) = covers.slot(&Picture::Cover(cover), &mut uploads) {
                 // Larger than the window, so its edges stay out of sight.
                 let side = list.width.max(list.height) * 1.2;
                 let x = (list.width - side) / 2.0;
@@ -814,7 +841,13 @@ impl SongsScreen {
         );
     }
 
-    fn draw_grid(&mut self, list: &mut DrawList, text: &mut Text, grid: &Grid) {
+    fn draw_grid(
+        &mut self,
+        list: &mut DrawList,
+        text: &mut Text,
+        grid: &Grid,
+        covers: &mut Covers,
+    ) {
         let top = self.view_top();
         let bottom = self.view_bottom();
         let rows = self.rows(grid);
@@ -825,7 +858,6 @@ impl SongsScreen {
             (self.scroll, self.selected, self.focus == Focus::Grid);
         let Self {
             theme,
-            covers,
             items,
             entries,
             groups,
@@ -876,7 +908,7 @@ impl SongsScreen {
             let slot = song
                 .cover
                 .as_ref()
-                .and_then(|c| covers.slot(c, &mut uploads));
+                .and_then(|c| covers.slot(&Picture::Cover(c.clone()), &mut uploads));
             match slot {
                 Some(slot) => list.cover((x, y, grid.cover, grid.cover), slot, s.cover_radius, 1.0),
                 None => draw_placeholder(
@@ -922,6 +954,18 @@ impl SongsScreen {
             let ty = y + grid.cover + s.item_top;
             text.draw(list, title, x, ty, |_| ink);
             text.draw(list, artist, x, ty + s.item_title_height, |_| ui.text_soft);
+            if let Some(best) = &entries[e].best {
+                let star_y =
+                    ty + s.item_title_height + s.item_artist_height + s.item_stars_height / 2.0;
+                draw_stars(
+                    list,
+                    theme,
+                    best,
+                    (x, star_y),
+                    s.item_star_size,
+                    s.item_star_gap,
+                );
+            }
         }
         list.cover_uploads.extend(uploads);
 
@@ -1134,7 +1178,13 @@ impl SongsScreen {
         draw_keyboard_icon(list, keys_rect, icon, s.icon_line, ink);
     }
 
-    fn draw_footer(&mut self, list: &mut DrawList, text: &mut Text, symbols: Symbols) {
+    fn draw_footer(
+        &mut self,
+        list: &mut DrawList,
+        text: &mut Text,
+        symbols: Symbols,
+        covers: &mut Covers,
+    ) {
         let theme = &self.theme;
         let s = &theme.songs;
         let ui = &theme.ui;
@@ -1164,7 +1214,7 @@ impl SongsScreen {
             match song
                 .cover
                 .as_ref()
-                .and_then(|c| self.covers.slot(c, &mut uploads))
+                .and_then(|c| covers.slot(&Picture::Cover(c.clone()), &mut uploads))
             {
                 Some(slot) => list.cover(
                     (rect.x, rect.y, rect.w, rect.h),
@@ -1218,18 +1268,91 @@ impl SongsScreen {
                 false,
                 alpha,
             );
-            let nx = surprise.x - s.footer_gap - laid.not_sung.width;
-            text.draw(
-                list,
-                &laid.not_sung,
-                nx,
-                mid - laid.not_sung.height / 2.0,
-                |_| ui.text_soft,
-            );
+            let best = self
+                .selected_entry()
+                .and_then(|e| self.entries[e].best.as_ref());
+            match best {
+                Some(best) => {
+                    let words = strings::song_best(
+                        &strings::points(best.score),
+                        &best.name,
+                        difficulty_name(best.difficulty),
+                    );
+                    let style = TextStyle::new(s.footer_score_size, s.item_weight);
+                    let block = self.cache.get(text, &words, style);
+                    let right = surprise.x - s.footer_gap;
+                    let star_h = s.footer_star_size;
+                    let total = star_h + s.footer_star_gap + block.height;
+                    let top = mid - total / 2.0;
+                    text.draw(
+                        list,
+                        block,
+                        right - block.width,
+                        top + star_h + s.footer_star_gap,
+                        |_| ui.text,
+                    );
+                    let row = 5.0 * star_h + 4.0 * s.footer_star_gap;
+                    draw_stars(
+                        list,
+                        theme,
+                        best,
+                        (right - row, top + star_h / 2.0),
+                        star_h,
+                        s.footer_star_gap,
+                    );
+                }
+                None => {
+                    let nx = surprise.x - s.footer_gap - laid.not_sung.width;
+                    text.draw(
+                        list,
+                        &laid.not_sung,
+                        nx,
+                        mid - laid.not_sung.height / 2.0,
+                        |_| ui.text_soft,
+                    );
+                }
+            }
         }
         let hints_mid = list.height - s.hints_height / 2.0;
         self.hints
             .draw_row(list, text, theme, symbols, (s.padding, hints_mid));
+    }
+}
+
+/// Five stars from `left`, centred on `mid_y`, filled by the score in the
+/// difficulty's metal (SPEC section 7).
+fn draw_stars(
+    list: &mut DrawList,
+    theme: &Theme,
+    best: &SongBest,
+    (left, mid_y): (f32, f32),
+    size: f32,
+    gap: f32,
+) {
+    let metal = match best.difficulty {
+        Difficulty::Easy => theme.stars.easy,
+        Difficulty::Medium => theme.stars.medium,
+        Difficulty::Hard => theme.stars.hard,
+    };
+    for k in 0..5 {
+        let fill = (f64::from(best.score) / POINTS_PER_STAR - f64::from(k)).clamp(0.0, 1.0) as f32;
+        let cx = left + size / 2.0 + k as f32 * (size + gap);
+        list.star(
+            (cx, mid_y),
+            size,
+            fill,
+            metal,
+            theme.stars.empty,
+            (0.0, Rgba::TRANSPARENT),
+        );
+    }
+}
+
+fn difficulty_name(difficulty: Difficulty) -> &'static str {
+    match difficulty {
+        Difficulty::Easy => strings::DIFFICULTY_EASY,
+        Difficulty::Medium => strings::DIFFICULTY_MEDIUM,
+        Difficulty::Hard => strings::DIFFICULTY_HARD,
     }
 }
 
@@ -1313,7 +1436,6 @@ fn draw_keyboard_icon(list: &mut DrawList, rect: Rect, size: f32, line: f32, ink
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::thumbs::Thumbs;
 
     fn song(title: &str, artist: &str, duet: bool) -> LibrarySong {
         LibrarySong {
@@ -1339,11 +1461,7 @@ mod tests {
 
     /// Eleven songs: seven fit a row at the design size.
     fn screen() -> SongsScreen {
-        let mut s = SongsScreen::new(
-            Theme::clean(),
-            Covers::new(Thumbs::new(None)),
-            String::new(),
-        );
+        let mut s = SongsScreen::new(Theme::clean(), String::new());
         let titles = [
             "Africa",
             "All Star",

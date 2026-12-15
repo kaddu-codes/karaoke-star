@@ -1,6 +1,9 @@
 //! The database: SQLite in `~/.local/share/karaoke-star/`. SPEC section 10.
 //! Migrations count up with `PRAGMA user_version`. For now it holds the
-//! song cache; profiles and scores come in milestone 9.
+//! song cache, profiles, their performances and the last line-up.
+//!
+//! Two threads open it: the library thread (songs) and the store writer
+//! (everything else). WAL lets them work side by side.
 
 use std::path::{Path, PathBuf};
 
@@ -8,6 +11,8 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, params};
 
 use crate::library::LibrarySong;
+use crate::scoring::{Difficulty, Outcome};
+use crate::store::records::{Performance, Profile, Records, Seat};
 
 /// Each step brings the database from the version before it to its own
 /// number. Never change a step once released: add a new one.
@@ -33,6 +38,35 @@ const MIGRATIONS: &[&str] = &[
         file_mtime INTEGER NOT NULL
     );
     CREATE INDEX songs_hash ON songs(hash);",
+    // 2: profiles, performances, the last line-up.
+    "CREATE TABLE profiles (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        avatar TEXT NOT NULL,
+        difficulty INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+    );
+    CREATE TABLE performances (
+        id INTEGER PRIMARY KEY,
+        profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+        song_hash TEXT NOT NULL,
+        score INTEGER NOT NULL,
+        difficulty INTEGER NOT NULL,
+        voice INTEGER NOT NULL,
+        players INTEGER NOT NULL,
+        notes_hit INTEGER NOT NULL,
+        notes_total INTEGER NOT NULL,
+        golden_hit INTEGER NOT NULL,
+        golden_total INTEGER NOT NULL,
+        lines_perfect INTEGER NOT NULL,
+        lines_total INTEGER NOT NULL,
+        sung_at INTEGER NOT NULL
+    );
+    CREATE INDEX performances_song ON performances(song_hash);
+    CREATE TABLE lineup (
+        slot INTEGER PRIMARY KEY,
+        seat TEXT NOT NULL
+    );",
 ];
 
 pub struct Database {
@@ -56,6 +90,11 @@ impl Database {
     }
 
     fn with(mut connection: Connection) -> Result<Database> {
+        connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        // WAL for two threads; NORMAL is safe with WAL and much faster.
+        connection.pragma_update(None, "journal_mode", "WAL")?;
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
+        connection.pragma_update(None, "foreign_keys", true)?;
         migrate(&mut connection)?;
         Ok(Database { connection })
     }
@@ -127,22 +166,179 @@ impl Database {
     }
 }
 
+/// Brings the database up to date. In one exclusive transaction, so a
+/// second thread opening it at the same moment waits and then finds it
+/// done.
 fn migrate(connection: &mut Connection) -> Result<()> {
+    let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Exclusive)?;
     let version: usize =
-        connection.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? as usize;
+        tx.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? as usize;
     if version > MIGRATIONS.len() {
         anyhow::bail!(
             "the database is from a newer version of the app ({version}); not touching it"
         );
     }
     for (number, step) in MIGRATIONS.iter().enumerate().skip(version) {
-        let tx = connection.transaction()?;
         tx.execute_batch(step)
             .with_context(|| format!("database migration {} failed", number + 1))?;
-        tx.pragma_update(None, "user_version", (number + 1) as i64)?;
-        tx.commit()?;
     }
+    tx.pragma_update(None, "user_version", MIGRATIONS.len() as i64)?;
+    tx.commit()?;
     Ok(())
+}
+
+fn difficulty_code(d: Difficulty) -> i64 {
+    match d {
+        Difficulty::Easy => 0,
+        Difficulty::Medium => 1,
+        Difficulty::Hard => 2,
+    }
+}
+
+fn difficulty_of(code: i64) -> Difficulty {
+    match code {
+        0 => Difficulty::Easy,
+        2 => Difficulty::Hard,
+        _ => Difficulty::Medium,
+    }
+}
+
+/// Built-in pictures are stored as "builtin:<number>", so own files can
+/// be stored as paths later (milestone 10).
+fn avatar_code(avatar: usize) -> String {
+    format!("builtin:{avatar}")
+}
+
+fn avatar_of(code: &str) -> usize {
+    code.strip_prefix("builtin:")
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0)
+}
+
+fn count(n: u32) -> i64 {
+    i64::from(n)
+}
+
+fn uncount(n: i64) -> u32 {
+    n.clamp(0, i64::from(u32::MAX)) as u32
+}
+
+impl Database {
+    /// Profiles, performances and the last line-up.
+    pub fn records(&self) -> Result<Records> {
+        let mut records = Records::default();
+        let mut statement = self
+            .connection
+            .prepare("SELECT id, name, avatar, difficulty FROM profiles ORDER BY id")?;
+        let rows = statement.query_map([], |row| {
+            Ok(Profile {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                avatar: avatar_of(&row.get::<_, String>(2)?),
+                difficulty: difficulty_of(row.get(3)?),
+            })
+        })?;
+        records.profiles = rows.collect::<rusqlite::Result<_>>()?;
+
+        let mut statement = self.connection.prepare(
+            "SELECT profile_id, song_hash, score, difficulty, voice, players, notes_hit,
+                    notes_total, golden_hit, golden_total, lines_perfect, lines_total, sung_at
+             FROM performances ORDER BY sung_at, id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok(Performance {
+                profile_id: row.get(0)?,
+                song_hash: row.get(1)?,
+                score: uncount(row.get(2)?),
+                difficulty: difficulty_of(row.get(3)?),
+                voice: row.get::<_, i64>(4)?.max(0) as usize,
+                players: row.get::<_, i64>(5)?.max(0) as usize,
+                outcome: Outcome {
+                    total: uncount(row.get(2)?),
+                    notes_hit: uncount(row.get(6)?),
+                    notes_total: uncount(row.get(7)?),
+                    golden_hit: uncount(row.get(8)?),
+                    golden_total: uncount(row.get(9)?),
+                    lines_perfect: uncount(row.get(10)?),
+                    lines_total: uncount(row.get(11)?),
+                    ..Outcome::default()
+                },
+                sung_at: row.get(12)?,
+            })
+        })?;
+        records.performances = rows.collect::<rusqlite::Result<_>>()?;
+
+        let mut statement = self.connection.prepare("SELECT slot, seat FROM lineup")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        for row in rows {
+            let (slot, seat) = row?;
+            if let Some(place) = records.lineup.get_mut(slot.max(0) as usize) {
+                *place = Seat::from_code(&seat);
+            }
+        }
+        Ok(records)
+    }
+
+    /// Adds a profile, or changes it if its id is there already.
+    pub fn save_profile(&self, profile: &Profile, now: i64) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO profiles (id, name, avatar, difficulty, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name, avatar = excluded.avatar, difficulty = excluded.difficulty",
+            params![
+                profile.id,
+                profile.name,
+                avatar_code(profile.avatar),
+                difficulty_code(profile.difficulty),
+                now
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn add_performance(&self, p: &Performance) -> Result<()> {
+        let o = &p.outcome;
+        self.connection.execute(
+            "INSERT INTO performances (profile_id, song_hash, score, difficulty, voice, players,
+                notes_hit, notes_total, golden_hit, golden_total, lines_perfect, lines_total,
+                sung_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+            params![
+                p.profile_id,
+                p.song_hash,
+                count(p.score),
+                difficulty_code(p.difficulty),
+                p.voice as i64,
+                p.players as i64,
+                count(o.notes_hit),
+                count(o.notes_total),
+                count(o.golden_hit),
+                count(o.golden_total),
+                count(o.lines_perfect),
+                count(o.lines_total),
+                p.sung_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_lineup(&mut self, lineup: &[Option<Seat>; 4]) -> Result<()> {
+        let tx = self.connection.transaction()?;
+        tx.execute("DELETE FROM lineup", [])?;
+        for (slot, seat) in lineup.iter().enumerate() {
+            if let Some(seat) = seat {
+                tx.execute(
+                    "INSERT INTO lineup (slot, seat) VALUES (?1, ?2)",
+                    params![slot as i64, seat.code()],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -182,6 +378,48 @@ mod tests {
         assert_eq!(db.songs().expect("reads"), first);
         db.save_songs(&first[..1]).expect("saves");
         assert_eq!(db.songs().expect("reads").len(), 1);
+    }
+
+    #[test]
+    fn records_round_trip() {
+        let mut db = Database::in_memory().expect("opens");
+        let mut records = Records::default();
+        let mika = records.new_profile("Mika", 8);
+        db.save_profile(&mika, 1).expect("saves");
+        let mut harder = mika.clone();
+        harder.difficulty = Difficulty::Hard;
+        db.save_profile(&harder, 2).expect("changes");
+        let performance = Performance {
+            profile_id: mika.id,
+            song_hash: "abc".to_owned(),
+            score: 8460,
+            difficulty: Difficulty::Hard,
+            voice: 1,
+            players: 2,
+            outcome: Outcome {
+                total: 8460,
+                notes_hit: 40,
+                notes_total: 50,
+                golden_hit: 3,
+                golden_total: 4,
+                lines_perfect: 5,
+                lines_total: 9,
+                ..Outcome::default()
+            },
+            sung_at: 1_800_000_000,
+        };
+        db.add_performance(&performance).expect("adds");
+        let lineup = [
+            Some(Seat::Profile(mika.id)),
+            Some(Seat::Guest),
+            None,
+            Some(Seat::Out),
+        ];
+        db.save_lineup(&lineup).expect("saves");
+        records.profiles.push(harder);
+        records.performances.push(performance);
+        records.lineup = lineup;
+        assert_eq!(db.records().expect("reads"), records);
     }
 
     #[test]

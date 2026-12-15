@@ -3,22 +3,21 @@
 //! 8: only visible covers are in GPU memory).
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
 
 use crate::gpu::draw::{COVER_SLOTS, CoverUpload};
-use crate::library::thumbs::Thumbs;
+use crate::library::thumbs::{Picture, Thumbs};
 
 pub struct Covers {
     thumbs: Thumbs,
     /// Which cover each slot holds and the frame it was last drawn in.
-    slots: Vec<Option<(PathBuf, u64)>>,
+    slots: Vec<Option<(Picture, u64)>>,
     frame: u64,
     /// Asked for and not back yet.
-    asked: HashSet<PathBuf>,
+    asked: HashSet<Picture>,
     /// Back from the thumbnail thread, waiting for a slot.
-    ready: HashMap<PathBuf, Vec<u8>>,
+    ready: HashMap<Picture, Vec<u8>>,
     /// Covers that can't be read: placeholders from now on.
-    broken: HashSet<PathBuf>,
+    broken: HashSet<Picture>,
 }
 
 impl Covers {
@@ -37,13 +36,13 @@ impl Covers {
     pub fn begin_frame(&mut self) {
         self.frame += 1;
         for thumb in self.thumbs.finished() {
-            self.asked.remove(&thumb.cover);
+            self.asked.remove(&thumb.picture);
             match thumb.pixels {
                 Some(pixels) => {
-                    self.ready.insert(thumb.cover, pixels);
+                    self.ready.insert(thumb.picture, pixels);
                 }
                 None => {
-                    self.broken.insert(thumb.cover);
+                    self.broken.insert(thumb.picture);
                 }
             }
         }
@@ -57,7 +56,7 @@ impl Covers {
 
     /// The slot holding `cover` for drawing this frame, if it is there yet.
     /// Asks for it otherwise, and adds an upload once it has arrived.
-    pub fn slot(&mut self, cover: &Path, uploads: &mut Vec<CoverUpload>) -> Option<usize> {
+    pub fn slot(&mut self, cover: &Picture, uploads: &mut Vec<CoverUpload>) -> Option<usize> {
         if let Some(i) = self
             .slots
             .iter()
@@ -79,14 +78,14 @@ impl Covers {
                 .collect();
             let Some(slot) = free_slot(&used, self.frame) else {
                 // Every slot is on screen this frame: try again next frame.
-                self.ready.insert(cover.to_path_buf(), pixels);
+                self.ready.insert(cover.clone(), pixels);
                 return None;
             };
-            self.slots[slot] = Some((cover.to_path_buf(), self.frame));
+            self.slots[slot] = Some((cover.clone(), self.frame));
             uploads.push(CoverUpload { slot, pixels });
             return Some(slot);
         }
-        if self.asked.insert(cover.to_path_buf()) {
+        if self.asked.insert(cover.clone()) {
             self.thumbs.request(cover);
         }
         None

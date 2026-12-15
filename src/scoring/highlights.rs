@@ -1,8 +1,8 @@
 //! One highlight per player for the results screen. SPEC section 7: the
 //! best that applies, and not given to two players.
 //!
-//! "Most improved" needs earlier scores, which come with profiles
-//! (milestone 9).
+//! "Most improved" compares with the player's last time on the song: the
+//! caller adds it with `most_improved`.
 
 use super::{NOTE_HIT, PERFECT_LINE, Score, Sheet};
 
@@ -25,7 +25,12 @@ pub enum Highlight {
     /// The longest well-held note, in seconds.
     LongNote(f64),
     StrongFinish,
+    /// Points more than last time.
+    MostImproved(u32),
 }
+
+/// Improving by less than this is no highlight.
+pub const MIN_IMPROVEMENT: u32 = 500;
 
 impl Highlight {
     /// Its place in the order of preference.
@@ -36,6 +41,7 @@ impl Highlight {
             Highlight::BestLine(_) => 2,
             Highlight::LongNote(_) => 3,
             Highlight::StrongFinish => 4,
+            Highlight::MostImproved(_) => 5,
         }
     }
 }
@@ -105,6 +111,23 @@ pub fn earned(sheet: &Sheet, score: &Score) -> Vec<Highlight> {
     out
 }
 
+/// Adds "most improved" for the one player who improved most on their
+/// last time, by at least `MIN_IMPROVEMENT`. `improved[i]`: player `i`'s
+/// points up on last time, if they sang the song before.
+pub fn most_improved(earned: &mut [Vec<Highlight>], improved: &[Option<u32>]) {
+    let best = improved
+        .iter()
+        .enumerate()
+        .filter_map(|(i, up)| up.map(|up| (i, up)))
+        .filter(|&(_, up)| up >= MIN_IMPROVEMENT)
+        .max_by_key(|&(i, up)| (up, std::cmp::Reverse(i)));
+    if let Some((i, up)) = best
+        && let Some(list) = earned.get_mut(i)
+    {
+        list.push(Highlight::MostImproved(up));
+    }
+}
+
 /// One highlight each. Players choose in order of their scores, best
 /// first, each taking the best one they earned that nobody took yet.
 pub fn assign(earned: &[Vec<Highlight>], scores: &[u32]) -> Vec<Option<Highlight>> {
@@ -124,6 +147,24 @@ pub fn assign(earned: &[Vec<Highlight>], scores: &[u32]) -> Vec<Option<Highlight
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn most_improved_goes_to_one_player() {
+        let mut earned = vec![vec![], vec![Highlight::AllGolden], vec![]];
+        most_improved(&mut earned, &[Some(600), Some(900), Some(100)]);
+        assert_eq!(
+            earned[1],
+            [Highlight::AllGolden, Highlight::MostImproved(900)]
+        );
+        assert!(earned[0].is_empty() && earned[2].is_empty());
+        // The best scorer takes "all golden", so the other one gets nothing
+        // and player 1 gets "most improved".
+        let picked = assign(&earned, &[5000, 4000, 1000]);
+        assert_eq!(picked[1], Some(Highlight::AllGolden));
+        let mut small = vec![vec![]];
+        most_improved(&mut small, &[Some(MIN_IMPROVEMENT - 1)]);
+        assert!(small[0].is_empty());
+    }
     use crate::scoring::{Difficulty, STEP_S};
     use crate::song;
 

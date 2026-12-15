@@ -1,6 +1,8 @@
 //! Screens. SPEC section 3: each has `update(actions, dt)` and `draw()`.
 //! Milestone 3 has the first one; the stack of screens comes with the menus.
 
+pub mod covers;
+pub mod players;
 pub mod results;
 pub mod sing;
 pub mod songs;

@@ -3,6 +3,7 @@
 
 use crate::library::LibrarySong;
 use crate::search::{self, Group as MatchGroup, Searchable, Section, SortKey};
+use crate::store::records::SongBest;
 use crate::strings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,7 +11,7 @@ pub enum Filter {
     All,
     Duets,
     Video,
-    /// Not sung yet. Until scores are saved (milestone 9), every song.
+    /// Not sung yet by any profile.
     Fresh,
 }
 
@@ -26,11 +27,12 @@ impl Filter {
         }
     }
 
-    fn passes(self, song: &LibrarySong) -> bool {
+    fn passes(self, entry: &Entry) -> bool {
         match self {
-            Filter::All | Filter::Fresh => true,
-            Filter::Duets => song.duet,
-            Filter::Video => song.has_video,
+            Filter::All => true,
+            Filter::Fresh => entry.best.is_none(),
+            Filter::Duets => entry.song.duet,
+            Filter::Video => entry.song.has_video,
         }
     }
 }
@@ -40,6 +42,8 @@ pub struct Entry {
     pub song: LibrarySong,
     pub search: Searchable,
     pub key: SortKey,
+    /// The best anyone sang it, if anyone did.
+    pub best: Option<SongBest>,
 }
 
 impl Entry {
@@ -47,6 +51,7 @@ impl Entry {
         Entry {
             search: song.searchable(),
             key: song.sort_key(),
+            best: None,
             song,
         }
     }
@@ -102,7 +107,7 @@ pub fn groups(entries: &[Entry], filter: Filter, query: &str) -> Vec<Group> {
             }),
         };
     for (i, entry) in entries.iter().enumerate() {
-        if !filter.passes(&entry.song) {
+        if !filter.passes(entry) {
             continue;
         }
         if words.is_empty() {
@@ -125,7 +130,7 @@ pub fn finds_any(entries: &[Entry], filter: Filter, query: &str) -> bool {
     let words = search::words(query);
     entries
         .iter()
-        .any(|e| filter.passes(&e.song) && search::matches(&words, &e.search).is_some())
+        .any(|e| filter.passes(e) && search::matches(&words, &e.search).is_some())
 }
 
 /// The grid's measurements for a width (design units).

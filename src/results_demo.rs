@@ -11,9 +11,11 @@ use crate::app;
 use crate::gpu::draw::DrawList;
 use crate::gpu::text::Text;
 use crate::input::Input;
+use crate::library::thumbs::{Picture, Thumbs};
 use crate::scoring::highlights::Highlight;
 use crate::scoring::{Difficulty, Outcome};
-use crate::screens::results::{ResultsNext, ResultsScreen};
+use crate::screens::covers::Covers;
+use crate::screens::results::{PlayerInfo, ResultsInfo, ResultsNext, ResultsScreen};
 use crate::screens::sing::{PlayerResult, Results};
 use crate::theme::{Rgba, Theme};
 
@@ -55,7 +57,9 @@ pub fn sample(players: usize) -> Results {
             let total_f = f64::from(total);
             PlayerResult {
                 slot,
+                voice: 0,
                 difficulty,
+                earned: highlight.into_iter().collect(),
                 highlight,
                 outcome: Outcome {
                     total,
@@ -78,6 +82,26 @@ pub fn sample(players: usize) -> Results {
     }
 }
 
+/// Made-up singers: the first sets a personal best and the song record.
+fn info(players: usize) -> ResultsInfo {
+    let names = ["Mika", "Jo", "Lena", ""];
+    ResultsInfo {
+        players: (0..players.clamp(1, 4))
+            .map(|i| PlayerInfo {
+                name: names[i].to_owned(),
+                picture: Some(if i == 3 {
+                    Picture::Guest
+                } else {
+                    Picture::Avatar(i)
+                }),
+                personal_best: i == 0,
+            })
+            .collect(),
+        song_record: true,
+        can_change_players: true,
+    }
+}
+
 pub fn run(players: usize) -> Result<()> {
     let theme = Theme::clean();
     let family = theme.font.clone();
@@ -91,7 +115,8 @@ pub fn run(players: usize) -> Result<()> {
     let mut text = fonts
         .join()
         .map_err(|_| anyhow!("the font loader stopped unexpectedly"))?;
-    let mut screen = ResultsScreen::new(theme, sample(players), &mut text);
+    let mut covers = Covers::new(Thumbs::new(None));
+    let mut screen = ResultsScreen::new(theme, sample(players), info(players), &mut text);
     let mut last_frame = Instant::now();
     loop {
         let mut actions = Vec::new();
@@ -107,16 +132,18 @@ pub fn run(players: usize) -> Result<()> {
         last_frame = now;
         match screen.update(&actions, dt) {
             ResultsNext::Stay => {}
-            ResultsNext::NextSong => return Ok(()),
+            ResultsNext::NextSong | ResultsNext::ChangePlayers => return Ok(()),
             // Again from the start, to watch the count once more.
             ResultsNext::SingAgain => {
-                screen = ResultsScreen::new(Theme::clean(), sample(players), &mut text);
+                screen =
+                    ResultsScreen::new(Theme::clean(), sample(players), info(players), &mut text);
             }
         }
         let (width, height) = app.window.size_in_pixels();
         let mut list = DrawList::new(width, height, Rgba::TRANSPARENT);
         text.begin_frame();
-        screen.draw(&mut list, &mut text);
+        covers.begin_frame();
+        screen.draw(&mut list, &mut text, &mut covers);
         app.gpu.render(&app.window, &list, text.take_uploads())?;
     }
 }

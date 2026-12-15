@@ -106,6 +106,101 @@ pub struct Theme {
     pub results: Results,
     pub widgets: Widgets,
     pub songs: Songs,
+    pub lineup: Lineup,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+/// The players screen, design `04`, and its name dialog.
+pub struct Lineup {
+    /// Left and right margin.
+    pub padding: f32,
+    pub title_top: f32,
+    pub title_size: f32,
+    pub title_weight: u16,
+    /// The song at the top right.
+    pub song_size: f32,
+    pub song_weight: u16,
+    pub song_sub_size: f32,
+    pub song_cover: f32,
+    pub song_cover_radius: f32,
+    pub header_gap: f32,
+    pub cards_top: f32,
+    pub card_gap: f32,
+    pub card_height: f32,
+    pub head_height: f32,
+    pub head_size: f32,
+    pub head_weight: u16,
+    pub head_icon: f32,
+    pub head_gap: f32,
+    pub head_padding: f32,
+    pub mic_size: f32,
+    pub mic_weight: u16,
+    /// From the card's head.
+    pub avatar_top: f32,
+    pub avatar_size: f32,
+    pub avatar_ring: f32,
+    pub avatar_radius: f32,
+    /// The picture of a mic sitting out.
+    pub out_opacity: f32,
+    pub arrow_size: f32,
+    pub arrow_radius: f32,
+    pub arrow_line: f32,
+    /// Arrows and rows.
+    pub fill: Rgba,
+    pub name_top: f32,
+    pub name_size: f32,
+    pub name_weight: u16,
+    /// "Best here" under the name.
+    pub note_size: f32,
+    pub note_weight: u16,
+    pub rows_top: f32,
+    pub row_height: f32,
+    pub row_gap: f32,
+    pub row_padding: f32,
+    pub row_size: f32,
+    pub row_weight: u16,
+    pub row_value_weight: u16,
+    /// The mic's level bar.
+    pub level_top: f32,
+    pub level_height: f32,
+    pub level_track: Rgba,
+    /// An empty slot's dashed outline.
+    pub empty_border: Rgba,
+    pub empty_line: f32,
+    pub empty_dash: f32,
+    pub empty_icon: f32,
+    pub empty_tag_size: f32,
+    pub empty_size: f32,
+    pub empty_gap: f32,
+    pub footer_height: f32,
+    /// The buttons, from the footer's top.
+    pub footer_top: f32,
+    pub button_height: f32,
+    pub back_size: f32,
+    pub back_weight: u16,
+    pub back_padding: f32,
+    pub start_size: f32,
+    pub start_weight: u16,
+    pub start_padding: f32,
+    pub count_size: f32,
+    pub count_weight: u16,
+    /// The hint row's middle, from the bottom.
+    pub hints_mid: f32,
+    /// Over the screen behind the name dialog.
+    pub dim: Rgba,
+    pub dialog_width: f32,
+    pub dialog_padding: f32,
+    pub dialog_title_size: f32,
+    pub dialog_help_size: f32,
+    pub field_height: f32,
+    pub field_size: f32,
+    pub field_gap: f32,
+    pub caret_width: f32,
+    /// Keys per row in the name dialog.
+    pub keyboard_columns: u32,
+    /// "That name is taken".
+    pub problem: Rgba,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -526,6 +621,12 @@ pub struct Songs {
     pub empty_size: f32,
     /// How fast the grid catches up with the selection, per second.
     pub scroll_speed: f32,
+    /// The best result's stars under a cover's artist, and in the footer.
+    pub item_stars_height: f32,
+    pub item_star_size: f32,
+    pub item_star_gap: f32,
+    pub footer_star_size: f32,
+    pub footer_star_gap: f32,
     /// The search and keyboard icons.
     pub icon_size: f32,
     pub icon_line: f32,
