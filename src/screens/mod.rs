@@ -4,6 +4,7 @@
 pub mod covers;
 pub mod players;
 pub mod results;
+pub mod settings;
 pub mod sing;
 pub mod songs;
 pub mod sparkles;

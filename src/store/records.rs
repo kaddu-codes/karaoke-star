@@ -14,7 +14,7 @@ pub struct Profile {
     pub id: ProfileId,
     pub name: String,
     /// A built-in picture's number (`avatars::AVATARS`). Own pictures come
-    /// with the settings screen (milestone 10).
+    /// with the settings screen (milestone 10b).
     pub avatar: usize,
     pub difficulty: Difficulty,
 }
@@ -68,6 +68,8 @@ pub struct Records {
     pub performances: Vec<Performance>,
     /// The last line-up, by slot.
     pub lineup: [Option<Seat>; 4],
+    /// Lyric timing by song hash, in ms; songs without one are left out.
+    pub lyric_offsets: HashMap<String, i32>,
 }
 
 /// The best performance on a song by anyone: for the song list.

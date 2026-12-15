@@ -34,8 +34,8 @@ pub enum Action {
     Down,
     Left,
     Right,
-    /// Video, picture or plain background. Keyboard only until the pause
-    /// menu (milestone 10) offers it to controllers.
+    /// Video, picture or plain background. On the keyboard (V); controllers
+    /// change it in the pause menu.
     Background,
     /// Backspace: deletes a letter of a search. Keyboard only; on a
     /// controller, B deletes while the on-screen keyboard has focus.
@@ -109,7 +109,9 @@ pub struct Input {
     echoes: Echoes,
     start: Instant,
     last: Device,
-    /// Settings (milestone 10 stores them).
+    /// The controller used last was unplugged: its name, until taken.
+    lost: Option<String>,
+    /// The "Controller symbols" and "Swap A and B" settings.
     pub symbols: SymbolSetting,
     pub swap_confirm: bool,
 }
@@ -130,6 +132,7 @@ impl Input {
             echoes: Echoes::default(),
             start: Instant::now(),
             last: Device::Keyboard,
+            lost: None,
             symbols: SymbolSetting::Auto,
             swap_confirm: false,
         }
@@ -140,6 +143,12 @@ impl Input {
     }
 
     /// Call for every event. Returns the press it makes, if any.
+    /// The controller used last was unplugged since the last call: its
+    /// name. The singing screen pauses for it (SPEC section 8).
+    pub fn take_lost(&mut self) -> Option<String> {
+        self.lost.take()
+    }
+
     pub fn handle(&mut self, event: &Event) -> Option<Press> {
         let now = self.now_s();
         match *event {
@@ -149,7 +158,20 @@ impl Input {
             }
             Event::GamepadRemoved { which, .. } => {
                 let id = which.raw();
+                let name = self
+                    .pads
+                    .iter()
+                    .find(|p| p.id == id)
+                    .map(|p| p.name.clone());
                 self.pads.retain(|p| p.id != id);
+                // Pads are told apart by name in `Device`: it was the one
+                // used last if no other with its name is left.
+                if let (Some(name), Device::Pad { name: last, .. }) = (name, &self.last)
+                    && *last == name
+                    && !self.pads.iter().any(|p| p.name == name)
+                {
+                    self.lost = Some(name);
+                }
                 // Rule 5: whatever it held stops; nothing else happens.
                 self.repeat.stop();
                 info!("controller disconnected");

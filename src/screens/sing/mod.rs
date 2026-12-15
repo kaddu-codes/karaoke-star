@@ -14,25 +14,30 @@
 //! moment it was sung, which `mic_clock::song_time_of` turns into song time.
 
 pub mod background;
+pub mod pause;
 pub mod singers;
 pub mod view;
 
-use crate::audio::Playback;
 use crate::audio::mic::{Heard, Mic};
 use crate::audio::mic_clock::song_time_of;
+use crate::audio::{Playback, Role};
 use crate::gpu::backdrop::Backdrop;
 use crate::gpu::draw::{DrawList, MarkerShape, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
-use crate::input::Action;
+use crate::input::glyphs::Symbols;
+use crate::input::{Action, Press};
 use crate::scoring::highlights::{self, Highlight};
 use crate::scoring::{Difficulty, Outcome, Score, Sheet};
 use crate::screens::sparkles::Sparkles;
 use crate::song::lyrics::{self, Phrase};
 use crate::song::timing::{last_note_end_s, video_time};
 use crate::song::{NoteKind, Song};
+use crate::store::settings::{SparkleLevel, volume};
 use crate::strings;
 use crate::theme::{Rgba, Sparkles as SparkleTheme, Theme};
+use crate::ui::text_cache::TextCache;
 use background::{Background, BackgroundFiles, Mode};
+use pause::{Choice, MenuOptions, Outcome as MenuOutcome, PauseMenu, Values};
 use singers::{Sung, SungBlock, lanes};
 
 /// Someone about to sing: from the players screen, or the `sing` command.
@@ -50,14 +55,12 @@ use view::{PitchView, ScrollSpeed, TimedVoice, note_area_visibility};
 /// SPEC section 5, "Resume after pause": go back this far, then count down.
 const RESUME_REWIND_S: f64 = 3.0;
 const COUNTDOWN_S: f64 = 3.0;
-/// Testing aid until the pause menu exists: Left and Right seek this far.
-const SEEK_STEP_S: f64 = 5.0;
 /// SPEC section 8: the "now" line is at 25% of the width.
 const NOW_LINE_AT: f32 = 0.25;
 /// How long a notice (a missing codec, a background change) stays up.
 const NOTICE_S: f64 = 5.0;
 /// SPEC section 6: the mic delay, until settings can change it
-/// (milestone 10).
+/// (milestone 10b).
 const MIC_DELAY_S: f64 = 0.120;
 /// The position moved this much more or less than the time that passed:
 /// a seek or rewind, so the trails start over.
@@ -89,6 +92,50 @@ pub enum Next {
     Quit,
     /// The song is over: show the results.
     Results,
+    /// From the pause menu: the same singers from the start.
+    Restart,
+    /// From the pause menu: back to the players screen.
+    ChangePlayers,
+}
+
+/// What the settings decide for a song (SPEC section 8). The pause menu
+/// changes some of them mid-song; `SingScreen::take_changes` hands them
+/// back to be saved.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SingSettings {
+    pub background: Mode,
+    /// Percent.
+    pub dimming: u8,
+    pub sparkles: SparkleLevel,
+    pub large: bool,
+    pub syllables: bool,
+    pub scoring: bool,
+    pub speed: ScrollSpeed,
+    /// Percent.
+    pub music: u8,
+    pub original_singer: u8,
+    /// This song's lyric timing: positive shows notes and lyrics later.
+    pub lyric_offset_ms: i32,
+    /// The pause menu offers "Change players" (not for `sing`).
+    pub can_change_players: bool,
+}
+
+impl Default for SingSettings {
+    fn default() -> Self {
+        SingSettings {
+            background: Mode::Video,
+            dimming: 50,
+            sparkles: SparkleLevel::Full,
+            large: false,
+            syllables: false,
+            scoring: true,
+            speed: ScrollSpeed::Normal,
+            music: 100,
+            original_singer: 100,
+            lyric_offset_ms: 0,
+            can_change_players: false,
+        }
+    }
 }
 
 /// One singer's performance, for the results screen.
@@ -199,12 +246,21 @@ pub struct SingScreen {
     /// Difficulty by slot, for singers who join later too.
     difficulties: [Difficulty; 4],
     sparkles: Sparkles,
+    /// The menu's values when it opened: changed ones are saved.
+    values_when_paused: Values,
     /// Golden notes already given their burst, per singer slot.
     burst: [Option<usize>; 4],
     start_s: f64,
-    speed: ScrollSpeed,
+    settings: SingSettings,
+    /// The pause menu changed something not yet handed back.
+    changed: bool,
+    menu: Option<PauseMenu>,
+    /// The song has a `#VOCALS` track.
+    has_vocals: bool,
     state: State,
     position_s: f64,
+    /// Syllables above the note bars.
+    syllables: TextCache,
     background: Background,
     /// This frame's video frame or picture, chosen in `update`.
     backdrop: Option<Backdrop>,
@@ -232,10 +288,19 @@ impl SingScreen {
         song: Song,
         playback: Playback,
         files: BackgroundFiles,
-        setups: Vec<SingerSetup>,
-        difficulties: [Difficulty; 4],
+        // Who sings, and the difficulty by slot for those who join later.
+        (setups, difficulties): (Vec<SingerSetup>, [Difficulty; 4]),
+        settings: SingSettings,
         text: &mut Text,
     ) -> SingScreen {
+        let theme = if settings.large {
+            theme.with_large_text()
+        } else {
+            theme
+        };
+        playback.set_volume(Role::Music, volume(settings.music));
+        playback.set_volume(Role::Vocals, volume(settings.original_singer));
+        let has_vocals = playback.has_vocals();
         let sing = &theme.sing;
         let start_s = song.start_s.unwrap_or(0.0);
         let mut sheets: Vec<Sheet> = song.voices.iter().map(|v| Sheet::new(&song, v)).collect();
@@ -278,15 +343,16 @@ impl SingScreen {
             text.layout("3", big),
         ];
 
-        // Settings (milestone 10) will choose the mode; Video falls back by
-        // itself when there is none.
+        // Video falls back by itself when the song has none.
         let background = Background::new(
             files,
-            Mode::Video,
+            settings.background,
             sing.cover_blur,
             video_time(&song, start_s),
         );
 
+        let mut sparkles = Sparkles::default();
+        sparkles.set_level(settings.sparkles);
         SingScreen {
             background,
             backdrop: None,
@@ -294,7 +360,14 @@ impl SingScreen {
             singers,
             sheets,
             difficulties,
-            sparkles: Sparkles::default(),
+            sparkles,
+            values_when_paused: Values {
+                background: settings.background,
+                dimming: settings.dimming,
+                sparkles: settings.sparkles,
+                original_singer: settings.original_singer,
+                lyric_offset_ms: settings.lyric_offset_ms,
+            },
             burst: [None; 4],
             blocks: Vec::new(),
             heard: Vec::new(),
@@ -302,9 +375,13 @@ impl SingScreen {
             phrases: lyrics::phrases(&song),
             lanes,
             start_s,
-            speed: ScrollSpeed::default(),
+            settings,
+            changed: false,
+            menu: None,
+            has_vocals,
             state: State::Playing,
             position_s: start_s,
+            syllables: TextCache::default(),
             title,
             paused,
             countdown,
@@ -330,11 +407,11 @@ impl SingScreen {
             || (self.state == State::Playing && !self.sparkles.is_empty())
     }
 
-    /// Handles this frame's actions. `dt` is the frame time, used only for
+    /// Handles this frame's presses. `dt` is the frame time, used only for
     /// the countdown.
-    pub fn update(&mut self, actions: &[Action], dt: f64) -> Next {
-        for &action in actions {
-            if let Some(next) = self.handle(action) {
+    pub fn update(&mut self, presses: &[Press], dt: f64) -> Next {
+        for &press in presses {
+            if let Some(next) = self.handle(press) {
                 return next;
             }
         }
@@ -383,41 +460,142 @@ impl SingScreen {
         Next::Stay
     }
 
-    fn handle(&mut self, action: Action) -> Option<Next> {
+    fn handle(&mut self, press: Press) -> Option<Next> {
         let finished = self.playback.is_finished();
-        match (self.state, action) {
+        if let Some(menu) = &mut self.menu {
+            let outcome = menu.update(press);
+            let values = menu.values();
+            return match outcome {
+                MenuOutcome::Stay => None,
+                MenuOutcome::Changed => {
+                    self.apply(values);
+                    None
+                }
+                MenuOutcome::Chosen(choice) => {
+                    self.menu = None;
+                    self.changed |= self.values() != self.values_when_paused;
+                    match choice {
+                        Choice::Resume if finished => Some(Next::Results),
+                        Choice::Resume => {
+                            self.resume();
+                            None
+                        }
+                        Choice::Restart => Some(Next::Restart),
+                        Choice::ChangePlayers => Some(Next::ChangePlayers),
+                        Choice::Quit => Some(Next::Quit),
+                    }
+                }
+            };
+        }
+        match (self.state, press.action) {
             (_, Action::Back | Action::Confirm) if finished => return Some(Next::Results),
-            (State::Playing, Action::Pause | Action::Back) => {
-                self.playback.set_paused(true);
-                self.state = State::Paused;
+            (State::Playing, Action::Pause | Action::Back) => self.pause(None),
+            (State::Countdown(_), Action::Pause | Action::Back) => self.pause(None),
+            (_, Action::Background) => {
+                self.background
+                    .cycle(video_time(&self.song, self.position_s));
+                self.settings.background = self.background.mode();
+                self.changed = true;
             }
-            (State::Paused, Action::Pause | Action::Confirm) => {
-                let back_to = (self.position_s - RESUME_REWIND_S).max(self.start_s);
-                self.playback.seek(back_to);
-                self.jumped(self.playback.now_s());
-                self.state = State::Countdown(COUNTDOWN_S);
-            }
-            // Until the pause menu exists (milestone 10), Back while paused
-            // leaves the song.
-            (State::Paused, Action::Back) => return Some(Next::Quit),
-            (State::Countdown(_), Action::Pause | Action::Back) => {
-                self.state = State::Paused;
-            }
-            (_, Action::Left) => {
-                self.playback
-                    .seek((self.position_s - SEEK_STEP_S).max(self.start_s));
-                self.jumped(self.playback.now_s());
-            }
-            (_, Action::Right) => {
-                self.playback.seek(self.position_s + SEEK_STEP_S);
-                self.jumped(self.playback.now_s());
-            }
-            (_, Action::Background) => self
-                .background
-                .cycle(video_time(&self.song, self.position_s)),
             _ => {}
         }
         None
+    }
+
+    /// Stops the song and opens the menu. `lost`: what was unplugged.
+    pub fn pause(&mut self, lost: Option<String>) {
+        if let Some(menu) = &mut self.menu {
+            if let Some(lost) = lost {
+                menu.set_lost(lost);
+            }
+            return;
+        }
+        if self.playback.is_finished() {
+            return;
+        }
+        self.playback.set_paused(true);
+        self.state = State::Paused;
+        let end_s = self.end_s();
+        let options = MenuOptions {
+            can_change_players: self.settings.can_change_players,
+            has_vocals: self.has_vocals,
+            scoring: self.settings.scoring,
+            lost,
+        };
+        self.values_when_paused = self.values();
+        self.menu = Some(PauseMenu::new(
+            self.theme.clone(),
+            self.values(),
+            &self.song.title,
+            strings::time_of(self.position_s - self.start_s, end_s - self.start_s),
+            options,
+        ));
+    }
+
+    /// SPEC section 5: go back 3 s, count down, play.
+    fn resume(&mut self) {
+        let back_to = (self.position_s - RESUME_REWIND_S).max(self.start_s);
+        self.playback.seek(back_to);
+        self.jumped(self.playback.now_s());
+        self.state = State::Countdown(COUNTDOWN_S);
+    }
+
+    /// What the pause menu shows and changes.
+    fn values(&self) -> Values {
+        Values {
+            background: self.settings.background,
+            dimming: self.settings.dimming,
+            sparkles: self.settings.sparkles,
+            original_singer: self.settings.original_singer,
+            lyric_offset_ms: self.settings.lyric_offset_ms,
+        }
+    }
+
+    /// The pause menu changed something: it takes effect at once.
+    fn apply(&mut self, values: Values) {
+        let s = &mut self.settings;
+        if values.background != s.background {
+            s.background = values.background;
+            self.background
+                .set_mode(values.background, video_time(&self.song, self.position_s));
+        }
+        if values.sparkles != s.sparkles {
+            s.sparkles = values.sparkles;
+            self.sparkles.set_level(values.sparkles);
+        }
+        if values.original_singer != s.original_singer {
+            s.original_singer = values.original_singer;
+            self.playback
+                .set_volume(Role::Vocals, volume(values.original_singer));
+        }
+        s.dimming = values.dimming;
+        if values.lyric_offset_ms != s.lyric_offset_ms {
+            s.lyric_offset_ms = values.lyric_offset_ms;
+            // What was sung belongs to the old timing.
+            self.jumped(self.playback.now_s());
+        }
+        // The backdrop of the new mode, while paused.
+        self.backdrop = self
+            .background
+            .backdrop_at(video_time(&self.song, self.position_s));
+    }
+
+    /// The settings, once the pause menu (or `V`) changed them: to save.
+    pub fn take_changes(&mut self) -> Option<SingSettings> {
+        std::mem::take(&mut self.changed).then_some(self.settings)
+    }
+
+    /// Where notes and lyrics are: the song position, moved by this song's
+    /// lyric timing. Video and sound stay on the position itself.
+    fn notes_s(&self) -> f64 {
+        self.position_s - f64::from(self.settings.lyric_offset_ms) / 1000.0
+    }
+
+    fn end_s(&self) -> f64 {
+        self.song
+            .end_s
+            .or(self.playback.duration_s())
+            .unwrap_or_else(|| last_note_end_s(&self.song))
     }
 
     /// The position jumped (seek, rewind): what was sung before belongs to
@@ -433,6 +611,8 @@ impl SingScreen {
     /// while playing: during a pause or the countdown the song doesn't move.
     fn listen(&mut self, now_s: f64) {
         let mut heard = std::mem::take(&mut self.heard);
+        let offset_s = f64::from(self.settings.lyric_offset_ms) / 1000.0;
+        let notes_s = self.notes_s();
         for (index, singer) in self.singers.iter_mut().enumerate() {
             heard.clear();
             singer.mic.take(&mut heard);
@@ -446,14 +626,14 @@ impl SingScreen {
                 if h.at_s < self.jumped_at_s {
                     continue;
                 }
-                let song_s = song_time_of(h.at_s, now_s, self.position_s, MIC_DELAY_S);
+                let song_s = song_time_of(h.at_s, now_s, self.position_s, MIC_DELAY_S) - offset_s;
                 singer.sung.add(song_s, h.midi, &lane.notes);
                 if let Some(sheet) = self.sheets.get(singer.voice) {
                     singer.score.add(sheet, song_s, h.midi);
                 }
             }
             if let Some(newest_s) = singer.sung.newest_s() {
-                let seen = self.position_s - MIC_DELAY_S - newest_s;
+                let seen = notes_s - MIC_DELAY_S - newest_s;
                 singer.lag_s = if seen > singer.lag_s {
                     seen
                 } else {
@@ -461,7 +641,7 @@ impl SingScreen {
                 }
                 .clamp(MIN_LAG_S, MAX_LAG_S);
             }
-            singer.sung.forget_before(self.position_s);
+            singer.sung.forget_before(notes_s);
         }
         self.heard = heard;
     }
@@ -502,8 +682,15 @@ impl SingScreen {
             return;
         };
         let gone = self.singers.remove(index);
-        self.show_notice(strings::mic_lost(gone.slot, &gone.mic.info.name));
+        let lost = strings::mic_lost(gone.slot, &gone.mic.info.name);
+        self.show_notice(lost.clone());
         self.rebuild_lanes(text);
+        // SPEC section 8: losing an active mic pauses, and says so.
+        if self.state == State::Playing {
+            self.pause(Some(lost));
+        } else if let Some(menu) = &mut self.menu {
+            menu.set_lost(lost);
+        }
     }
 
     fn rebuild_lanes(&mut self, text: &mut Text) {
@@ -550,13 +737,13 @@ impl SingScreen {
         });
     }
 
-    pub fn draw(&mut self, list: &mut DrawList, text: &mut Text) {
-        let t = self.position_s;
+    pub fn draw(&mut self, list: &mut DrawList, text: &mut Text, symbols: Symbols) {
+        let t = self.notes_s();
         // Behind everything: the video or picture, dimmed so the notes and
         // lyrics stay readable.
         list.backdrop = self.backdrop.clone();
         if list.backdrop.is_some() {
-            let amount = f32::from(self.theme.defaults.video_dim.min(100)) / 100.0;
+            let amount = volume(self.settings.dimming);
             list.rect(
                 0.0,
                 0.0,
@@ -595,7 +782,7 @@ impl SingScreen {
 
         // The note area.
         let now_x = list.width * NOW_LINE_AT;
-        let pps = f64::from(self.speed.pixels_per_second());
+        let pps = f64::from(self.settings.speed.pixels_per_second());
         let sparkle_theme = &theme.sparkles;
         let lane_h = lane_height(theme, self.lanes.len());
         let mut most_visible: f32 = 0.0;
@@ -614,6 +801,17 @@ impl SingScreen {
                 time_s: t,
             };
             draw_lane(list, theme, lane, &geometry, alpha);
+            if self.settings.syllables {
+                draw_syllables(
+                    list,
+                    text,
+                    theme,
+                    lane,
+                    &geometry,
+                    alpha,
+                    &mut self.syllables,
+                );
+            }
             for &index in &lane.singers {
                 let Some(singer) = self.singers.get(index) else {
                     continue;
@@ -664,6 +862,11 @@ impl SingScreen {
                 let name = &singer.name;
                 text.draw(list, name, label_x, label_y, |_| color);
                 label_x += name.width + sing.label_gap;
+                // Scoring off: names only (SPEC section 8).
+                if !self.settings.scoring {
+                    label_x += sing.label_gap * 2.0;
+                    continue;
+                }
                 if let Some((_, score)) = &singer.shown {
                     text.draw(list, score, label_x, label_y, |_| color);
                     label_x += score.width + sing.label_gap * 3.0;
@@ -696,11 +899,8 @@ impl SingScreen {
         }
 
         // Progress along the song.
-        let end_s = self
-            .song
-            .end_s
-            .or(self.playback.duration_s())
-            .unwrap_or_else(|| last_note_end_s(&self.song));
+        let end_s = self.end_s();
+        let t = self.position_s;
         let progress = if end_s > self.start_s {
             ((t - self.start_s) / (end_s - self.start_s)).clamp(0.0, 1.0) as f32
         } else {
@@ -722,7 +922,11 @@ impl SingScreen {
             &Shape::filled(sing.progress_fill),
         );
 
-        // Paused, or counting down to resume, over the middle of the notes.
+        // The menu while paused, or the count to resume over the notes.
+        if let Some(menu) = &mut self.menu {
+            menu.draw(list, text, symbols);
+            return;
+        }
         let message = match self.state {
             State::Playing => None,
             State::Paused => Some(&self.paused),
@@ -1156,6 +1360,33 @@ fn draw_lane(list: &mut DrawList, theme: &Theme, lane: &Lane, g: &LaneGeometry, 
         }
         let y = y_of(f64::from(note.pitch));
         list.rect(x, y - bar / 2.0, width, bar, &shape.faded(alpha));
+    }
+}
+
+/// "Syllables on the notes": each bar's syllable just above it.
+fn draw_syllables(
+    list: &mut DrawList,
+    text: &mut Text,
+    theme: &Theme,
+    lane: &Lane,
+    g: &LaneGeometry,
+    alpha: f32,
+    cache: &mut TextCache,
+) {
+    let d = &theme.defaults;
+    let style = TextStyle::new(d.syllable_size, d.syllable_weight);
+    for (note, syllable) in lane.notes.notes.iter().zip(&lane.notes.syllables) {
+        let x = g.x_of(note.start_s);
+        if x > list.width {
+            break;
+        }
+        if syllable.is_empty() || g.x_of(note.end_s) < 0.0 {
+            continue;
+        }
+        let block = cache.get(text, syllable, style);
+        let y =
+            lane_y(lane, g, f64::from(note.pitch)) - lane.bar / 2.0 - d.syllable_gap - block.height;
+        text.draw(list, block, x, y, |_| d.syllable.faded(alpha));
     }
 }
 

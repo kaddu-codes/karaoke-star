@@ -29,7 +29,8 @@ pub const POINTS_PER_STAR: f64 = 1800.0;
 pub const NOTE_HIT: f64 = 0.5;
 pub const PERFECT_LINE: f64 = 0.9;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Difficulty {
     Easy,
     #[default]

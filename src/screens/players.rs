@@ -9,7 +9,7 @@
 //!
 //! Y names a new singer (a profile) for the focused card, with an
 //! on-screen keyboard. Editing and deleting profiles comes with the
-//! settings screen (milestone 10).
+//! settings screen (milestone 10b).
 
 use crate::audio::mic::{Heard, Mic};
 use crate::avatars;

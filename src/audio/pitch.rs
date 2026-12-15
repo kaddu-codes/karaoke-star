@@ -37,7 +37,7 @@ const OCTAVE_ERROR_WITHIN: f32 = 1.0;
 /// Results in the median filter: SPEC says 3 to 5.
 const MEDIAN: usize = 5;
 /// Default sensitivity: quieter than this (RMS of the window) is no voice.
-/// About -40 dB below full scale. Becomes a setting in milestone 10.
+/// About -40 dB below full scale. Becomes a setting in milestone 10b.
 pub const DEFAULT_MIN_LEVEL: f32 = 0.01;
 
 /// One step's answer.

@@ -107,6 +107,62 @@ pub struct Theme {
     pub widgets: Widgets,
     pub songs: Songs,
     pub lineup: Lineup,
+    pub pause: Pause,
+}
+
+/// The pause menu over the singing screen, design `06`, and its "are you
+/// sure" dialog. Sizes in design units; colours mostly from `ui`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pause {
+    /// Over the song, under the panel.
+    pub veil: Rgba,
+    pub top: f32,
+    pub width: f32,
+    /// The buttons' column; the controls take the rest.
+    pub left_width: f32,
+    pub padding_x: f32,
+    pub padding_y: f32,
+    /// A ring around the panel and the dialog; 0 for none.
+    pub outline: f32,
+    pub outline_color: Rgba,
+    pub title_size: f32,
+    pub title_weight: u16,
+    pub sub_size: f32,
+    pub sub_weight: u16,
+    pub sub_gap: f32,
+    /// Between the song's line and the first button.
+    pub sub_after: f32,
+    /// What was lost (a controller, a mic), under the song.
+    pub lost: Rgba,
+    pub button_height: f32,
+    pub button_gap: f32,
+    pub button_inset: f32,
+    pub button_radius: f32,
+    pub button_size: f32,
+    pub button_weight: u16,
+    /// The segmented controls and the timing stepper.
+    pub control_height: f32,
+    pub label_size: f32,
+    pub label_weight: u16,
+    pub label_gap: f32,
+    pub group_gap: f32,
+    pub slider_height: f32,
+    pub stepper_width: f32,
+    pub stepper_symbol: f32,
+    pub stepper_stroke: f32,
+    pub hints_bottom: f32,
+    pub ask_top: f32,
+    pub ask_width: f32,
+    pub ask_padding: f32,
+    pub ask_title_size: f32,
+    pub ask_title_weight: u16,
+    pub ask_text_size: f32,
+    pub ask_text_gap: f32,
+    pub ask_buttons_gap: f32,
+    pub ask_button_height: f32,
+    pub ask_button_size: f32,
+    pub ask_button_weight: u16,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -369,6 +425,13 @@ pub struct Results {
 pub struct Defaults {
     pub video_dim: u8,
     pub syllables_on_notes: bool,
+    /// "Text and bars: Large" makes lyrics and note bars this much bigger.
+    pub large_scale: f32,
+    /// The syllables above note bars, and how far above.
+    pub syllable_size: f32,
+    pub syllable_weight: u16,
+    pub syllable_gap: f32,
+    pub syllable: Rgba,
 }
 
 /// The singing screen's layout. Positions are in pixels on the 1280x720
@@ -428,6 +491,13 @@ pub struct Sing {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Widgets {
+    /// The settings' live preview, right of the rows.
+    pub preview_gap: f32,
+    pub preview_top: f32,
+    pub preview_width: f32,
+    pub preview_radius: f32,
+    pub preview_outline: f32,
+    pub preview_label_gap: f32,
     pub title_size: f32,
     pub title_weight: u16,
     pub heading_size: f32,
@@ -647,6 +717,26 @@ impl Theme {
         // The built-in file is checked by the tests below, so this can only
         // fail if those tests fail.
         Theme::parse(CLEAN).unwrap_or_else(|e| panic!("built-in Clean theme is broken: {e}"))
+    }
+
+    /// "Text and bars: Large": lyrics, names and note bars grow by the
+    /// theme's `large_scale`; the next line moves down to make room.
+    pub fn with_large_text(mut self) -> Theme {
+        let k = self.defaults.large_scale.max(1.0);
+        self.lyrics.size *= k;
+        self.lyrics.next_size *= k;
+        self.lyrics.active_lift *= k;
+        let sing = &mut self.sing;
+        sing.next_y += sing.line_height * (k - 1.0);
+        sing.line_height *= k;
+        sing.next_line_height *= k;
+        sing.label_size *= k;
+        sing.label_above *= k;
+        self.notes.bar_height *= k;
+        self.notes.bar_radius *= k;
+        self.notes.marker_size *= k;
+        self.defaults.syllable_size *= k;
+        self
     }
 
     /// The Arcade theme, built into the program.

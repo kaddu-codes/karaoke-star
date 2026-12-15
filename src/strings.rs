@@ -135,7 +135,7 @@ pub fn no_songs(folders: &str) -> String {
     format!("No songs found in {folders}")
 }
 
-pub const NO_SONGS_HELP: &str = "Add a folder with: karaoke-star add-folder <folder>";
+pub const NO_SONGS_HELP: &str = "Add a folder in Settings (Menu), Library and controls";
 
 // Hint bars.
 pub const HINT_SELECT: &str = "Select";
@@ -281,6 +281,109 @@ pub fn with_record(won_by: &str) -> String {
 /// "8,840 by Robin, Medium".
 pub fn song_best(points: &str, name: &str, level: &str) -> String {
     format!("{points} by {name}, {level}")
+}
+
+// The pause menu (design 06).
+pub const RESUME: &str = "Resume";
+pub const RESTART_SONG: &str = "Restart song";
+pub const QUIT_TO_SONGS: &str = "Quit to songs";
+pub const BACKGROUND: &str = "Background";
+pub const PICTURE: &str = "Picture";
+pub const PLAIN: &str = "Plain";
+pub const DIMMING: &str = "Dimming";
+pub const ORIGINAL_SINGER: &str = "Original singer";
+pub const LYRIC_TIMING: &str = "Lyric timing, this song only";
+pub const HINT_RESUME: &str = "Resume";
+pub const ASK_RESTART: &str = "Restart this song?";
+pub const ASK_PLAYERS: &str = "Change players?";
+pub const ASK_QUIT: &str = "Quit to songs?";
+pub const RESTART: &str = "Restart";
+pub const QUIT: &str = "Quit";
+pub const SCORE_LOST: &str = "The score so far will be lost.";
+pub const NO_SCORE_LOST: &str = "The song starts over.";
+
+/// "1:34 of 3:48".
+pub fn time_of(at_s: f64, total_s: f64) -> String {
+    format!("{} of {}", clock(at_s), clock(total_s))
+}
+
+fn clock(seconds: f64) -> String {
+    let s = seconds.max(0.0) as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
+pub fn percent(value: i32) -> String {
+    format!("{value}%")
+}
+
+/// Lyric timing: "As in file", "25 ms later", "50 ms earlier".
+pub fn lyric_shift(ms: i32) -> String {
+    match ms {
+        0 => "As in file".to_owned(),
+        ms if ms > 0 => format!("{ms} ms later"),
+        ms => format!("{} ms earlier", -ms),
+    }
+}
+
+pub fn controller_lost(name: &str) -> String {
+    format!("Controller disconnected: {name}")
+}
+
+// Settings (design 08).
+pub const SETTINGS: &str = "Settings";
+pub const SECTION_VIDEO: &str = "Video";
+pub const SECTION_SOUND: &str = "Sound";
+pub const SECTION_SINGING: &str = "Singing";
+pub const SECTION_LIBRARY: &str = "Library and controls";
+pub const LIVE_PREVIEW: &str = "Live preview";
+pub const BACKGROUND_HELP: &str = "Plain is easiest on slow computers";
+pub const DIMMING_HELP: &str = "Makes lyrics easier to read";
+pub const FULLSCREEN: &str = "Fullscreen";
+pub const FULLSCREEN_HELP: &str = "F11 also switches it";
+pub const MONITOR: &str = "Show on";
+pub const MONITOR_HELP: &str = "The screen for the game";
+pub const MONITOR_ANY: &str = "Any";
+pub const OUTPUT: &str = "Output";
+pub const OUTPUT_HELP: &str = "System follows your desktop";
+pub const OUTPUT_SYSTEM: &str = "System";
+pub const MUSIC: &str = "Music";
+pub const ORIGINAL_SINGER_HELP: &str = "For songs with separate vocals";
+pub const PREVIEW: &str = "Song preview";
+pub const PREVIEW_HELP: &str = "Plays the selected song while you browse";
+pub const PREVIEW_VOLUME: &str = "Preview volume";
+pub const SCORING: &str = "Scoring";
+pub const SCORING_HELP: &str = "Turn off to just sing";
+pub const SCROLL_SPEED: &str = "Scroll speed";
+pub const SCROLL_SPEED_HELP: &str = "How far ahead you see notes";
+pub const SPEED_SLOW: &str = "Slow";
+pub const SPEED_NORMAL: &str = "Normal";
+pub const SPEED_FAST: &str = "Fast";
+pub const GUEST_LEVEL: &str = "Difficulty for guests";
+pub const GUEST_LEVEL_HELP: &str = "Saved singers keep their own";
+pub const REMOVE: &str = "Remove";
+pub const ADD_FOLDER: &str = "Add a song folder";
+pub const ADD_FOLDER_HELP: &str = "Opens a folder window: pick one with the mouse";
+pub const RESCAN: &str = "Look for new songs";
+pub const RESCAN_HELP: &str = "Reads every song folder again";
+pub const LOOK_AGAIN: &str = "Look again";
+pub const ADD: &str = "Add";
+pub const SWAP_AB_SETTING_HELP: &str = "Confirm and back trade places";
+pub const HINT_REMOVE: &str = "Remove";
+pub const NO_FOLDERS: &str = "No song folders yet";
+pub const FOLDER_MISSING: &str = "This folder can't be found";
+pub const PREVIEW_TITLE: &str = "Windows of Gold";
+pub const PREVIEW_LYRIC_SUNG: &str = "Hold";
+pub const PREVIEW_LYRIC: &str = " the night a little longer";
+pub const PREVIEW_NEXT: &str = "Every window turns to gold";
+pub const PREVIEW_SYLLABLES: [&str; 6] = ["Hold", "the", "night", "a", "lit", "tle"];
+pub const THANKS_FOR_SINGING: &str = "Thanks for singing!";
+pub const SCORING_IS_OFF: &str = "Scoring is off";
+
+pub fn folder_songs(n: usize) -> String {
+    match n {
+        1 => "1 song".to_owned(),
+        n => format!("{n} songs"),
+    }
 }
 
 #[cfg(test)]

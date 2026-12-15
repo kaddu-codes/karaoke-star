@@ -86,6 +86,7 @@ pub fn sample(players: usize) -> Results {
 fn info(players: usize) -> ResultsInfo {
     let names = ["Mika", "Jo", "Lena", ""];
     ResultsInfo {
+        scoring_off: false,
         players: (0..players.clamp(1, 4))
             .map(|i| PlayerInfo {
                 name: names[i].to_owned(),

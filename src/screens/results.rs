@@ -72,6 +72,8 @@ pub struct ResultsInfo {
     pub song_record: bool,
     /// Offer "Change players" (not for the `sing` command).
     pub can_change_players: bool,
+    /// The "Scoring" setting was off: names only, no points or crown.
+    pub scoring_off: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -111,6 +113,7 @@ pub struct ResultsScreen {
     list_amount: f64,
     sparkles: Sparkles,
     crown_sparked: bool,
+    scoring_off: bool,
     waiting: TextBlock,
     title: TextBlock,
     title_small: TextBlock,
@@ -133,6 +136,9 @@ impl ResultsScreen {
         // SPEC section 7: alone, the crown comes only with a personal best.
         if let ([alone], [player]) = (won.as_mut_slice(), info.players.as_slice()) {
             *alone = player.personal_best;
+        }
+        if info.scoring_off {
+            won.iter_mut().for_each(|w| *w = false);
         }
         let top = scores.iter().copied().max().unwrap_or(0);
 
@@ -157,6 +163,7 @@ impl ResultsScreen {
             .map(|(n, _)| n.clone())
             .collect();
         let title = match (results.players.len(), winners.len()) {
+            _ if info.scoring_off => strings::THANKS_FOR_SINGING.to_owned(),
             (0 | 1, _) if top == 0 => strings::NOTHING_HEARD.to_owned(),
             (0 | 1, _) => strings::WELL_SUNG.to_owned(),
             // Nobody scored.
@@ -168,6 +175,7 @@ impl ResultsScreen {
         let won_by = (results.players.len() > 1 && margin > 0)
             .then(|| strings::won_by(&strings::points(margin), teams.is_some()));
         let sub = match (won_by, info.song_record) {
+            _ if info.scoring_off => Some(strings::SCORING_IS_OFF.to_owned()),
             (Some(by), true) => Some(strings::with_record(&by)),
             (Some(by), false) => Some(by),
             (None, true) => Some(strings::NEW_SONG_RECORD.to_owned()),
@@ -190,6 +198,7 @@ impl ResultsScreen {
         ]
         .into_iter()
         .filter(|b| *b != Button::ChangePlayers || info.can_change_players)
+        .filter(|b| *b != Button::NoteList || !info.scoring_off)
         .collect();
         let buttons = shown
             .iter()
@@ -209,7 +218,9 @@ impl ResultsScreen {
             hide_list: button(text, r, strings::HIDE_NOTE_LIST, false),
             cards,
             top,
-            t: 0.0,
+            // Without scores there is nothing to count: straight to the end.
+            t: if info.scoring_off { SETTLED } else { 0.0 },
+            scoring_off: info.scoring_off,
             focus: shown.len() - 1,
             buttons_shown: shown,
             list_open: false,
@@ -322,7 +333,7 @@ impl ResultsScreen {
                 1.0 - (1.0 - LOSER_DIM) * crown_p as f32
             };
             let shown = (f64::from(card.result.outcome.total)).min(pace).round() as u32;
-            if card.shown.as_ref().is_none_or(|(s, _)| *s != shown) {
+            if !self.scoring_off && card.shown.as_ref().is_none_or(|(s, _)| *s != shown) {
                 let style = TextStyle::new(r.score_size, r.score_weight);
                 card.shown = Some((shown, text.layout(&strings::points(shown), style)));
             }

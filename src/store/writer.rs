@@ -1,5 +1,6 @@
-//! The store thread: writes profiles, performances and the line-up, so the
-//! main thread never waits on the disk (rule 4). The main thread keeps its
+//! The store thread: writes profiles, performances, the line-up, lyric
+//! timing and the settings file, so the main thread never waits on the disk
+//! (rule 4). The main thread keeps its
 //! own copy in `Records` and sends each change here as it makes it.
 //!
 //! A score is sent before the results screen appears (SPEC section 10).
@@ -14,11 +15,16 @@ use tracing::warn;
 
 use super::db::Database;
 use super::records::{Performance, Profile, Seat};
+use super::settings::Settings;
 
 pub enum Write {
     Profile(Profile),
     Performance(Performance),
     Lineup([Option<Seat>; 4]),
+    /// A song's hash and its lyric timing in ms.
+    LyricOffset(String, i32),
+    /// The settings file, and what to write to it.
+    Settings(PathBuf, Box<Settings>),
 }
 
 pub struct Writer {
@@ -32,18 +38,22 @@ impl Writer {
         let thread = std::thread::Builder::new()
             .name("store".into())
             .spawn(move || {
+                // Without the database the settings are still saved.
                 let mut db = match Database::open(&database) {
-                    Ok(db) => db,
+                    Ok(db) => Some(db),
                     Err(error) => {
                         warn!("scores can't be saved: {error:#}");
-                        return;
+                        None
                     }
                 };
                 for write in writes {
-                    let done = match &write {
-                        Write::Profile(p) => db.save_profile(p, now()),
-                        Write::Performance(p) => db.add_performance(p),
-                        Write::Lineup(l) => db.save_lineup(l),
+                    let done = match (&write, &mut db) {
+                        (Write::Settings(path, settings), _) => settings.save(path),
+                        (_, None) => Ok(()),
+                        (Write::Profile(p), Some(db)) => db.save_profile(p, now()),
+                        (Write::Performance(p), Some(db)) => db.add_performance(p),
+                        (Write::Lineup(l), Some(db)) => db.save_lineup(l),
+                        (Write::LyricOffset(hash, ms), Some(db)) => db.save_lyric_offset(hash, *ms),
                     };
                     if let Err(error) = done {
                         warn!("could not save: {error:#}");
@@ -130,6 +140,13 @@ mod tests {
                 None,
                 None,
             ]));
+            writer.send(Write::LyricOffset("abc".to_owned(), 25));
+            let mut settings = Settings::default();
+            settings.sound.music = 40;
+            writer.send(Write::Settings(
+                dir.join("settings.toml"),
+                Box::new(settings),
+            ));
             // Dropping waits for the thread.
         }
         let saved = Database::open(&path)
@@ -139,6 +156,8 @@ mod tests {
         assert_eq!(saved.performances.len(), 1);
         assert_eq!(saved.performances[0].score, 1234);
         assert_eq!(saved.lineup[0], Some(Seat::Profile(1)));
+        assert_eq!(saved.lyric_offsets.get("abc"), Some(&25));
+        assert_eq!(Settings::load(&dir.join("settings.toml")).sound.music, 40);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -69,6 +69,11 @@ glow_radius = 10
 [defaults]
 video_dim = 50
 syllables_on_notes = false
+large_scale = 1.25
+syllable_size = 11
+syllable_weight = 600
+syllable_gap = 3
+syllable = "#ffffffb3"
 
 # The singing screen, SPEC section 8. Positions are from the top-left of the
 # 1280x720 design; other window shapes extend the width and centre the height.
@@ -176,6 +181,12 @@ crown_glow_color = "#ffd778bf"
 crown_spark_y = -6
 
 [widgets]
+preview_gap = 32
+preview_top = 76
+preview_width = 384
+preview_radius = 16
+preview_outline = 0
+preview_label_gap = 8
 heading_size = 26
 nav_width = 230
 nav_padding = 18
@@ -423,3 +434,48 @@ field_gap = 18
 caret_width = 2
 keyboard_columns = 10
 problem = "#ff9a94"
+
+# The pause menu, design 06. Panel and button colours come from [ui].
+[pause]
+veil = "#050a1180"
+top = 84
+width = 900
+left_width = 330
+padding_x = 26
+padding_y = 28
+outline = 0
+outline_color = "#ffffff00"
+title_size = 36
+title_weight = 700
+sub_size = 16
+sub_weight = 500
+sub_gap = 6
+sub_after = 22
+lost = "#ffb4a8"
+button_height = 60
+button_gap = 12
+button_inset = 22
+button_radius = 10
+button_size = 20
+button_weight = 600
+control_height = 52
+label_size = 16
+label_weight = 600
+label_gap = 7
+group_gap = 17
+slider_height = 30
+stepper_width = 60
+stepper_symbol = 12
+stepper_stroke = 3
+hints_bottom = 22
+ask_top = 244
+ask_width = 480
+ask_padding = 30
+ask_title_size = 28
+ask_title_weight = 700
+ask_text_size = 17
+ask_text_gap = 8
+ask_buttons_gap = 12
+ask_button_height = 54
+ask_button_size = 18
+ask_button_weight = 600

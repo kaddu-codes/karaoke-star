@@ -17,8 +17,10 @@ use crate::media::picture::{self, Look, Picture};
 use crate::media::video::{Video, VideoError};
 use crate::strings;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Mode {
+    #[default]
     Video,
     Picture,
     Plain,

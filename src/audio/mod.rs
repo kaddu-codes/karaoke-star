@@ -43,6 +43,17 @@ pub struct TrackFile {
     pub role: Role,
 }
 
+/// The names of the sound outputs, for the "Output" setting.
+pub fn output_names(audio: &AudioSubsystem) -> Vec<String> {
+    match audio.audio_playback_device_ids() {
+        Ok(ids) => ids.into_iter().filter_map(|id| id.name().ok()).collect(),
+        Err(error) => {
+            tracing::warn!("could not list sound outputs: {error}");
+            Vec::new()
+        }
+    }
+}
+
 /// A song that is playing. Dropping it stops the sound and the thread.
 pub struct Playback {
     shared: Arc<Shared>,
@@ -53,6 +64,7 @@ pub struct Playback {
     _device: AudioDevice,
     latency_frames: u32,
     clock: SmoothClock,
+    has_vocals: bool,
 }
 
 impl Playback {
@@ -77,6 +89,18 @@ impl Playback {
         end_s: Option<f64>,
         origin: std::time::Instant,
     ) -> Result<Self> {
+        Playback::start_on(audio, tracks, (start_s, end_s), origin, None)
+    }
+
+    /// Like `start_with_origin`, on the output named `output` (the
+    /// "Output" setting). One that isn't there plays on the system's.
+    pub fn start_on(
+        audio: &AudioSubsystem,
+        tracks: &[TrackFile],
+        (start_s, end_s): (f64, Option<f64>),
+        origin: std::time::Instant,
+        output: Option<&str>,
+    ) -> Result<Self> {
         let start_frame = (start_s.max(0.0) * f64::from(OUTPUT_RATE)).round() as u64;
         let shared = Arc::new(Shared::with_origin(tracks.len(), start_frame, origin));
 
@@ -100,7 +124,18 @@ impl Playback {
             channels: Some(OUTPUT_CHANNELS as i32),
             format: Some(AudioFormat::f32_sys()),
         };
-        let device = AudioDevice::open_playback(audio, None, &spec)
+        let chosen = output.and_then(|name| {
+            let found = audio
+                .audio_playback_device_ids()
+                .ok()?
+                .into_iter()
+                .find(|id| id.name().is_ok_and(|n| n == name));
+            if found.is_none() {
+                info!("the sound output {name} is not there: using the system's");
+            }
+            found
+        });
+        let device = AudioDevice::open_playback(audio, chosen.as_ref(), &spec)
             .map_err(|e| anyhow!("could not open the sound output: {e}"))?;
         let latency_frames = match device.format() {
             Ok((device_spec, Some(frames))) => {
@@ -136,6 +171,7 @@ impl Playback {
             .map_err(|e| anyhow!("could not start the sound output: {e}"))?;
 
         Ok(Playback {
+            has_vocals: tracks.iter().any(|t| t.role == Role::Vocals),
             shared,
             commands,
             decoder_thread: Some(decoder_thread),
@@ -201,6 +237,11 @@ impl Playback {
     /// hearing them. The clock subtracts it.
     pub fn latency_s(&self) -> f64 {
         f64::from(self.latency_frames) / f64::from(OUTPUT_RATE)
+    }
+
+    /// A separate `#VOCALS` track plays: "Original singer" works.
+    pub fn has_vocals(&self) -> bool {
+        self.has_vocals
     }
 
     pub fn set_volume(&self, role: Role, volume: f32) {

@@ -87,7 +87,7 @@ shaders/  themes/  assets/fonts/  tests/fixtures/
 
 **Threads:** main (input and drawing), SDL audio callback, one decoder each for audio and video, one worker per microphone, one library scanner, one for thumbnails and pictures, one store writer.
 
-**Screens:** a stack of screens, each with `update(actions, dt)` and `draw()`. The pause menu is a screen on top of the singing screen, which keeps drawing but frozen.
+**Screens:** each with `update(actions, dt)` and `draw()`; `game.rs` decides which one shows. The pause menu belongs to the singing screen (`screens/sing/pause.rs`) and draws over it, frozen. The settings screen edits a copy of the settings; the game applies each change at once and saves the file on the store thread when the screen closes.
 
 ## 4. UltraStar songs
 
@@ -258,7 +258,7 @@ Title, pulsing "Press Start", "Hold B to quit". A melody of bars in the player c
 - The bottom bar shows the selected song, its best score with name and level, Surprise me and Sing.
 - After 0.6 s on a song, its preview fades in.
 - Only visible covers are in GPU memory (64 slots of 256 px). Thumbnails are cached on disk at 256 px. A song without a cover gets a coloured tile with its first letter, the colour picked by the song.
-- A plays the song, Y picks a random one (clearing the search), X opens the keyboard. B clears the search first; with no search it leaves (until the start screen exists in milestone 11, it quits).
+- A plays the song, Y picks a random one (clearing the search), X opens the keyboard, Menu (F10) opens the settings. B clears the search first; with no search it leaves (until the start screen exists in milestone 11, it quits).
 - Up from the top row goes to the header: search field, keyboard button, filter chips.
 
 **On-screen keyboard:** A to Z, 0 to 9, Space, Delete, on the left with live results on the right. Keys that lead to no result are dimmed and skipped. On the keyboard A types, B deletes (and closes it when the search is empty), X adds a space, Y closes it. A real keyboard can type at any time; `/` opens the search, Backspace deletes.
@@ -271,7 +271,7 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 - The last line-up is preselected. Difficulty comes from the profile.
 - Default duet parts: two players take parts 1 and 2. With three or four, P1 and P2 take part 1, the others part 2. Hide the part row for normal songs. In a duet, each part that someone sings gets a lane.
 - Mics open when a song is picked, so the level bars move here. A mic sitting out stays open for the next song, ignored.
-- Y names a new singer for the focused card: a dialog with an on-screen keyboard (A types, B deletes or closes, X space, Menu done; on a real keyboard Enter is done and Esc cancels). Names are unique, ignoring case. A new profile gets the next built-in picture (eight animals) and Medium. Changing a profile's difficulty here keeps it. Renaming, own pictures and deleting are in Settings (milestone 10).
+- Y names a new singer for the focused card: a dialog with an on-screen keyboard (A types, B deletes or closes, X space, Menu done; on a real keyboard Enter is done and Esc cancels). Names are unique, ignoring case. A new profile gets the next built-in picture (eight animals) and Medium. Changing a profile's difficulty here keeps it. Renaming, own pictures and deleting are in Settings (milestone 10b).
 
 ### Singing (`05`)
 
@@ -302,7 +302,11 @@ Marker shapes: P1 circle, P2 rounded square, P3 triangle, P4 diamond.
 
 ### Pause (`06`)
 
-Any controller can pause, with Pause or Back. Resume, Restart song, Change players, Quit to songs. The last three ask first, with Cancel selected. Beside them: background, dimming, sparkles, original singer, and lyric timing for this song in 25 ms steps. Losing the controller used last or an active mic also pauses, and says what was lost.
+Any controller can pause, with Pause or Back. Resume, Restart song, Change players, Quit to songs. The last three ask first, with Cancel selected. Beside them: background, dimming (0 to 80%), sparkles, original singer (greyed out without a `#VOCALS` track), and lyric timing for this song in 25 ms steps, up to 2 s either way. Losing the controller used last or an active mic also pauses, and says what was lost. B (or Menu) resumes.
+
+- Lyric timing moves notes, lyrics and scoring against the sound; video stays on the sound. It is stored per song in `song_overrides`, never in the song folder. The other values are the settings themselves: changed here, they are saved when the menu closes.
+- Restart song keeps the same singers and mics. Change players goes to the players screen with every mic. The `sing` command has no Change players.
+- The testing aid of seeking with Left and Right while singing is gone; `V` still cycles the background.
 
 ### Results (`07`)
 
@@ -316,25 +320,25 @@ Any controller can pause, with Pause or Back. Resume, Restart song, Change playe
 
 Cards show the singer's name and picture, and "New personal best" when it is one (the first time on a song isn't). The line under the title says when someone set a new record for the song. The `sing` command has no profiles: its cards show "Player 1" and the marker shape, and "Change players" is left out. A player alone gets "Well sung!", or "No singing was heard" at 0 points; alone, the crown comes with a personal best. `karaoke-star results-demo [1-4]` shows the screen with made-up scores, for trying it without singing.
 
-Confirm during the count skips to the crown. "Show note list" folds a panel down from all cards with notes, golden notes and perfect lines, each with hits and points. Guests are offered "Save to a profile" (milestone 10, with the profiles in Settings). The winner wears the crown in Players and Singing until someone else wins or the app closes. With scoring off, show a friendly message without scores.
+Confirm during the count skips to the crown. "Show note list" folds a panel down from all cards with notes, golden notes and perfect lines, each with hits and points. Guests are offered "Save to a profile" (milestone 10b, with the profiles in Settings). The winner wears the crown in Players and Singing until someone else wins or the app closes. With scoring off, "Thanks for singing!" and the names, without scores, stars or crown.
 
 ### Settings (`08`)
 
-Changes apply at once. Each section has its own reset. Look and Video show a live preview.
+Changes apply at once. Each section has its own reset. Look and Video show a live preview: a small drawing of the singing screen with made-up notes and words, the selected song's cover standing in for its video or picture. Opened from the song list with Menu (F10); B or "Back to songs" closes it.
 
-- **Look:** theme, sparkles (full, subtle, off), text and bar size, syllables on notes
-- **Video:** background, dimming, fullscreen, monitor
-- **Sound:** output, music, original singer, preview on/off and volume
-- **Microphones:** level and sensitivity per mic, swap, delay
-- **Singing:** scoring, scroll speed, difficulty for guests
-- **Library and controls:** song folders, rescan, controller symbols, swap A and B, language (English, German)
-- **Profiles:** name, picture (built-in or own file), difficulty, star counts, delete with confirmation
+- **Look:** theme, sparkles (full, subtle: a third of them, off), text and bar size (Large: lyrics, names and note bars 1.25 times, the theme's `large_scale`), syllables on notes
+- **Video:** background, dimming, fullscreen (F11 anywhere), monitor. The monitor applies to fullscreen; a window is placed on it only where the desktop allows (X11, not Wayland)
+- **Sound:** output (System, or a named one; an unplugged one stays on the list and plays on the system's), music, original singer, preview on/off and volume
+- **Microphones** (milestone 10b): level and sensitivity per mic, swap, delay
+- **Singing:** scoring, scroll speed, difficulty for guests. Scoring off: no live scores, nothing saved, and the results show "Thanks for singing!" with names only
+- **Library and controls:** song folders (each with its song count and Remove), "Add a song folder" (opens the system's folder window, used with the mouse; SDL's folder dialog), "Look for new songs", controller symbols, swap A and B. Language (English, German) comes in 10b. Changed folders are scanned again when the screen closes
+- **Profiles** (milestone 10b): name, picture (built-in, or a picture from `~/.local/share/karaoke-star/pictures/`, with a button that opens that folder in the system's file browser), difficulty, star counts, delete with confirmation
 
 Put all interface text in one place from the start, so German can be added.
 
 ## 9. Library and search
 
-- Default folder `~/Music/UltraStar`, more can be added: `karaoke-star add-folder <folder>`, or `song_folders` in the settings file (the settings screen comes in milestone 10). A song is any folder with a UltraStar `.txt`. A song without an audio file is skipped with a warning.
+- Default folder `~/Music/UltraStar`, more can be added: `karaoke-star add-folder <folder>`, in Settings, Library and controls, or `song_folders` in the settings file. A song is any folder with a UltraStar `.txt`. A song without an audio file is skipped with a warning.
 - Cache parsed headers in the database with file size and time. On start show the cache at once, then look for changes in the background. A folder that can't be read (an unmounted drive) keeps its cached songs.
 - **Song identity** is a 64-bit FNV-1a hash of the note lines only (voice, type, beat, length, pitch, syllable, line breaks), so scores survive renamed folders and corrected headers.
 
@@ -354,12 +358,14 @@ performances(id, profile_id, song_hash, score, difficulty, voice, players,
              notes_hit, notes_total, golden_hit, golden_total,
              lines_perfect, lines_total, sung_at)
 songs(hash, path, title, artist, ..., file_size, file_mtime)
-song_overrides(song_hash, lyric_offset_ms, background, reading)
+song_overrides(song_hash, lyric_offset_ms)
 ```
 
 Use `PRAGMA user_version` for migrations. Deleting a profile deletes its performances. Write a score before the results screen appears, so it can't get lost. Aborted songs are not saved, and neither are guests' scores or 0 points (a silent mic). `lineup(slot, seat)` keeps the last line-up; a built-in picture is stored as `builtin:<n>`.
 
-Profiles and scores are read once at start (by the library thread, before the songs) and kept in memory. Changes are sent to a store thread that writes them, so the main thread never waits on the disk; it finishes what was sent before the app closes. The database runs in WAL mode, as two threads open it.
+`settings.toml` has a section per settings page (`[look]`, `[video]`, `[sound]`, `[singing]`, `[controls]`) next to `song_folders`. Every key has a default, so missing keys and older files load; dimming and syllables left out follow the theme. The file is written next to itself and renamed, by the store thread.
+
+Profiles, scores and lyric timing are read once at start (by the library thread, before the songs) and kept in memory. Changes are sent to a store thread that writes them, so the main thread never waits on the disk; it finishes what was sent before the app closes. The database runs in WAL mode, as two threads open it.
 
 ## 11. Controllers
 
@@ -413,7 +419,8 @@ Do them in order. Each ends with something the owner can try.
 | 7 | Actions, focus, hint bar, shared widgets | A test screen works fully with each controller |
 | 8 | Library, song picker, search, on-screen keyboard | Finding and starting any song takes only a controller |
 | 9 | Profiles and player selection | Scores are saved and shown in the picker |
-| 10 | Pause menu and settings | Everything in section 8 can be changed and survives a restart |
+| 10a | Pause menu and settings: Look, Video, Sound, Singing, Library and controls | Everything in those sections and the pause menu can be changed and survives a restart |
+| 10b | Settings: Microphones, Profiles (with "Save to a profile" on the results), German | Everything else in section 8 can be changed and survives a restart |
 | 11 | Arcade theme, start screen, travelling crown, polish | Themes switch live. Budgets are met |
 | 12 | Packaging | Installs with an icon and menu entry. Ask the owner: Flatpak, RPM or both |
 

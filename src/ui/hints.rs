@@ -61,7 +61,56 @@ impl HintBar {
         symbols: Symbols,
         (x, mid): (f32, f32),
     ) {
+        self.lay_out(text, theme, symbols);
         let ui = &theme.ui;
+        let w = &theme.widgets;
+        let Some(Laid { hints, .. }) = &self.laid else {
+            return;
+        };
+        let mut x = x;
+        for (key, label) in hints {
+            let cap = (key.width + 2.0 * w.key_padding).max(w.key_height);
+            let cap_y = mid - w.key_height / 2.0;
+            let shape = Shape::rounded(w.key, w.key_height / 2.0);
+            list.rect(x, cap_y, cap, w.key_height, &shape);
+            let key_y = mid - key.height / 2.0;
+            text.draw(list, key, x + (cap - key.width) / 2.0, key_y, |_| {
+                w.key_text
+            });
+            x += cap + w.hint_inner_gap;
+            text.draw(list, label, x, mid - label.height / 2.0, |_| ui.text_soft);
+            x += label.width + w.hint_gap;
+        }
+    }
+
+    /// The hints centred on `centre_x`, without a bar: over the pause menu.
+    pub fn draw_centred(
+        &mut self,
+        list: &mut DrawList,
+        text: &mut Text,
+        theme: &Theme,
+        symbols: Symbols,
+        (centre_x, mid): (f32, f32),
+    ) {
+        self.lay_out(text, theme, symbols);
+        let w = &theme.widgets;
+        let width = self.laid.as_ref().map_or(0.0, |l| {
+            let all: f32 = l
+                .hints
+                .iter()
+                .map(|(key, label)| {
+                    (key.width + 2.0 * w.key_padding).max(w.key_height)
+                        + w.hint_inner_gap
+                        + label.width
+                        + w.hint_gap
+                })
+                .sum();
+            all - w.hint_gap
+        });
+        self.draw_row(list, text, theme, symbols, (centre_x - width / 2.0, mid));
+    }
+
+    fn lay_out(&mut self, text: &mut Text, theme: &Theme, symbols: Symbols) {
         let w = &theme.widgets;
         let fresh = self
             .laid
@@ -85,23 +134,6 @@ impl HintBar {
                 theme: theme.name.clone(),
                 hints,
             });
-        }
-        let Some(Laid { hints, .. }) = &self.laid else {
-            return;
-        };
-        let mut x = x;
-        for (key, label) in hints {
-            let cap = (key.width + 2.0 * w.key_padding).max(w.key_height);
-            let cap_y = mid - w.key_height / 2.0;
-            let shape = Shape::rounded(w.key, w.key_height / 2.0);
-            list.rect(x, cap_y, cap, w.key_height, &shape);
-            let key_y = mid - key.height / 2.0;
-            text.draw(list, key, x + (cap - key.width) / 2.0, key_y, |_| {
-                w.key_text
-            });
-            x += cap + w.hint_inner_gap;
-            text.draw(list, label, x, mid - label.height / 2.0, |_| ui.text_soft);
-            x += label.width + w.hint_gap;
         }
     }
 

@@ -10,8 +10,7 @@
 //! preview should be playing, and the game plays it.
 //!
 //! Each cover shows the stars of the best result by anyone, and the footer
-//! that result's points, singer and level. Not yet: the settings button
-//! (milestone 10).
+//! that result's points, singer and level. Menu (F10) opens the settings.
 
 pub mod list;
 
@@ -49,6 +48,8 @@ const KEY_COUNT: usize = 38;
 pub enum SongsNext {
     Stay,
     Sing(Box<LibrarySong>),
+    /// Menu (F10): the settings.
+    Settings,
     Quit,
 }
 
@@ -150,6 +151,46 @@ impl SongsScreen {
         };
         screen.set_hints();
         screen
+    }
+
+    /// The theme changed in the settings: everything is laid out again.
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.theme = theme;
+        self.laid = None;
+        self.items.clear();
+        self.changing = Changing::default();
+        self.cache = TextCache::default();
+    }
+
+    /// The song folders changed, for "no songs found".
+    pub fn set_folders(&mut self, folders: String) {
+        self.folders = folders;
+        self.changing = Changing::default();
+        self.laid = None;
+    }
+
+    /// The library is looking through the folders again.
+    pub fn set_loading(&mut self) {
+        self.loading = true;
+        self.changing = Changing::default();
+    }
+
+    /// How many songs were found below each folder.
+    pub fn folder_counts(&self, folders: &[std::path::PathBuf]) -> Vec<usize> {
+        folders
+            .iter()
+            .map(|f| {
+                self.entries
+                    .iter()
+                    .filter(|e| e.song.path.starts_with(f))
+                    .count()
+            })
+            .collect()
+    }
+
+    /// The selected song's cover, for the settings' live preview.
+    pub fn selected_cover(&self) -> Option<std::path::PathBuf> {
+        self.selected_song().and_then(|s| s.cover.clone())
     }
 
     /// New songs from the library. The selected song stays selected if it
@@ -269,6 +310,7 @@ impl SongsScreen {
                 (Glyph::Action(Action::Random), strings::HINT_SURPRISE),
                 (Glyph::Tabs, strings::HINT_FILTERS),
                 (Glyph::Letters, strings::HINT_LETTER),
+                (Glyph::Action(Action::Pause), strings::HINT_SETTINGS),
             ]);
         }
     }
@@ -283,6 +325,9 @@ impl SongsScreen {
             }
         }
         for press in presses {
+            if press.action == Action::Pause {
+                return SongsNext::Settings;
+            }
             let next = self.handle(*press);
             if next != SongsNext::Stay {
                 return next;

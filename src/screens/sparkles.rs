@@ -7,6 +7,7 @@
 //! Pure: positions in design units, no drawing. Moved by frame time, which
 //! is fine for decoration (rule 1 is about song time).
 
+use crate::store::settings::SparkleLevel;
 use crate::theme::Sparkles as SparkleTheme;
 
 /// While a golden note is hit, one spark this often.
@@ -29,6 +30,8 @@ const CROWN_GRAVITY: f32 = 120.0;
 const CROWN_SPREAD_S: f32 = 0.5;
 /// Never more than this many at once.
 const MOST: usize = 400;
+/// "Subtle" keeps one spark in this many.
+const SUBTLE_EVERY: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Spark {
@@ -59,9 +62,21 @@ pub struct Sparkles {
     seed: u32,
     /// When each player's stream last gave a spark, in song time.
     last_stream_s: [Option<f64>; 4],
+    /// The "Sparkles" setting; `Full` by default.
+    level: SparkleLevel,
+    /// Sparks asked for, to keep every third with `Subtle`.
+    asked: u32,
 }
 
 impl Sparkles {
+    /// Off clears what is flying; Subtle and Off apply to new sparks.
+    pub fn set_level(&mut self, level: SparkleLevel) {
+        self.level = level;
+        if level == SparkleLevel::Off {
+            self.sparks.clear();
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.sparks.is_empty()
     }
@@ -192,7 +207,13 @@ impl Sparkles {
         delay: f32,
         theme: &SparkleTheme,
     ) {
-        if self.sparks.len() >= MOST {
+        self.asked = self.asked.wrapping_add(1);
+        let kept = match self.level {
+            SparkleLevel::Full => true,
+            SparkleLevel::Subtle => self.asked.is_multiple_of(SUBTLE_EVERY),
+            SparkleLevel::Off => false,
+        };
+        if !kept || self.sparks.len() >= MOST {
             return;
         }
         let angle = self.random() * std::f32::consts::TAU;
@@ -266,6 +287,21 @@ mod tests {
         for _ in 0..200 {
             sparkles.update(0.01);
         }
+        assert!(sparkles.is_empty());
+    }
+
+    #[test]
+    fn subtle_keeps_a_third_and_off_none() {
+        let theme = Theme::clean().sparkles;
+        let mut sparkles = Sparkles::default();
+        sparkles.set_level(SparkleLevel::Subtle);
+        for _ in 0..3 {
+            sparkles.burst(320.0, 200.0, 90.0, &theme);
+        }
+        assert_eq!(sparkles.iter().count(), BURST_COUNT);
+        sparkles.set_level(SparkleLevel::Off);
+        assert!(sparkles.is_empty());
+        sparkles.burst(320.0, 200.0, 90.0, &theme);
         assert!(sparkles.is_empty());
     }
 

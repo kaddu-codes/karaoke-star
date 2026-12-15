@@ -1,24 +1,26 @@
 //! The game: songs → players → singing → results → songs (SPEC section 8).
-//! The start screen (milestone 11) will come first, and settings
-//! (milestone 10) open from the song list.
+//! The start screen (milestone 11) will come first. Settings open from the
+//! song list; what they change is applied here, at once.
 //!
 //! `karaoke-star sing <song>` runs the same loop for one song, without the
 //! players screen, leaving after its results.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use sdl3::event::Event;
+use sdl3::keyboard::Keycode;
 use tracing::{info, warn};
 
 use crate::app;
 use crate::audio::mic::{self, Mic};
-use crate::audio::{Playback, Role, TrackFile};
+use crate::audio::{self, Playback, Role, TrackFile};
 use crate::gpu::draw::DrawList;
 use crate::gpu::text::Text;
-use crate::input::{Device, Input, actions};
+use crate::input::{Device, Input, Press, actions};
 use crate::library::files::{Lookup, find_file};
 use crate::library::thumbs::{Picture, Thumbs};
 use crate::library::{self, LibraryEvent, LibrarySong};
@@ -27,28 +29,25 @@ use crate::scoring::Difficulty;
 use crate::screens::covers::Covers;
 use crate::screens::players::{PlayersNext, PlayersScreen};
 use crate::screens::results::{PlayerInfo, ResultsInfo, ResultsNext, ResultsScreen};
+use crate::screens::settings::{Facts, SettingsNext, SettingsScreen};
 use crate::screens::sing::background::BackgroundFiles;
 use crate::screens::sing::singers::default_part;
-use crate::screens::sing::{Next, Results, SingScreen, SingerSetup};
+use crate::screens::sing::{Next, Results, SingScreen, SingSettings, SingerSetup};
 use crate::screens::songs::{SongsNext, SongsScreen};
 use crate::sing::{MicChoice, SingOptions, chosen};
 use crate::song::identity::identity;
 use crate::song::{self, Song};
 use crate::store::Paths;
 use crate::store::records::{self, Performance, Records, Seat};
-use crate::store::settings::Settings;
+use crate::store::settings::{Settings, ThemeName, volume};
 use crate::store::writer::{self, Write, Writer};
 use crate::strings;
 use crate::theme::{Rgba, Theme};
 
 /// While nothing moves, wake up this often anyway.
 const IDLE_WAIT: Duration = Duration::from_millis(250);
-/// The preview's loudness, and how long it takes to fade in. A setting in
-/// milestone 10.
-const PREVIEW_VOLUME: f32 = 0.6;
+/// How long the preview takes to fade in to its volume.
 const PREVIEW_FADE_S: f32 = 1.0;
-/// A guest's difficulty until settings can change it (milestone 10).
-const GUEST_DIFFICULTY: Difficulty = Difficulty::Medium;
 
 /// How the game starts.
 pub enum Start {
@@ -61,6 +60,7 @@ pub enum Start {
 /// What is on screen.
 enum Showing {
     Songs,
+    Settings(Box<SettingsScreen>),
     Players(Box<PlayersScreen>),
     Singing(Box<SingScreen>),
     /// The results, holding the mics (and their slots) for what comes next.
@@ -134,6 +134,92 @@ struct Session {
     benched: Vec<(usize, Mic)>,
     /// `sing`: leave after the results, and no players screen.
     one_song: bool,
+    /// As in use now; `saved` as last written to `settings.toml`.
+    settings: Settings,
+    saved: Settings,
+    /// `None`: nothing is saved (no home folder, or the `sing` command).
+    settings_path: Option<PathBuf>,
+}
+
+impl Session {
+    fn guest_difficulty(&self) -> Difficulty {
+        self.settings.singing.guest_difficulty
+    }
+
+    /// The settings for singing the current song.
+    fn sing_settings(&self) -> SingSettings {
+        let s = &self.settings;
+        let offset = self
+            .current
+            .as_ref()
+            .and_then(|p| self.records.lyric_offsets.get(&p.hash))
+            .copied()
+            .unwrap_or(0);
+        SingSettings {
+            background: s.video.background,
+            dimming: s.video.dimming.unwrap_or(self.theme.defaults.video_dim),
+            sparkles: s.look.sparkles,
+            large: s.look.large,
+            syllables: s
+                .look
+                .syllables_on_notes
+                .unwrap_or(self.theme.defaults.syllables_on_notes),
+            scoring: s.singing.scoring,
+            speed: s.singing.scroll_speed,
+            music: s.sound.music,
+            original_singer: s.sound.original_singer,
+            lyric_offset_ms: offset,
+            can_change_players: !self.one_song,
+        }
+    }
+
+    /// The singing screen changed settings (pause menu, `V`): keep them,
+    /// and this song's lyric timing in the database.
+    fn keep_sing_changes(&mut self, changed: SingSettings) {
+        let s = &mut self.settings;
+        s.video.background = changed.background;
+        if changed.dimming != self.theme.defaults.video_dim || s.video.dimming.is_some() {
+            s.video.dimming = Some(changed.dimming);
+        }
+        s.look.sparkles = changed.sparkles;
+        s.sound.original_singer = changed.original_singer;
+        if let Some(hash) = self.current.as_ref().map(|p| p.hash.clone()) {
+            let before = self.records.lyric_offsets.get(&hash).copied().unwrap_or(0);
+            if before != changed.lyric_offset_ms {
+                self.writer
+                    .send(Write::LyricOffset(hash.clone(), changed.lyric_offset_ms));
+                if changed.lyric_offset_ms == 0 {
+                    self.records.lyric_offsets.remove(&hash);
+                } else {
+                    self.records
+                        .lyric_offsets
+                        .insert(hash, changed.lyric_offset_ms);
+                }
+            }
+        }
+        self.save_settings();
+    }
+
+    /// Writes `settings.toml` on the store thread, if anything changed.
+    fn save_settings(&mut self) {
+        if self.settings == self.saved {
+            return;
+        }
+        if let Some(path) = &self.settings_path {
+            self.writer.send(Write::Settings(
+                path.clone(),
+                Box::new(self.settings.clone()),
+            ));
+        }
+        self.saved = self.settings.clone();
+    }
+}
+
+fn theme_for(settings: &Settings) -> Theme {
+    match settings.look.theme {
+        ThemeName::Clean => Theme::clean(),
+        ThemeName::Arcade => Theme::arcade(),
+    }
 }
 
 /// The preview playing in the song list.
@@ -144,47 +230,44 @@ struct Preview {
 }
 
 pub fn run(start: Start) -> Result<()> {
-    let theme = Theme::clean();
+    let paths = Paths::find();
+    let (one_song, options) = match start {
+        Start::OneSong(path, options) => (Some(prepare(&path, None)?), options),
+        Start::Songs => (None, SingOptions::default()),
+    };
+    let settings = paths
+        .as_ref()
+        .map(|p| Settings::load(&p.settings))
+        .unwrap_or_default();
+    let theme = theme_for(&settings);
     let family = theme.font.clone();
     let fonts = std::thread::Builder::new()
         .name("font loader".into())
         .spawn(move || Text::load(&family))
         .context("could not start the font loader")?;
 
-    let (one_song, options) = match start {
-        Start::OneSong(path, options) => (Some(prepare(&path, None)?), options),
-        Start::Songs => (None, SingOptions::default()),
-    };
     let title = one_song
         .as_ref()
         .map(|p| format!("{} - {}", p.song.artist, p.song.title));
     let mut app = app::open(title.as_deref())?;
+    apply_window(&mut app, &settings);
     app.gpu.clear(&app.window, theme.ui.ground)?;
     let audio = app
         .sdl
         .audio()
         .map_err(|e| anyhow!("could not start SDL audio: {e}"))?;
     let mut input = Input::new(&app.sdl);
+    input.symbols = settings.controls.symbols.setting();
+    input.swap_confirm = settings.controls.swap_ab;
     let mut text = fonts
         .join()
         .map_err(|_| anyhow!("the font loader stopped unexpectedly"))?;
     app.video.text_input().start(&app.window);
 
-    let paths = Paths::find();
-    let settings = paths
-        .as_ref()
-        .map(|p| Settings::load(&p.settings))
-        .unwrap_or_default();
-    let folders = settings
-        .song_folders
-        .iter()
-        .map(|f| f.display().to_string())
-        .collect::<Vec<_>>()
-        .join(", ");
     let thumbs = Thumbs::new(paths.as_ref().map(|p| p.cache.clone()));
     let mut covers = Covers::new(thumbs);
-    let mut songs = SongsScreen::new(theme.clone(), folders);
-    let library = match &paths {
+    let mut songs = SongsScreen::new(theme.clone(), folder_names(&settings));
+    let mut library = match &paths {
         Some(paths) if one_song.is_none() => Some(library::start(
             settings.song_folders.clone(),
             paths.database.clone(),
@@ -213,6 +296,12 @@ pub fn run(start: Start) -> Result<()> {
         seats: [None; 4],
         benched: Vec::new(),
         one_song: one_song.is_some(),
+        saved: settings.clone(),
+        settings,
+        settings_path: paths
+            .as_ref()
+            .filter(|_| one_song.is_none())
+            .map(|p| p.settings.clone()),
     };
     let mut screen = Showing::Songs;
     if let Some(prepared) = one_song {
@@ -232,6 +321,13 @@ pub fn run(start: Start) -> Result<()> {
         screen = start_singing(&audio, &mut session, setups, &mut text)?;
     }
 
+    // Folders picked in the system's window arrive here, from SDL's thread.
+    let (picked_folders, picked): (Sender<PathBuf>, Receiver<PathBuf>) = channel();
+    // Profiles and scores are read once; a rescan sends them again, older
+    // than what this thread holds by then.
+    let mut have_records = false;
+    // The settings screen's folders when it opened: changed ones rescan.
+    let mut folders_when_opened: Vec<PathBuf> = Vec::new();
     let mut preview: Option<Preview> = None;
     let mut last_frame = Instant::now();
     let mut redraw = true;
@@ -240,8 +336,11 @@ pub fn run(start: Start) -> Result<()> {
             Showing::Songs => {
                 songs.is_animating()
                     || covers.is_loading()
-                    || preview.as_ref().is_some_and(|p| p.volume < PREVIEW_VOLUME)
+                    || preview
+                        .as_ref()
+                        .is_some_and(|p| p.volume < preview_volume(&session))
             }
+            Showing::Settings(_) => covers.is_loading(),
             Showing::Players(p) => p.is_animating() || covers.is_loading(),
             Showing::Singing(s) => s.is_animating(),
             Showing::Results(r, _) => r.is_animating() || covers.is_loading(),
@@ -252,12 +351,34 @@ pub fn run(start: Start) -> Result<()> {
         }
         events.extend(app.events.poll_iter());
 
-        let mut presses = Vec::new();
+        let mut presses: Vec<Press> = Vec::new();
         let mut typed = String::new();
         for event in &events {
             if matches!(event, Event::Quit { .. }) {
                 info!("bye");
+                session.save_settings();
                 return Ok(());
+            }
+            // F11 switches fullscreen anywhere: a window key, not an action.
+            if let Event::KeyDown {
+                keycode: Some(Keycode::F11),
+                repeat: false,
+                ..
+            } = event
+            {
+                session.settings.video.fullscreen = !session.settings.video.fullscreen;
+                apply_window(&mut app, &session.settings);
+                if let Showing::Settings(screen) = &mut screen {
+                    let mut changed = screen.settings().clone();
+                    changed.video.fullscreen = session.settings.video.fullscreen;
+                    **screen = SettingsScreen::new(
+                        session.theme.clone(),
+                        changed,
+                        facts(&audio, &app, &session, &songs),
+                        songs.selected_cover(),
+                    );
+                }
+                session.save_settings();
             }
             redraw |= app::needs_redraw(event);
             presses.extend(input.handle(event));
@@ -268,11 +389,26 @@ pub fn run(start: Start) -> Result<()> {
         }
         presses.extend(input.repeats());
         redraw |= !presses.is_empty() || !typed.is_empty();
+        // SPEC section 8: losing the controller used last pauses the song.
+        if let Some(name) = input.take_lost()
+            && let Showing::Singing(singing) = &mut screen
+        {
+            singing.pause(Some(strings::controller_lost(&name)));
+            redraw = true;
+        }
+        while let Ok(folder) = picked.try_recv() {
+            info!("folder picked: {}", folder.display());
+            if let Showing::Settings(screen) = &mut screen {
+                screen.add_folder(folder);
+            }
+            redraw = true;
+        }
 
-        if let Some(library) = &library {
-            while let Ok(event) = library.try_recv() {
+        if let Some(events) = &library {
+            while let Ok(event) = events.try_recv() {
                 match event {
-                    LibraryEvent::Records(records) => {
+                    LibraryEvent::Records(records) if !have_records => {
+                        have_records = true;
                         info!(
                             "{} profiles, {} scores",
                             records.profiles.len(),
@@ -281,8 +417,16 @@ pub fn run(start: Start) -> Result<()> {
                         session.records = *records;
                         songs.set_bests(session.records.song_bests());
                     }
+                    LibraryEvent::Records(_) => {}
                     LibraryEvent::Cached(list) => songs.set_songs(list, false),
-                    LibraryEvent::Scanned(list) => songs.set_songs(list, true),
+                    LibraryEvent::Scanned(list) => {
+                        songs.set_songs(list, true);
+                        if let Showing::Settings(screen) = &mut screen {
+                            screen.set_folder_songs(
+                                songs.folder_counts(&screen.settings().song_folders),
+                            );
+                        }
+                    }
                 }
                 redraw = true;
             }
@@ -296,16 +440,21 @@ pub fn run(start: Start) -> Result<()> {
         screen = match screen {
             Showing::Songs => match songs.update(&presses, &typed, dt) {
                 SongsNext::Stay => {
-                    update_preview(
-                        &mut preview,
-                        songs.preview(),
-                        &audio,
-                        session.origin,
-                        dt as f32,
-                    );
+                    let wanted = songs.preview().filter(|_| session.settings.sound.preview);
+                    update_preview(&mut preview, wanted, &audio, &session, dt as f32);
                     Showing::Songs
                 }
                 SongsNext::Quit => break,
+                SongsNext::Settings => {
+                    preview = None;
+                    folders_when_opened = session.settings.song_folders.clone();
+                    Showing::Settings(Box::new(SettingsScreen::new(
+                        session.theme.clone(),
+                        session.settings.clone(),
+                        facts(&audio, &app, &session, &songs),
+                        songs.selected_cover(),
+                    )))
+                }
                 SongsNext::Sing(song) => {
                     preview = None;
                     let path = song.path.clone();
@@ -323,6 +472,46 @@ pub fn run(start: Start) -> Result<()> {
                     }
                 }
             },
+            Showing::Settings(mut settings) => {
+                let next = settings.update(&presses);
+                let wanted = settings.settings().clone();
+                apply_settings(
+                    &mut session,
+                    &wanted,
+                    (&mut app, &mut input),
+                    (&mut songs, &mut settings),
+                );
+                let rescan = |session: &Session, songs: &mut SongsScreen| {
+                    songs.set_folders(folder_names(&session.settings));
+                    songs.set_loading();
+                    paths.as_ref().map(|paths| {
+                        library::start(
+                            session.settings.song_folders.clone(),
+                            paths.database.clone(),
+                        )
+                    })
+                };
+                match next {
+                    SettingsNext::Stay => Showing::Settings(settings),
+                    SettingsNext::Close => {
+                        session.save_settings();
+                        if session.settings.song_folders != folders_when_opened {
+                            library = rescan(&session, &mut songs);
+                        }
+                        Showing::Songs
+                    }
+                    SettingsNext::Rescan => {
+                        session.save_settings();
+                        folders_when_opened = session.settings.song_folders.clone();
+                        library = rescan(&session, &mut songs);
+                        Showing::Settings(settings)
+                    }
+                    SettingsNext::PickFolder => {
+                        pick_folder(&app, &session.settings, picked_folders.clone());
+                        Showing::Settings(settings)
+                    }
+                }
+            }
             Showing::Players(mut players) => {
                 let from_keyboard = matches!(input.last_device(), Device::Keyboard);
                 match players.update(
@@ -350,23 +539,41 @@ pub fn run(start: Start) -> Result<()> {
                     }
                 }
             }
-            Showing::Singing(mut singing) => match singing.update(&pressed, dt) {
-                Next::Stay => Showing::Singing(singing),
-                Next::Quit if session.one_song => break,
-                // Aborted: nothing is saved (SPEC section 10).
-                Next::Quit => {
-                    session.benched.clear();
-                    Showing::Songs
+            Showing::Singing(mut singing) => {
+                let next = singing.update(&presses, dt);
+                if let Some(changed) = singing.take_changes() {
+                    session.keep_sing_changes(changed);
                 }
-                Next::Results => {
-                    let results = singing.results();
-                    let mut mics = singing.into_mics();
-                    mics.append(&mut session.benched);
-                    let shown = finish_song(&mut session, results, &mut text);
-                    songs.set_bests(session.records.song_bests());
-                    Showing::Results(Box::new(shown), mics)
+                match next {
+                    Next::Stay => Showing::Singing(singing),
+                    Next::Quit if session.one_song => break,
+                    // Aborted: nothing is saved (SPEC section 10).
+                    Next::Quit => {
+                        session.benched.clear();
+                        Showing::Songs
+                    }
+                    Next::Restart => {
+                        let mics = singing.into_mics();
+                        let (setups, mut benched) = sing_again(&session.singers, mics);
+                        session.benched.append(&mut benched);
+                        start_singing(&audio, &mut session, setups, &mut text)?
+                    }
+                    Next::ChangePlayers => {
+                        let mut mics = singing.into_mics();
+                        mics.append(&mut session.benched);
+                        mics.sort_by_key(|(slot, _)| *slot);
+                        players_screen(&session, mics)
+                    }
+                    Next::Results => {
+                        let results = singing.results();
+                        let mut mics = singing.into_mics();
+                        mics.append(&mut session.benched);
+                        let shown = finish_song(&mut session, results, &mut text);
+                        songs.set_bests(session.records.song_bests());
+                        Showing::Results(Box::new(shown), mics)
+                    }
                 }
-            },
+            }
             Showing::Results(mut results, mics) => match results.update(&pressed, dt) {
                 ResultsNext::Stay => Showing::Results(results, mics),
                 ResultsNext::NextSong if session.one_song => break,
@@ -384,6 +591,7 @@ pub fn run(start: Start) -> Result<()> {
 
         let animating = match &screen {
             Showing::Songs => songs.is_animating() || covers.is_loading(),
+            Showing::Settings(_) => covers.is_loading(),
             Showing::Players(p) => p.is_animating() || covers.is_loading(),
             Showing::Singing(s) => s.is_animating(),
             Showing::Results(r, _) => r.is_animating() || covers.is_loading(),
@@ -396,10 +604,11 @@ pub fn run(start: Start) -> Result<()> {
             let symbols = input.symbols();
             match &mut screen {
                 Showing::Songs => songs.draw(&mut list, &mut text, symbols, &mut covers),
+                Showing::Settings(s) => s.draw(&mut list, &mut text, symbols, &mut covers),
                 Showing::Players(p) => {
                     p.draw(&mut list, &mut text, symbols, &mut covers, &session.records)
                 }
-                Showing::Singing(s) => s.draw(&mut list, &mut text),
+                Showing::Singing(s) => s.draw(&mut list, &mut text, symbols),
                 Showing::Results(r, _) => r.draw(&mut list, &mut text, &mut covers),
             }
             app.gpu.render(&app.window, &list, text.take_uploads())?;
@@ -407,8 +616,134 @@ pub fn run(start: Start) -> Result<()> {
             redraw = list.is_incomplete();
         }
     }
+    session.save_settings();
     info!("bye");
     Ok(())
+}
+
+fn folder_names(settings: &Settings) -> String {
+    settings
+        .song_folders
+        .iter()
+        .map(|f| f.display().to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The preview's volume from the settings, 0 to 1.
+fn preview_volume(session: &Session) -> f32 {
+    volume(session.settings.sound.preview_volume)
+}
+
+/// What the settings screen lists: monitors, sound outputs, songs found.
+fn facts(
+    audio: &sdl3::AudioSubsystem,
+    app: &app::App,
+    session: &Session,
+    songs: &SongsScreen,
+) -> Facts {
+    let monitors = match app.video.displays() {
+        Ok(displays) => displays.iter().filter_map(|d| d.get_name().ok()).collect(),
+        Err(error) => {
+            warn!("could not list monitors: {error}");
+            Vec::new()
+        }
+    };
+    Facts {
+        monitors,
+        outputs: audio::output_names(audio),
+        folder_songs: songs.folder_counts(&session.settings.song_folders),
+        theme_dimming: session.theme.defaults.video_dim,
+        theme_syllables: session.theme.defaults.syllables_on_notes,
+    }
+}
+
+/// Applies what the settings screen changed, at once.
+fn apply_settings(
+    session: &mut Session,
+    new: &Settings,
+    (app, input): (&mut app::App, &mut Input),
+    (songs, screen): (&mut SongsScreen, &mut SettingsScreen),
+) {
+    if *new == session.settings {
+        return;
+    }
+    let old = std::mem::replace(&mut session.settings, new.clone());
+    if old.look.theme != new.look.theme {
+        info!("theme: {:?}", new.look.theme);
+        session.theme = theme_for(new);
+        songs.set_theme(session.theme.clone());
+        screen.set_theme(session.theme.clone());
+    }
+    if old.controls != new.controls {
+        input.symbols = new.controls.symbols.setting();
+        input.swap_confirm = new.controls.swap_ab;
+    }
+    if old.video.fullscreen != new.video.fullscreen || old.video.monitor != new.video.monitor {
+        apply_window(app, new);
+    }
+}
+
+/// Fullscreen on or off, on the chosen monitor. Rule 5: what can't be done
+/// is logged.
+fn apply_window(app: &mut app::App, settings: &Settings) {
+    let video = &settings.video;
+    let display = video.monitor.as_ref().and_then(|name| {
+        let displays = app.video.displays().ok()?;
+        let found = displays
+            .into_iter()
+            .find(|d| d.get_name().is_ok_and(|n| n == *name));
+        if found.is_none() {
+            info!("the monitor {name} is not there");
+        }
+        found
+    });
+    if video.fullscreen {
+        // A display's own desktop mode puts the window on that display.
+        let mode = display.and_then(|d| d.get_mode().ok());
+        if let Err(error) = app.window.set_display_mode(mode) {
+            warn!("could not choose the monitor: {error}");
+        }
+        if let Err(error) = app.window.set_fullscreen(true) {
+            warn!("could not go fullscreen: {error}");
+        }
+    } else {
+        if let Err(error) = app.window.set_fullscreen(false) {
+            warn!("could not leave fullscreen: {error}");
+        }
+        // Wayland lets the desktop place windows: this works on X11 only.
+        if let Some(bounds) = display.and_then(|d| d.get_bounds().ok()) {
+            let (w, h) = app.window.size();
+            let x = bounds.x() + (bounds.width() as i32 - w as i32) / 2;
+            let y = bounds.y() + (bounds.height() as i32 - h as i32) / 2;
+            app.window.set_position(x.into(), y.into());
+        }
+    }
+}
+
+/// Opens the system's folder window. Its answer comes later, on another
+/// thread, through `sender`; cancelling sends nothing.
+fn pick_folder(app: &app::App, settings: &Settings, sender: Sender<PathBuf>) {
+    // SDL refuses a start folder that isn't UTF-8, by panicking: leave
+    // those out.
+    let start = settings
+        .song_folders
+        .first()
+        .filter(|f| f.to_str().is_some() && f.is_dir())
+        .cloned();
+    sdl3::dialog::show_open_folder_dialog(
+        start,
+        false,
+        &app.window,
+        Box::new(move |result, _| match result {
+            Ok(folders) => {
+                for folder in folders {
+                    let _ = sender.send(folder);
+                }
+            }
+            Err(error) => info!("no folder picked: {error:?}"),
+        }),
+    );
 }
 
 /// The players screen for the current song. Only songs from the list have
@@ -420,7 +755,7 @@ fn players_screen(session: &Session, mics: Vec<(usize, Mic)>) -> Showing {
             song,
             mics,
             &session.records,
-            GUEST_DIFFICULTY,
+            session.guest_difficulty(),
         ))),
         None => Showing::Songs,
     }
@@ -484,8 +819,13 @@ fn start_singing(
         .ok_or_else(|| anyhow!("no song to sing"))?;
     let song = &prepared.song;
     let start_s = song.start_s.unwrap_or(0.0);
-    let playback =
-        Playback::start_with_origin(audio, &prepared.tracks, start_s, song.end_s, session.origin)?;
+    let playback = Playback::start_on(
+        audio,
+        &prepared.tracks,
+        (start_s, song.end_s),
+        session.origin,
+        session.settings.sound.output.as_deref(),
+    )?;
     session.singers = setups
         .iter()
         .map(|s| Singer {
@@ -501,8 +841,8 @@ fn start_singing(
         song.clone(),
         playback,
         prepared.files.clone(),
-        setups,
-        session.difficulties,
+        (setups, session.difficulties),
+        session.sing_settings(),
         text,
     );
     Ok(Showing::Singing(Box::new(screen)))
@@ -517,14 +857,27 @@ fn finish_song(session: &mut Session, mut results: Results, text: &mut Text) -> 
         .as_ref()
         .map(|p| p.hash.clone())
         .unwrap_or_default();
-    let judged = judge(
-        &session.records,
-        &results,
-        &session.seats,
-        &hash,
-        writer::now(),
-    );
-    results.pick_highlights(&judged.improved);
+    let scoring = session.settings.singing.scoring;
+    // Scoring off: nothing is judged or saved (SPEC section 8).
+    let judged = if scoring {
+        judge(
+            &session.records,
+            &results,
+            &session.seats,
+            &hash,
+            writer::now(),
+        )
+    } else {
+        Judged {
+            improved: vec![None; results.players.len()],
+            personal_best: vec![false; results.players.len()],
+            song_record: false,
+            performances: Vec::new(),
+        }
+    };
+    if scoring {
+        results.pick_highlights(&judged.improved);
+    }
     for p in &results.players {
         info!("P{}: {} points", p.slot + 1, p.outcome.total);
     }
@@ -563,6 +916,7 @@ fn finish_song(session: &mut Session, mut results: Results, text: &mut Text) -> 
         players,
         song_record: judged.song_record,
         can_change_players: !session.one_song,
+        scoring_off: !scoring,
     };
     ResultsScreen::new(session.theme.clone(), results, info, text)
 }
@@ -631,7 +985,7 @@ fn handle_mic_event(
     text: &mut Text,
 ) {
     let has_mic = |screen: &Showing, id: u32| match screen {
-        Showing::Songs => true,
+        Showing::Songs | Showing::Settings(_) => true,
         Showing::Players(p) => p.has_mic(id),
         Showing::Singing(s) => s.has_mic(id),
         Showing::Results(_, mics) => mics.iter().any(|(_, m)| m.info.id == id),
@@ -651,7 +1005,7 @@ fn handle_mic_event(
                     info!("microphone plugged in: {}", info.name);
                     match screen {
                         Showing::Players(p) => {
-                            p.add_mic(opened, &session.records, GUEST_DIFFICULTY);
+                            p.add_mic(opened, &session.records, session.guest_difficulty());
                         }
                         Showing::Singing(s) => {
                             s.add_mic(opened, text);
@@ -661,7 +1015,7 @@ fn handle_mic_event(
                                 mics.push((slot, opened));
                             }
                         }
-                        Showing::Songs => {}
+                        Showing::Songs | Showing::Settings(_) => {}
                     }
                 }
                 Err(error) => warn!("{error:#}"),
@@ -689,9 +1043,11 @@ fn update_preview(
     preview: &mut Option<Preview>,
     wanted: Option<(PathBuf, f64)>,
     audio: &sdl3::AudioSubsystem,
-    origin: Instant,
+    session: &Session,
     dt: f32,
 ) {
+    let most = preview_volume(session);
+    let output = session.settings.sound.output.as_deref();
     let same = match (&*preview, &wanted) {
         (Some(p), Some((path, _))) => p.audio == *path,
         (None, None) => true,
@@ -704,7 +1060,7 @@ fn update_preview(
                 path: path.clone(),
                 role: Role::Music,
             };
-            match Playback::start_with_origin(audio, &[track], from_s, None, origin) {
+            match Playback::start_on(audio, &[track], (from_s, None), session.origin, output) {
                 Ok(playback) => {
                     playback.set_volume(Role::Music, 0.0);
                     *preview = Some(Preview {
@@ -718,9 +1074,10 @@ fn update_preview(
         }
     }
     if let Some(p) = preview
-        && p.volume < PREVIEW_VOLUME
+        && p.volume != most
     {
-        p.volume = (p.volume + dt.min(0.1) * PREVIEW_VOLUME / PREVIEW_FADE_S).min(PREVIEW_VOLUME);
+        // Up slowly at first; down at once when the setting is lowered.
+        p.volume = (p.volume + dt.min(0.1) * most / PREVIEW_FADE_S).min(most);
         p.playback.set_volume(Role::Music, p.volume);
     }
 }

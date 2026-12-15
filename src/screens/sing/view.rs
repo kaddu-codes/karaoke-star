@@ -13,7 +13,8 @@ use crate::song::timing::{beat_to_seconds, seconds_per_beat};
 use crate::song::{NoteKind, Song, Voice};
 
 /// Scroll speed, a setting. SPEC section 8: pixels per second at 1280 wide.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ScrollSpeed {
     Slow,
     #[default]
@@ -48,6 +49,8 @@ pub struct TimedNote {
 #[derive(Debug, Clone)]
 pub struct TimedVoice {
     pub notes: Vec<TimedNote>,
+    /// Each note's syllable, trimmed, in the same order as `notes`.
+    pub syllables: Vec<String>,
     /// Where beat 0 is, and how long a beat lasts, in seconds.
     pub gap_s: f64,
     pub beat_s: f64,
@@ -75,7 +78,7 @@ impl TimedVoice {
 
     pub fn new(song: &Song, voice: &Voice) -> Self {
         let seconds = |beat: i32| beat_to_seconds(song, f64::from(beat));
-        let mut notes = Vec::new();
+        let mut notes: Vec<(TimedNote, String)> = Vec::new();
         let mut line_ends_s = Vec::new();
         let mut lines = Vec::new();
         for line in &voice.lines {
@@ -83,14 +86,15 @@ impl TimedVoice {
                 continue;
             };
             for note in &line.notes {
-                notes.push(TimedNote {
+                let timed = TimedNote {
                     start_s: seconds(note.start_beat),
                     end_s: seconds(note.end_beat()),
                     start_beat: note.start_beat,
                     end_beat: note.end_beat(),
                     pitch: note.pitch,
                     kind: note.kind,
-                });
+                };
+                notes.push((timed, note.text.trim().to_owned()));
             }
             line_ends_s.push(seconds(last.end_beat()));
             lines.push(LineRange {
@@ -100,9 +104,11 @@ impl TimedVoice {
                 high: line.notes.iter().map(|n| n.pitch).max().unwrap_or(0),
             });
         }
-        notes.sort_by(|a, b| a.start_s.total_cmp(&b.start_s));
+        notes.sort_by(|a, b| a.0.start_s.total_cmp(&b.0.start_s));
+        let (notes, syllables) = notes.into_iter().unzip();
         TimedVoice {
             notes,
+            syllables,
             gap_s: song.gap_s,
             beat_s: seconds_per_beat(song.bpm),
             line_ends_s,

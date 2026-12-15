@@ -1,5 +1,6 @@
-//! `settings.toml`. Milestone 10 adds the settings screen; until then the
-//! song folders are set in the file or with `karaoke-star add-folder`.
+//! `settings.toml`: what the settings screen (SPEC section 8) changes. Every
+//! field has a default, so a file from an older version, or one edited by
+//! hand with keys left out, still loads.
 
 use std::path::{Path, PathBuf};
 
@@ -7,11 +8,137 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
+use crate::input::glyphs::{PadKind, SymbolSetting};
+use crate::scoring::Difficulty;
+use crate::screens::sing::background::Mode;
+use crate::screens::sing::view::ScrollSpeed;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// Every song below these folders is in the library.
     pub song_folders: Vec<PathBuf>,
+    pub look: Look,
+    pub video: Video,
+    pub sound: Sound,
+    pub singing: Singing,
+    pub controls: Controls,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeName {
+    #[default]
+    Clean,
+    Arcade,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SparkleLevel {
+    #[default]
+    Full,
+    Subtle,
+    Off,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    pub theme: ThemeName,
+    pub sparkles: SparkleLevel,
+    /// "Text and bars: Large".
+    pub large: bool,
+    /// `None`: the theme's own choice.
+    pub syllables_on_notes: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Video {
+    pub background: Mode,
+    /// Percent; `None`: the theme's own.
+    pub dimming: Option<u8>,
+    pub fullscreen: bool,
+    /// The monitor's name; `None`: wherever the window opens.
+    pub monitor: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sound {
+    /// The output's name; `None`: the system's choice.
+    pub output: Option<String>,
+    /// Percent.
+    pub music: u8,
+    pub original_singer: u8,
+    pub preview: bool,
+    pub preview_volume: u8,
+}
+
+impl Default for Sound {
+    fn default() -> Self {
+        Sound {
+            output: None,
+            music: 100,
+            original_singer: 100,
+            preview: true,
+            preview_volume: 60,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Singing {
+    pub scoring: bool,
+    pub scroll_speed: ScrollSpeed,
+    pub guest_difficulty: Difficulty,
+}
+
+impl Default for Singing {
+    fn default() -> Self {
+        Singing {
+            scoring: true,
+            scroll_speed: ScrollSpeed::Normal,
+            guest_difficulty: Difficulty::Medium,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Symbols {
+    #[default]
+    Auto,
+    Xbox,
+    PlayStation,
+    Nintendo,
+    Steam,
+}
+
+impl Symbols {
+    pub fn setting(self) -> SymbolSetting {
+        match self {
+            Symbols::Auto => SymbolSetting::Auto,
+            Symbols::Xbox => SymbolSetting::Fixed(PadKind::Xbox),
+            Symbols::PlayStation => SymbolSetting::Fixed(PadKind::PlayStation),
+            Symbols::Nintendo => SymbolSetting::Fixed(PadKind::Nintendo),
+            Symbols::Steam => SymbolSetting::Fixed(PadKind::Steam),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Controls {
+    pub symbols: Symbols,
+    pub swap_ab: bool,
+}
+
+/// A percent setting as a volume from 0 to 1.
+pub fn volume(percent: u8) -> f32 {
+    f32::from(percent.min(100)) / 100.0
 }
 
 impl Default for Settings {
@@ -22,6 +149,11 @@ impl Default for Settings {
             .unwrap_or_else(|| PathBuf::from("Music"));
         Settings {
             song_folders: vec![music.join("UltraStar")],
+            look: Look::default(),
+            video: Video::default(),
+            sound: Sound::default(),
+            singing: Singing::default(),
+            controls: Controls::default(),
         }
     }
 }
@@ -97,6 +229,28 @@ mod tests {
         // Unknown keys from a newer version don't lose the folders.
         std::fs::write(&path, "song_folders = [\"/x\"]\nlater = true\n").expect("write");
         assert_eq!(Settings::load(&path).song_folders, [PathBuf::from("/x")]);
+        // Every section survives a save and a load.
+        let mut all = Settings::default();
+        all.look.theme = ThemeName::Arcade;
+        all.look.sparkles = SparkleLevel::Subtle;
+        all.look.syllables_on_notes = Some(true);
+        all.video.background = Mode::Plain;
+        all.video.dimming = Some(35);
+        all.video.monitor = Some("HDMI-A-1".to_owned());
+        all.sound.output = Some("USB Audio".to_owned());
+        all.sound.original_singer = 30;
+        all.singing.scoring = false;
+        all.singing.scroll_speed = ScrollSpeed::Fast;
+        all.singing.guest_difficulty = Difficulty::Hard;
+        all.controls.symbols = Symbols::PlayStation;
+        all.controls.swap_ab = true;
+        all.save(&path).expect("saves");
+        assert_eq!(Settings::load(&path), all);
+        // A section with keys left out keeps their defaults.
+        std::fs::write(&path, "[sound]\nmusic = 80\n").expect("write");
+        let loaded = Settings::load(&path);
+        assert_eq!(loaded.sound.music, 80);
+        assert_eq!(loaded.sound.preview_volume, 60);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

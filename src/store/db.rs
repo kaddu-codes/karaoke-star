@@ -67,6 +67,11 @@ const MIGRATIONS: &[&str] = &[
         slot INTEGER PRIMARY KEY,
         seat TEXT NOT NULL
     );",
+    // 3: corrections to songs, kept here as song folders are never written.
+    "CREATE TABLE song_overrides (
+        song_hash TEXT PRIMARY KEY,
+        lyric_offset_ms INTEGER NOT NULL DEFAULT 0
+    );",
 ];
 
 pub struct Database {
@@ -204,7 +209,7 @@ fn difficulty_of(code: i64) -> Difficulty {
 }
 
 /// Built-in pictures are stored as "builtin:<number>", so own files can
-/// be stored as paths later (milestone 10).
+/// be stored as paths later (milestone 10b).
 fn avatar_code(avatar: usize) -> String {
     format!("builtin:{avatar}")
 }
@@ -278,6 +283,21 @@ impl Database {
                 *place = Seat::from_code(&seat);
             }
         }
+
+        let mut statement = self
+            .connection
+            .prepare("SELECT song_hash, lyric_offset_ms FROM song_overrides")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        for row in rows {
+            let (hash, ms) = row?;
+            if ms != 0 {
+                records
+                    .lyric_offsets
+                    .insert(hash, ms.clamp(-60_000, 60_000) as i32);
+            }
+        }
         Ok(records)
     }
 
@@ -321,6 +341,16 @@ impl Database {
                 count(o.lines_total),
                 p.sung_at
             ],
+        )?;
+        Ok(())
+    }
+
+    /// A song's lyric timing, in ms: positive shows the notes later.
+    pub fn save_lyric_offset(&self, song_hash: &str, ms: i32) -> Result<()> {
+        self.connection.execute(
+            "INSERT INTO song_overrides (song_hash, lyric_offset_ms) VALUES (?1, ?2)
+             ON CONFLICT(song_hash) DO UPDATE SET lyric_offset_ms = excluded.lyric_offset_ms",
+            params![song_hash, i64::from(ms)],
         )?;
         Ok(())
     }
@@ -416,6 +446,10 @@ mod tests {
             Some(Seat::Out),
         ];
         db.save_lineup(&lineup).expect("saves");
+        db.save_lyric_offset("abc", 50).expect("saves");
+        db.save_lyric_offset("abc", -75).expect("changes");
+        db.save_lyric_offset("zero", 0).expect("saves");
+        records.lyric_offsets.insert("abc".to_owned(), -75);
         records.profiles.push(harder);
         records.performances.push(performance);
         records.lineup = lineup;
