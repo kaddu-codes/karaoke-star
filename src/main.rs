@@ -4,15 +4,11 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::Result;
-use karaoke_star::theme::Theme;
 use karaoke_star::{app, check, play, sing, testsong};
-use sdl3::event::Event;
-use sdl3::keyboard::Keycode;
-use tracing::info;
 
 const USAGE: &str = "\
 Usage:
-  karaoke-star                          start the game
+  karaoke-star                          start the game (for now: sings the test song)
   karaoke-star check <folder>           check the songs in a folder and report problems
   karaoke-star sing <song.txt>          sing one song (notes and lyrics; no mic yet)
   karaoke-star play <song.txt>          play a song's audio and log the clock (for testing)
@@ -49,34 +45,9 @@ fn main() -> Result<ExitCode> {
     }
 }
 
-/// The game. So far it opens the window and clears it; Esc closes it.
+/// The game. Until the song list exists (milestone 8), it sings the
+/// generated test song, so a plain `cargo run` shows something useful.
 fn run_game() -> Result<()> {
-    let mut app = app::open(None)?;
-    let background = Theme::clean().ui.ground;
-
-    // Draw only when something changed (SPEC section 12: when nothing moves,
-    // don't redraw). For now that is the first frame and window changes.
-    let mut needs_redraw = true;
-    'running: loop {
-        if needs_redraw {
-            app.gpu.clear(&app.window, background)?;
-            needs_redraw = false;
-        }
-
-        // Sleep until something happens, then handle everything that is queued.
-        let first = app.events.wait_event();
-        for event in std::iter::once(first).chain(app.events.poll_iter()) {
-            match event {
-                Event::Quit { .. }
-                | Event::KeyDown {
-                    keycode: Some(Keycode::Escape),
-                    ..
-                } => break 'running,
-                event => needs_redraw |= app::needs_redraw(&event),
-            }
-        }
-    }
-
-    info!("bye");
-    Ok(())
+    let song = testsong::ensure_in_cache()?;
+    sing::run(&song)
 }

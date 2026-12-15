@@ -9,7 +9,7 @@
 
 use std::f64::consts::TAU;
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
@@ -234,6 +234,25 @@ pub fn write(parent: &Path) -> Result<()> {
         println!("wrote {}", folder.display());
     }
     Ok(())
+}
+
+/// The test song in our cache folder (`~/.cache/karaoke-star/test-songs`),
+/// written there first if it isn't yet. Returns the solo song's `.txt`.
+pub fn ensure_in_cache() -> Result<PathBuf> {
+    let dirs = directories::ProjectDirs::from("", "", "karaoke-star")
+        .context("no home folder to keep the test song in")?;
+    let parent = dirs.cache_dir().join("test-songs");
+    let name = "Karaoke Star - Test Song";
+    let song = parent.join(name).join(format!("{name}.txt"));
+    if !song.exists() {
+        // Start clean, in case an earlier write stopped halfway.
+        if parent.exists() {
+            std::fs::remove_dir_all(&parent)
+                .with_context(|| format!("could not clear {}", parent.display()))?;
+        }
+        write(&parent)?;
+    }
+    Ok(song)
 }
 
 #[cfg(test)]
