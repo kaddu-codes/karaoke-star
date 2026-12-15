@@ -5,6 +5,7 @@
 //! window gives more design units in that direction, so backgrounds and the
 //! note area can extend to fill it.
 
+use super::backdrop::Backdrop;
 use crate::theme::Rgba;
 
 pub const DESIGN_WIDTH: f32 = 1280.0;
@@ -109,6 +110,8 @@ pub struct DrawList {
     pub width: f32,
     pub height: f32,
     pub clear: Rgba,
+    /// A video frame or picture behind everything, filling the window.
+    pub backdrop: Option<Backdrop>,
     pub(crate) instances: Vec<Instance>,
     /// Set when something could not be drawn this frame (the glyph atlas
     /// was full) and the next frame should be drawn soon to fix it.
@@ -125,6 +128,7 @@ impl DrawList {
             width: w / scale,
             height: h / scale,
             clear,
+            backdrop: None,
             instances: Vec::new(),
             incomplete: false,
         }

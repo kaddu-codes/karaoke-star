@@ -396,7 +396,7 @@ Do them in order. Each ends with something the owner can try.
 
 Milestones 2 to 4 carry the most risk: sync and video. Don't build menus before they are solid.
 
-**Test song.** Generate it, don't download one: a script that writes a short `.txt`, matching sine-wave audio with clicks on each note, and a video showing a running timecode. Include a duet version. It makes sync visible and gives scoring tests a "perfect singer" by feeding the tones into the pitch detector.
+**Test song.** Generate it, don't download one: a script that writes a short `.txt` and matching sine-wave audio with clicks on each note. Include a duet version. It makes sync audible and gives scoring tests a "perfect singer" by feeding the tones into the pitch detector. Video is tested with the owner's own songs instead of a generated one: `tests/video_real_file.rs` plays the file named by `KS_TEST_VIDEO`, and nothing from those songs goes into git.
 
 ## 14. Later
 

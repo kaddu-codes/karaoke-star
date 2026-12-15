@@ -5,19 +5,25 @@
 //! screen reads `Playback::position_s` once per frame and derives note
 //! positions, the pitch view, lyric highlights and the progress bar from it.
 //! Frame time is only used for the 3-2-1 countdown, which runs while the
-//! music is paused.
+//! music is paused, and for how long a notice stays up.
+//!
+//! The video's position is derived from the same clock, see
+//! `timing::video_time`.
 
+pub mod background;
 pub mod view;
 
 use crate::audio::Playback;
+use crate::gpu::backdrop::Backdrop;
 use crate::gpu::draw::{DrawList, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
 use crate::input::Action;
 use crate::song::lyrics::{self, Phrase};
-use crate::song::timing::last_note_end_s;
+use crate::song::timing::{last_note_end_s, video_time};
 use crate::song::{NoteKind, Song};
 use crate::strings;
 use crate::theme::{Rgba, Theme};
+use background::{Background, BackgroundFiles, Mode};
 use view::{PitchView, ScrollSpeed, TimedVoice, note_area_visibility};
 
 /// SPEC section 5, "Resume after pause": go back this far, then count down.
@@ -27,6 +33,8 @@ const COUNTDOWN_S: f64 = 3.0;
 const SEEK_STEP_S: f64 = 5.0;
 /// SPEC section 8: the "now" line is at 25% of the width.
 const NOW_LINE_AT: f32 = 0.25;
+/// How long a notice (a missing codec, a background change) stays up.
+const NOTICE_S: f64 = 5.0;
 
 /// What the screen wants after an update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +59,13 @@ struct Lane {
     label: Option<TextBlock>,
 }
 
+/// A short message at the top right.
+struct Notice {
+    text: String,
+    block: Option<TextBlock>,
+    left_s: f64,
+}
+
 /// A shaped lyric line, remembered while it is on screen.
 struct ShapedLine {
     phrase: usize,
@@ -68,6 +83,10 @@ pub struct SingScreen {
     speed: ScrollSpeed,
     state: State,
     position_s: f64,
+    background: Background,
+    /// This frame's video frame or picture, chosen in `update`.
+    backdrop: Option<Backdrop>,
+    notice: Option<Notice>,
 
     title: TextBlock,
     paused: TextBlock,
@@ -79,7 +98,13 @@ pub struct SingScreen {
 }
 
 impl SingScreen {
-    pub fn new(theme: Theme, song: Song, playback: Playback, text: &mut Text) -> SingScreen {
+    pub fn new(
+        theme: Theme,
+        song: Song,
+        playback: Playback,
+        files: BackgroundFiles,
+        text: &mut Text,
+    ) -> SingScreen {
         let sing = &theme.sing;
         let notes = &theme.notes;
         let start_s = song.start_s.unwrap_or(0.0);
@@ -131,7 +156,19 @@ impl SingScreen {
             text.layout("3", big),
         ];
 
+        // Settings (milestone 10) will choose the mode; Video falls back by
+        // itself when there is none.
+        let background = Background::new(
+            files,
+            Mode::Video,
+            sing.cover_blur,
+            video_time(&song, start_s),
+        );
+
         SingScreen {
+            background,
+            backdrop: None,
+            notice: None,
             phrases: lyrics::phrases(&song),
             lanes,
             start_s,
@@ -152,11 +189,12 @@ impl SingScreen {
 
     /// True while something on screen moves, so every frame must be drawn.
     pub fn is_animating(&self) -> bool {
-        match self.state {
+        let moving = match self.state {
             State::Playing => !self.playback.is_finished(),
             State::Paused => false,
             State::Countdown(_) => true,
-        }
+        };
+        moving || self.notice.is_some() || self.background.is_loading()
     }
 
     /// Handles this frame's actions. `dt` is the frame time, used only for
@@ -178,6 +216,23 @@ impl SingScreen {
         }
         // The only clock: read once per frame, used for everything drawn.
         self.position_s = self.playback.position_s();
+        self.backdrop = self
+            .background
+            .backdrop_at(video_time(&self.song, self.position_s));
+
+        if let Some(notice) = &mut self.notice {
+            notice.left_s -= dt;
+            if notice.left_s <= 0.0 {
+                self.notice = None;
+            }
+        }
+        if let Some(text) = self.background.take_notice() {
+            self.notice = Some(Notice {
+                text,
+                block: None,
+                left_s: NOTICE_S,
+            });
+        }
         Next::Stay
     }
 
@@ -205,6 +260,9 @@ impl SingScreen {
                     .seek((self.position_s - SEEK_STEP_S).max(self.start_s));
             }
             (_, Action::Right) => self.playback.seek(self.position_s + SEEK_STEP_S),
+            (_, Action::Background) => self
+                .background
+                .cycle(video_time(&self.song, self.position_s)),
             _ => {}
         }
         None
@@ -212,13 +270,42 @@ impl SingScreen {
 
     pub fn draw(&mut self, list: &mut DrawList, text: &mut Text) {
         let t = self.position_s;
-        // First, while nothing else borrows `self`: it may shape new lines.
+        // Behind everything: the video or picture, dimmed so the notes and
+        // lyrics stay readable.
+        list.backdrop = self.backdrop.clone();
+        if list.backdrop.is_some() {
+            let amount = f32::from(self.theme.defaults.video_dim.min(100)) / 100.0;
+            list.rect(
+                0.0,
+                0.0,
+                list.width,
+                list.height,
+                &Shape::filled(self.theme.sing.dim.faded(amount)),
+            );
+        }
+        // Next, while nothing else borrows `self`: it may shape new lines.
         self.draw_lyrics(list, text, t);
 
         let theme = &self.theme;
         let sing = &theme.sing;
         list.clear = sing.background;
         let top = list.top_offset();
+
+        if let Some(notice) = &mut self.notice {
+            let block = notice.block.get_or_insert_with(|| {
+                text.layout(
+                    &notice.text,
+                    TextStyle::new(sing.notice_size, sing.title_weight),
+                )
+            });
+            text.draw(
+                list,
+                block,
+                list.width - sing.title_x - block.width,
+                sing.title_y + top,
+                |_| sing.notice,
+            );
+        }
 
         text.draw(list, &self.title, sing.title_x, sing.title_y + top, |_| {
             sing.title

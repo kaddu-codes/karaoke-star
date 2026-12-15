@@ -24,6 +24,9 @@ pub enum Action {
     Down,
     Left,
     Right,
+    /// Video, picture or plain background. Keyboard only until the pause
+    /// menu (milestone 10) offers it to controllers.
+    Background,
 }
 
 /// The action for an event, if it is a key or button press that has one.
@@ -65,6 +68,7 @@ fn from_key(key: Keycode, keymod: Mod) -> Option<Action> {
         Keycode::Down => Action::Down,
         Keycode::Left => Action::Left,
         Keycode::Right => Action::Right,
+        Keycode::V => Action::Background,
         _ => return None,
     })
 }

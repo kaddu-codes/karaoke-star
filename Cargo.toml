@@ -9,6 +9,7 @@ cosmic-text = "0.19"
 directories = "6.0.0"
 encoding_rs = "0.8.44"
 ffmpeg-next = "9.1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
 rtrb = "0.4.1"
 sdl3 = "0.23"
 serde = { version = "1", features = ["derive"] }

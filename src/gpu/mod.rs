@@ -5,6 +5,7 @@
 //! fill a `DrawList`; `render` uploads it and draws it in one pass.
 
 pub mod atlas;
+pub mod backdrop;
 pub mod draw;
 pub mod text;
 
@@ -27,6 +28,7 @@ use sdl3::video::Window;
 use tracing::warn;
 
 use crate::theme::Rgba;
+use backdrop::Backdrops;
 use draw::{DrawList, Instance};
 use text::{ATLAS_SIZE, Upload};
 
@@ -40,6 +42,7 @@ const FIRST_CAPACITY: usize = 4096;
 // made from the device must go before the device itself.
 pub struct Gpu {
     pipeline: GraphicsPipeline,
+    backdrops: Backdrops,
     atlas: Texture<'static>,
     sampler: Sampler,
     instances: Option<InstanceBuffers>,
@@ -74,6 +77,7 @@ impl Gpu {
             .context("could not attach the GPU to the window")?;
 
         let pipeline = create_pipeline(&device, window)?;
+        let backdrops = Backdrops::new(&device, window)?;
         let atlas = device
             .create_texture(
                 TextureCreateInfo::new()
@@ -100,6 +104,7 @@ impl Gpu {
 
         Ok(Self {
             pipeline,
+            backdrops,
             atlas,
             sampler,
             instances: None,
@@ -134,14 +139,18 @@ impl Gpu {
             self.ensure_capacity(count)?;
         }
         let glyph_transfer = self.glyph_transfer(&uploads)?;
+        let backdrop_upload = self
+            .backdrops
+            .prepare(&self.device, list.backdrop.as_ref())?;
 
         let command_buffer = self
             .device
             .acquire_command_buffer()
             .context("could not get a GPU command buffer")?;
 
-        // Copy first: the instances, and glyph pixels into the atlas.
-        if count > 0 || glyph_transfer.is_some() {
+        // Copy first: the instances, glyph pixels into the atlas, and the
+        // background.
+        if count > 0 || glyph_transfer.is_some() || backdrop_upload.is_some() {
             let copy = self
                 .device
                 .begin_copy_pass(&command_buffer)
@@ -182,6 +191,9 @@ impl Gpu {
                     );
                 }
             }
+            if let Some(pending) = &backdrop_upload {
+                self.backdrops.upload(&copy, pending);
+            }
             self.device.end_copy_pass(copy);
         }
 
@@ -202,6 +214,17 @@ impl Gpu {
                     .device
                     .begin_render_pass(&command_buffer, &targets, None)
                     .context("could not start a render pass")?;
+                if let Some(backdrop) = &list.backdrop
+                    && self.backdrops.has(backdrop)
+                {
+                    self.backdrops.draw(
+                        &pass,
+                        &command_buffer,
+                        &self.sampler,
+                        backdrop,
+                        (screen[0], screen[1]),
+                    );
+                }
                 if let Some(buffers) = &self.instances
                     && count > 0
                 {
@@ -360,16 +383,31 @@ fn instance_bytes(instances: &[Instance]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(instances.as_ptr().cast::<u8>(), size_of_val(instances)) }
 }
 
-/// Copies `bytes` to the start of a transfer buffer. The sdl3 crate's own
-/// `map` doesn't check for failure, so this calls SDL directly.
+/// Copies `bytes` to the start of a transfer buffer.
 fn write_transfer(device: &Device, transfer: &TransferBuffer, bytes: &[u8]) -> Result<()> {
-    if bytes.len() > transfer.len() as usize {
+    write_transfer_parts(device, transfer, &[(0, bytes)])
+}
+
+/// Copies each `(offset, bytes)` into a transfer buffer. The sdl3 crate's
+/// own `map` doesn't check for failure, so this calls SDL directly.
+fn write_transfer_parts(
+    device: &Device,
+    transfer: &TransferBuffer,
+    parts: &[(usize, &[u8])],
+) -> Result<()> {
+    let size = transfer.len() as usize;
+    if parts
+        .iter()
+        .any(|(offset, bytes)| offset.checked_add(bytes.len()).is_none_or(|end| end > size))
+    {
         return Err(anyhow!("upload larger than its buffer"));
     }
     // SAFETY: both handles are valid for the duration of the call. Mapping
     // with `cycle = true` gives memory the GPU is not reading. SDL returns
     // null on failure, which we check, and otherwise at least
-    // `transfer.len()` writable bytes, of which we write `bytes.len()`.
+    // `transfer.len()` writable bytes. Every part was checked above to end
+    // within that, and parts come from separate slices, so source and
+    // destination never overlap.
     unsafe {
         let memory = sdl3::sys::gpu::SDL_MapGPUTransferBuffer(device.raw(), transfer.raw(), true)
             .cast::<u8>();
@@ -379,7 +417,9 @@ fn write_transfer(device: &Device, transfer: &TransferBuffer, bytes: &[u8]) -> R
                 sdl3::get_error()
             ));
         }
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), memory, bytes.len());
+        for (offset, bytes) in parts {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), memory.add(*offset), bytes.len());
+        }
         sdl3::sys::gpu::SDL_UnmapGPUTransferBuffer(device.raw(), transfer.raw());
     }
     Ok(())

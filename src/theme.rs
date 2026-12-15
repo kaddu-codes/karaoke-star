@@ -214,6 +214,13 @@ pub struct Sing {
     pub progress_height: f32,
     pub progress_track: Rgba,
     pub progress_fill: Rgba,
+    /// Laid over a video or picture so notes and lyrics stay readable. How
+    /// strongly is `defaults.video_dim`.
+    pub dim: Rgba,
+    /// Blur radius for a cover shown as the background picture.
+    pub cover_blur: f32,
+    pub notice_size: f32,
+    pub notice: Rgba,
 }
 
 const CLEAN: &str = include_str!("../themes/clean.toml");

@@ -5,7 +5,7 @@
 //! each note starts. Played next to the notes on screen, any drift is easy to
 //! hear and see. The lyrics are the note numbers. A duet version alternates
 //! lines between the two voices and ends with a line they sing together.
-//! (The video with a running timecode comes with milestone 4.)
+//! Video is tested with real songs instead, see `tests/video_real_file.rs`.
 
 use std::f64::consts::TAU;
 use std::fmt::Write as _;

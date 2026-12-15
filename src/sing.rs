@@ -13,7 +13,9 @@ use crate::audio::Playback;
 use crate::gpu::draw::DrawList;
 use crate::gpu::text::Text;
 use crate::input::{self, Controllers};
+use crate::library::files::{Lookup, find_file};
 use crate::play::tracks_for_song;
+use crate::screens::sing::background::BackgroundFiles;
 use crate::screens::sing::{Next, SingScreen};
 use crate::song;
 use crate::theme::{Rgba, Theme};
@@ -34,6 +36,15 @@ pub fn run(song_path: &Path) -> Result<()> {
     let song = parsed.song;
     let folder = song_path.parent().unwrap_or(Path::new("."));
     let tracks = tracks_for_song(folder, &song)?;
+    let find = |name: &Option<String>| match name.as_deref().map(|n| find_file(folder, n)) {
+        Some(Lookup::Found(path)) => Some(path),
+        _ => None,
+    };
+    let files = BackgroundFiles {
+        video: find(&song.video),
+        background: find(&song.background),
+        cover: find(&song.cover),
+    };
     let theme = Theme::clean();
 
     // Reading the system's fonts is slow: do it while the window opens.
@@ -58,10 +69,10 @@ pub fn run(song_path: &Path) -> Result<()> {
     let playback = Playback::start(&audio, &tracks, start_s, song.end_s)?;
     info!(
         "singing {} - {}. Pause: Esc, F10 or Start; Enter resumes, Esc again quits. \
-         Left/Right: seek 5 s.",
+         Left/Right: seek 5 s. V: video, picture or plain background.",
         song.artist, song.title
     );
-    let mut screen = SingScreen::new(theme, song, playback, &mut text);
+    let mut screen = SingScreen::new(theme, song, playback, files, &mut text);
 
     let mut last_frame = Instant::now();
     let mut redraw = true;

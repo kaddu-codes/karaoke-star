@@ -98,3 +98,7 @@ countdown_size = 96
 progress_height = 4
 progress_track = "#ffffff33"
 progress_fill = "#ffd42e"
+dim = "#1a0738"
+cover_blur = 46
+notice_size = 15
+notice = "#dccffa"

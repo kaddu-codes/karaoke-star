@@ -1,9 +1,14 @@
-//! FFmpeg: audio and video decoding.
+//! FFmpeg: audio and video decoding, and background pictures.
 //!
-//! Milestone 0 only starts FFmpeg, logs its version and checks that the codecs
-//! most songs need are present.
+//! `init` starts FFmpeg, logs its version and checks that the codecs most
+//! songs need are present.
 
 pub mod audio;
+pub mod color;
+pub mod picture;
+pub mod video;
+
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::Result;
 use ffmpeg_next as ffmpeg;
@@ -54,6 +59,22 @@ fn missing_decoders(is_present: impl Fn(Id) -> bool) -> Vec<&'static str> {
         .filter(|(id, _)| !is_present(*id))
         .map(|(_, name)| *name)
         .collect()
+}
+
+/// A readable name for a codec: ours for the common ones ("H.264"),
+/// FFmpeg's for the rest.
+pub fn codec_name(id: Id) -> String {
+    WANTED_DECODERS
+        .iter()
+        .find(|(wanted, _)| *wanted == id)
+        .map_or_else(|| id.name().to_uppercase(), |(_, name)| (*name).to_owned())
+}
+
+/// A new number for each video frame and picture, so the GPU can tell
+/// whether what it has uploaded is still current.
+pub fn next_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// FFmpeg packs versions as `major << 16 | minor << 8 | micro`.

@@ -99,3 +99,7 @@ countdown_size = 96
 progress_height = 3
 progress_track = "#ffffff2e"
 progress_fill = "#ffffff"
+dim = "#070d16"            # laid over a video or picture; how much: defaults.video_dim
+cover_blur = 46           # a cover used as the picture is blurred this much
+notice_size = 15          # short messages at the top right, such as a missing codec
+notice = "#b9c5d1"
