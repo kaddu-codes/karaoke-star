@@ -90,6 +90,53 @@ pub const SING_AGAIN: &str = "Sing again";
 pub const SHOW_NOTE_LIST: &str = "Show note list";
 pub const HIDE_NOTE_LIST: &str = "Hide note list";
 
+// The song list (designs 02 and 03).
+pub const SONGS: &str = "Songs";
+pub const SEARCH_PLACEHOLDER: &str = "Title, artist, genre, year, language";
+pub const CLEAR: &str = "Clear";
+pub const FILTER_ALL: &str = "All";
+pub const FILTER_DUETS: &str = "Duets";
+pub const FILTER_VIDEO: &str = "With video";
+pub const FILTER_FRESH: &str = "Not sung yet";
+pub const GROUP_TITLE: &str = "Title";
+pub const GROUP_ARTIST: &str = "Artist";
+pub const GROUP_OTHER: &str = "Other";
+pub const DUET: &str = "Duet";
+pub const VIDEO: &str = "Video";
+pub const NOT_SUNG_YET: &str = "Not sung yet";
+pub const SURPRISE_ME: &str = "Surprise me";
+pub const SING: &str = "Sing";
+pub const SPACE: &str = "Space";
+pub const DELETE: &str = "Delete";
+pub const NO_MATCH: &str = "No songs match";
+pub const LOOKING_FOR_SONGS: &str = "Looking for songs\u{2026}";
+pub const HINT_SING: &str = "Sing";
+pub const HINT_BACK: &str = "Back";
+pub const HINT_SEARCH: &str = "Search";
+pub const HINT_SURPRISE: &str = "Surprise me";
+pub const HINT_FILTERS: &str = "Filters";
+pub const HINT_LETTER: &str = "Previous or next letter";
+pub const HINT_SETTINGS: &str = "Settings";
+pub const HINT_TYPE: &str = "Type";
+pub const HINT_DELETE: &str = "Delete";
+pub const HINT_SPACE: &str = "Space";
+pub const HINT_CLOSE_KEYBOARD: &str = "Close keyboard";
+
+pub fn song_count(n: usize) -> String {
+    if n == 1 {
+        "1 song".to_owned()
+    } else {
+        format!("{n} songs")
+    }
+}
+
+/// Where to put songs, when there are none.
+pub fn no_songs(folders: &str) -> String {
+    format!("No songs found in {folders}")
+}
+
+pub const NO_SONGS_HELP: &str = "Add a folder with: karaoke-star add-folder <folder>";
+
 // Hint bars.
 pub const HINT_SELECT: &str = "Select";
 pub const HINT_ADJUST: &str = "Adjust";
@@ -158,6 +205,7 @@ pub fn action_name(action: crate::input::Action) -> &'static str {
         Left => "Left",
         Right => "Right",
         Background => "Background",
+        Erase => "Erase",
     }
 }
 

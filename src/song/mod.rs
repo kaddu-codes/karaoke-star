@@ -3,6 +3,7 @@
 //! Everything here is pure: bytes in, a `Song` out. No files, no SDL, no
 //! FFmpeg. Looking up the files a song names is `library::files`.
 
+pub mod identity;
 pub mod lyrics;
 mod parse;
 mod text;

@@ -22,6 +22,19 @@ enum Mode {
     Diamond = 5,
     Star = 6,
     Crown = 7,
+    Cover = 8,
+}
+
+/// The cover texture holds this many thumbnails across and down.
+pub const COVER_GRID: u32 = 8;
+/// So many covers can be on the GPU at once.
+pub const COVER_SLOTS: usize = (COVER_GRID * COVER_GRID) as usize;
+
+/// A thumbnail to copy into a slot of the cover texture before drawing.
+pub struct CoverUpload {
+    pub slot: usize,
+    /// `THUMB_SIZE` squared RGBA pixels.
+    pub pixels: Vec<u8>,
 }
 
 /// Marker shapes by player slot, SPEC section 8.
@@ -45,6 +58,9 @@ impl MarkerShape {
     }
 }
 
+/// No clipping: everything is inside this.
+const NO_CLIP: [f32; 4] = [-1e9, -1e9, 1e9, 1e9];
+
 /// One rectangle or glyph, as the shader reads it. Pixels, straight alpha.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,6 +72,8 @@ pub struct Instance {
     pub glow: [f32; 4],
     /// radius, outline width, glow radius, mode
     pub params: [f32; 4],
+    /// Drawn only inside this: left, top, right, bottom in pixels.
+    pub clip: [f32; 4],
 }
 
 /// How a rectangle looks. Sizes in design units.
@@ -138,6 +156,10 @@ pub struct DrawList {
     pub clear: Rgba,
     /// A video frame or picture behind everything, filling the window.
     pub backdrop: Option<Backdrop>,
+    /// Thumbnails to put in the cover texture this frame.
+    pub cover_uploads: Vec<CoverUpload>,
+    /// While set, what is added is cut off outside it (pixels).
+    clip: Option<[f32; 4]>,
     pub(crate) instances: Vec<Instance>,
     /// Set when something could not be drawn this frame (the glyph atlas
     /// was full) and the next frame should be drawn soon to fix it.
@@ -155,9 +177,25 @@ impl DrawList {
             height: h / scale,
             clear,
             backdrop: None,
+            cover_uploads: Vec::new(),
+            clip: None,
             instances: Vec::new(),
             incomplete: false,
         }
+    }
+
+    /// Cuts off what is drawn from now on outside `x, y, w, h` (design
+    /// units), as for a list that scrolls under a header. `None` ends it.
+    pub fn set_clip(&mut self, area: Option<(f32, f32, f32, f32)>) {
+        let s = self.scale;
+        self.clip = area.map(|(x, y, w, h)| [x * s, y * s, (x + w) * s, (y + h) * s]);
+    }
+
+    fn push(&mut self, mut instance: Instance) {
+        if let Some(clip) = self.clip {
+            instance.clip = clip;
+        }
+        self.instances.push(instance);
     }
 
     /// Extra design units above and below the 720 of the design, split
@@ -177,7 +215,8 @@ impl DrawList {
             Mode::Shape
         };
         let hatch = shape.hatch * s;
-        self.instances.push(Instance {
+        self.push(Instance {
+            clip: NO_CLIP,
             rect: [x * s, y * s, w * s, h * s],
             uv: [hatch, hatch, hatch, hatch],
             fill: rgba(shape.fill),
@@ -205,7 +244,8 @@ impl DrawList {
         let w = (x0 - x1).abs() + 2.0 * half;
         let h = (y0 - y1).abs() + 2.0 * half;
         let (cx, cy) = (left + w / 2.0, top + h / 2.0);
-        self.instances.push(Instance {
+        self.push(Instance {
+            clip: NO_CLIP,
             rect: [left, top, w, h],
             uv: [x0 - cx, y0 - cy, x1 - cx, y1 - cy],
             fill: rgba(color),
@@ -260,7 +300,8 @@ impl DrawList {
     ) {
         let s = self.scale;
         let half = size / 2.0;
-        self.instances.push(Instance {
+        self.push(Instance {
+            clip: NO_CLIP,
             rect: [
                 (centre.0 - half) * s,
                 (centre.1 - half) * s,
@@ -288,7 +329,8 @@ impl DrawList {
     ) {
         let s = self.scale;
         let height = width * 56.0 / 80.0;
-        self.instances.push(Instance {
+        self.push(Instance {
+            clip: NO_CLIP,
             rect: [x * s, y * s, width * s, height * s],
             uv: [angle, 0.0, 0.0, 0.0],
             fill: rgba(fill),
@@ -299,12 +341,42 @@ impl DrawList {
         });
     }
 
+    /// The thumbnail in cover slot `slot`, with rounded corners. `alpha`
+    /// fades it in.
+    pub fn cover(
+        &mut self,
+        (x, y, w, h): (f32, f32, f32, f32),
+        slot: usize,
+        radius: f32,
+        alpha: f32,
+    ) {
+        if w <= 0.0 || h <= 0.0 || alpha <= 0.0 || slot >= COVER_SLOTS {
+            return;
+        }
+        let s = self.scale;
+        let cell = 1.0 / COVER_GRID as f32;
+        let (u, v) = (
+            (slot as u32 % COVER_GRID) as f32 * cell,
+            (slot as u32 / COVER_GRID) as f32 * cell,
+        );
+        self.push(Instance {
+            clip: NO_CLIP,
+            rect: [x * s, y * s, w * s, h * s],
+            uv: [u, v, u + cell, v + cell],
+            fill: [1.0, 1.0, 1.0, alpha],
+            edge: [0.0; 4],
+            glow: [0.0; 4],
+            params: [radius * s, 0.0, 0.0, Mode::Cover as u8 as f32],
+        });
+    }
+
     /// A glyph from the atlas, already in pixels.
     pub(crate) fn glyph(&mut self, pixel_rect: [f32; 4], uv: [f32; 4], color: Rgba) {
         if color.a <= 0.0 {
             return;
         }
-        self.instances.push(Instance {
+        self.push(Instance {
+            clip: NO_CLIP,
             rect: pixel_rect,
             uv,
             fill: rgba(color),

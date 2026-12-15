@@ -105,6 +105,7 @@ pub struct Theme {
     pub sing: Sing,
     pub results: Results,
     pub widgets: Widgets,
+    pub songs: Songs,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -393,6 +394,143 @@ pub struct Widgets {
     pub key_padding: f32,
     pub key_size: f32,
     pub key_weight: u16,
+}
+
+/// The song list. Designs `02` and `03`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Songs {
+    /// Left and right edge.
+    pub padding: f32,
+    pub header_top: f32,
+    pub header_height: f32,
+    pub header_gap: f32,
+    pub title_size: f32,
+    pub title_weight: u16,
+    /// The most the search field grows to.
+    pub search_width: f32,
+    pub search_size: f32,
+    pub search_fill: Rgba,
+    /// A line inside the search field, if any.
+    pub search_ring: OptionalRgba,
+    pub search_ring_width: f32,
+    /// Search field, chips and small buttons.
+    pub pill_radius: f32,
+    /// "Clear" in the search field.
+    pub small_size: f32,
+    /// The on-screen keyboard button.
+    pub keys_button_width: f32,
+    pub keys_button_height: f32,
+    pub keys_button_fill: Rgba,
+    pub chip_height: f32,
+    pub chip_padding: f32,
+    pub chip_gap: f32,
+    pub chip_size: f32,
+    pub chip_weight: u16,
+    pub chip_fill: Rgba,
+    pub chip_on: Rgba,
+    pub chip_on_text: Rgba,
+    pub count_size: f32,
+    /// Where the grid starts, from the top.
+    pub grid_top: f32,
+    /// Room between the grid and the letter strip.
+    pub grid_right: f32,
+    /// The sticky letter column.
+    pub letter_width: f32,
+    pub letter_gap: f32,
+    pub letter_size: f32,
+    /// "Title", "Artist" while searching.
+    pub group_size: f32,
+    pub letter_weight: u16,
+    pub letter: Rgba,
+    /// Covers are at least this wide; columns fill the row.
+    pub min_cover: f32,
+    pub column_gap: f32,
+    pub row_gap: f32,
+    pub section_gap: f32,
+    pub cover_radius: f32,
+    /// A solid shadow under each cover, if any.
+    pub cover_shadow: OptionalRgba,
+    pub cover_shadow_y: f32,
+    /// Tiles for songs without a cover, picked by the song.
+    pub placeholders: Vec<Rgba>,
+    /// The big first letter on a tile.
+    pub placeholder_text: Rgba,
+    pub placeholder_size: f32,
+    /// Around the selected cover.
+    pub ring: Rgba,
+    pub ring_gap: f32,
+    pub ring_width: f32,
+    pub ring_glow: f32,
+    pub ring_glow_color: Rgba,
+    /// From the cover to its title.
+    pub item_top: f32,
+    pub item_title_size: f32,
+    pub item_title_height: f32,
+    pub item_title_weight: u16,
+    /// The selected song's title.
+    pub item_selected: Rgba,
+    pub item_artist_size: f32,
+    pub item_artist_height: f32,
+    pub item_weight: u16,
+    pub duet_size: f32,
+    pub duet_weight: u16,
+    pub duet_fill: Rgba,
+    pub duet_text: Rgba,
+    pub duet_inset: f32,
+    pub duet_padding: f32,
+    pub duet_height: f32,
+    pub duet_radius: f32,
+    /// The A to Z strip on the right.
+    pub strip_width: f32,
+    pub strip_size: f32,
+    pub strip_weight: u16,
+    /// The on-screen keyboard.
+    pub keyboard_width: f32,
+    pub keyboard_columns: u32,
+    pub key_height: f32,
+    pub key_gap: f32,
+    pub key_radius: f32,
+    pub key_size: f32,
+    /// Space and Delete.
+    pub key_wide_size: f32,
+    pub key_weight: u16,
+    pub key_fill: Rgba,
+    /// The selected cover, large and soft, behind everything.
+    pub backdrop_opacity: f32,
+    /// Over that cover.
+    pub backdrop_dim: Rgba,
+    pub footer: Rgba,
+    /// The selected song's row, above the hints.
+    pub footer_height: f32,
+    pub footer_cover: f32,
+    pub footer_cover_radius: f32,
+    pub footer_gap: f32,
+    pub footer_title_size: f32,
+    pub footer_title_weight: u16,
+    pub footer_artist_size: f32,
+    pub footer_meta_size: f32,
+    pub footer_score_size: f32,
+    /// The hint row under it.
+    pub hints_height: f32,
+    /// Surprise me and Sing.
+    pub button_height: f32,
+    pub button_gap: f32,
+    pub surprise_padding: f32,
+    pub surprise_size: f32,
+    pub surprise_weight: u16,
+    pub sing_padding: f32,
+    pub sing_size: f32,
+    pub sing_weight: u16,
+    /// "No songs match" and "Looking for songs".
+    pub empty_size: f32,
+    /// How fast the grid catches up with the selection, per second.
+    pub scroll_speed: f32,
+    /// The search and keyboard icons.
+    pub icon_size: f32,
+    pub icon_line: f32,
+    /// The text cursor in the search field.
+    pub caret_width: f32,
 }
 
 const CLEAN: &str = include_str!("../themes/clean.toml");

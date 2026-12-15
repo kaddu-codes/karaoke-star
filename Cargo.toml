@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+any_ascii = "0.3.3"
 anyhow = "1.0.105"
 cosmic-text = "0.19"
 directories = "6.0.0"
@@ -12,12 +13,14 @@ ffmpeg-next = "9.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
 pitch-detection = "0.3"
 rtrb = "0.4.1"
+rusqlite = { version = "0.44", features = ["bundled"] }
 sdl3 = "0.23"
 serde = { version = "1", features = ["derive"] }
 thiserror = "2.0.21"
 toml = "1.2.3"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+unicode-normalization = "0.1.26"
 
 # Optimise dependencies even in debug builds: font loading, glyph drawing and
 # audio decoding are many times slower without it. Our own code stays quick

@@ -3,4 +3,5 @@
 
 pub mod results;
 pub mod sing;
+pub mod songs;
 pub mod sparkles;

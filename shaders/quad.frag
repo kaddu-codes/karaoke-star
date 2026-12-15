@@ -9,8 +9,10 @@ layout(location = 4) in flat vec4 v_edge;
 layout(location = 5) in flat vec4 v_glow;
 layout(location = 6) in flat vec4 v_params;
 layout(location = 7) in flat vec4 v_extra;
+layout(location = 8) in flat vec4 v_clip;
 
 layout(set = 2, binding = 0) uniform sampler2D atlas;
+layout(set = 2, binding = 1) uniform sampler2D covers;
 
 layout(location = 0) out vec4 out_color;
 
@@ -21,6 +23,7 @@ const float MODE_TRIANGLE = 4.0;
 const float MODE_DIAMOND = 5.0;
 const float MODE_STAR = 6.0;
 const float MODE_CROWN = 7.0;
+const float MODE_COVER = 8.0;
 
 vec4 premultiply(vec4 c) {
     return vec4(c.rgb * c.a, c.a);
@@ -110,6 +113,10 @@ float crown(vec2 p) {
 }
 
 void main() {
+    vec2 at = gl_FragCoord.xy;
+    if (at.x < v_clip.x || at.y < v_clip.y || at.x > v_clip.z || at.y > v_clip.w) {
+        discard;
+    }
     float mode = v_params.w;
     if (abs(mode - MODE_GLYPH) < 0.5) {
         float coverage = texture(atlas, v_uv).r;
@@ -120,6 +127,14 @@ void main() {
     float radius = v_params.x;
     float outline = v_params.y;
     float glow_radius = v_params.z;
+
+    // A cover thumbnail with rounded corners, faded by the fill's alpha.
+    if (abs(mode - MODE_COVER) < 0.5) {
+        float inside = clamp(0.5 - rounded_box(v_local, v_half, radius), 0.0, 1.0);
+        vec4 c = texture(covers, v_uv);
+        out_color = vec4(c.rgb, 1.0) * c.a * v_fill.a * inside;
+        return;
+    }
 
     float d;
     // Star: v_extra.x is how much is filled, from the left; the rest is

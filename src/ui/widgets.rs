@@ -40,6 +40,33 @@ fn left(list: &mut DrawList, text: &mut Text, block: &TextBlock, x: f32, rect: R
     text.draw(list, block, x, y, |_| ink);
 }
 
+/// `words` laid out no wider than `max_width`, cut short with "…" if
+/// needed (titles under covers).
+pub fn fitted(text: &mut Text, words: &str, style: TextStyle, max_width: f32) -> TextBlock {
+    let whole = text.layout(words, style);
+    if whole.width <= max_width {
+        return whole;
+    }
+    let chars: Vec<char> = words.chars().collect();
+    let shortened = |n: usize| {
+        let mut s: String = chars[..n].iter().collect();
+        s.truncate(s.trim_end().len());
+        s.push('…');
+        s
+    };
+    // The longest start that fits, found by halving.
+    let (mut lo, mut hi) = (0, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if text.layout(&shortened(mid), style).width <= max_width {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    text.layout(&shortened(lo), style)
+}
+
 /// The style a button's label is laid out in.
 pub fn button_style(theme: &Theme, kind: ButtonKind) -> TextStyle {
     let w = &theme.widgets;
@@ -264,6 +291,18 @@ pub fn row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_text_is_cut_with_an_ellipsis() {
+        let mut text = Text::built_in_only();
+        let style = TextStyle::new(16.0, 600);
+        let short = fitted(&mut text, "Hi", style, 200.0);
+        assert!(short.width < 30.0);
+        let long = "Home Before Snow Falls On The Quiet Town Tonight";
+        let cut = fitted(&mut text, long, style, 140.0);
+        assert!(cut.width <= 140.0, "{}", cut.width);
+        assert!(cut.width > 100.0, "uses the room: {}", cut.width);
+    }
 
     #[test]
     fn options_share_the_spare_room_evenly() {

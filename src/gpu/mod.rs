@@ -27,9 +27,10 @@ use sdl3::pixels::Color;
 use sdl3::video::Window;
 use tracing::warn;
 
+use crate::library::thumbs::THUMB_SIZE;
 use crate::theme::Rgba;
 use backdrop::Backdrops;
-use draw::{DrawList, Instance};
+use draw::{COVER_GRID, CoverUpload, DrawList, Instance};
 use text::{ATLAS_SIZE, Upload};
 
 const VERTEX_SHADER: &[u8] = include_bytes!("../../shaders/quad.vert.spv");
@@ -44,6 +45,8 @@ pub struct Gpu {
     pipeline: GraphicsPipeline,
     backdrops: Backdrops,
     atlas: Texture<'static>,
+    /// Cover thumbnails, `COVER_GRID` squared slots of `THUMB_SIZE`.
+    covers: Texture<'static>,
     sampler: Sampler,
     instances: Option<InstanceBuffers>,
     device: Device,
@@ -90,6 +93,18 @@ impl Gpu {
                     .with_num_levels(1),
             )
             .context("could not create the glyph texture")?;
+        let covers = device
+            .create_texture(
+                TextureCreateInfo::new()
+                    .with_type(TextureType::_2D)
+                    .with_format(TextureFormat::R8g8b8a8Unorm)
+                    .with_usage(TextureUsage::SAMPLER)
+                    .with_width(THUMB_SIZE * COVER_GRID)
+                    .with_height(THUMB_SIZE * COVER_GRID)
+                    .with_layer_count_or_depth(1)
+                    .with_num_levels(1),
+            )
+            .context("could not create the cover texture")?;
         let sampler = device
             .create_sampler(
                 SamplerCreateInfo::new()
@@ -106,6 +121,7 @@ impl Gpu {
             pipeline,
             backdrops,
             atlas,
+            covers,
             sampler,
             instances: None,
             device,
@@ -139,6 +155,7 @@ impl Gpu {
             self.ensure_capacity(count)?;
         }
         let glyph_transfer = self.glyph_transfer(&uploads)?;
+        let cover_transfer = self.cover_transfer(&list.cover_uploads)?;
         let backdrop_upload = self
             .backdrops
             .prepare(&self.device, list.backdrop.as_ref())?;
@@ -150,7 +167,11 @@ impl Gpu {
 
         // Copy first: the instances, glyph pixels into the atlas, and the
         // background.
-        if count > 0 || glyph_transfer.is_some() || backdrop_upload.is_some() {
+        if count > 0
+            || glyph_transfer.is_some()
+            || cover_transfer.is_some()
+            || backdrop_upload.is_some()
+        {
             let copy = self
                 .device
                 .begin_copy_pass(&command_buffer)
@@ -187,6 +208,27 @@ impl Gpu {
                             .with_height(upload.height)
                             .with_depth(1),
                         // Keep what is already in the atlas.
+                        false,
+                    );
+                }
+            }
+            if let Some(transfer) = &cover_transfer {
+                let slot_bytes = THUMB_SIZE * THUMB_SIZE * 4;
+                for (i, upload) in list.cover_uploads.iter().enumerate() {
+                    let slot = upload.slot as u32;
+                    copy.upload_to_gpu_texture(
+                        TextureTransferInfo::new()
+                            .with_transfer_buffer(transfer)
+                            .with_offset(i as u32 * slot_bytes)
+                            .with_pixels_per_row(THUMB_SIZE)
+                            .with_rows_per_layer(THUMB_SIZE),
+                        TextureRegion::new()
+                            .with_texture(&self.covers)
+                            .with_x(slot % COVER_GRID * THUMB_SIZE)
+                            .with_y(slot / COVER_GRID * THUMB_SIZE)
+                            .with_width(THUMB_SIZE)
+                            .with_height(THUMB_SIZE)
+                            .with_depth(1),
                         false,
                     );
                 }
@@ -237,9 +279,14 @@ impl Gpu {
                     );
                     pass.bind_fragment_samplers(
                         0,
-                        &[TextureSamplerBinding::new()
-                            .with_texture(&self.atlas)
-                            .with_sampler(&self.sampler)],
+                        &[
+                            TextureSamplerBinding::new()
+                                .with_texture(&self.atlas)
+                                .with_sampler(&self.sampler),
+                            TextureSamplerBinding::new()
+                                .with_texture(&self.covers)
+                                .with_sampler(&self.sampler),
+                        ],
                     );
                     command_buffer.push_vertex_uniform_data(0, &screen);
                     pass.draw_primitives(6, count, 0, 0);
@@ -286,6 +333,31 @@ impl Gpu {
         Ok(())
     }
 
+    /// One upload buffer with every cover in it, one after the other. A
+    /// cover of the wrong size is left out, so the offsets stay right.
+    fn cover_transfer(&self, uploads: &[CoverUpload]) -> Result<Option<TransferBuffer>> {
+        if uploads.is_empty() {
+            return Ok(None);
+        }
+        let slot_bytes = (THUMB_SIZE * THUMB_SIZE * 4) as usize;
+        let total = u32::try_from(slot_bytes * uploads.len()).context("too many covers at once")?;
+        let transfer = self
+            .device
+            .create_transfer_buffer()
+            .with_usage(TransferBufferUsage::UPLOAD)
+            .with_size(total)
+            .build()
+            .context("could not create the cover upload buffer")?;
+        let parts: Vec<(usize, &[u8])> = uploads
+            .iter()
+            .enumerate()
+            .filter(|(_, u)| u.pixels.len() == slot_bytes)
+            .map(|(i, u)| (i * slot_bytes, u.pixels.as_slice()))
+            .collect();
+        write_transfer_parts(&self.device, &transfer, &parts)?;
+        Ok(Some(transfer))
+    }
+
     /// One upload buffer with every new glyph in it, and where each starts.
     fn glyph_transfer(&self, uploads: &[Upload]) -> Result<Option<(TransferBuffer, Vec<u32>)>> {
         if uploads.is_empty() {
@@ -325,13 +397,13 @@ fn create_pipeline(device: &Device, window: &Window) -> Result<GraphicsPipeline>
     let fragment = device
         .create_shader()
         .with_code(ShaderFormat::SPIRV, FRAGMENT_SHADER, ShaderStage::Fragment)
-        .with_samplers(1)
+        .with_samplers(2)
         .with_entrypoint(c"main")
         .build()
         .context("could not load the fragment shader")?;
 
-    // Six vec4 per instance, in `Instance` order.
-    let attributes: Vec<VertexAttribute> = (0..6u32)
+    // Seven vec4 per instance, in `Instance` order.
+    let attributes: Vec<VertexAttribute> = (0..7u32)
         .map(|i| {
             VertexAttribute::new()
                 .with_location(i)

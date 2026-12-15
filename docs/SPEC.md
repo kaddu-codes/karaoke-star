@@ -56,11 +56,12 @@ Package names change between releases, so check with `dnf search` if one is miss
 
 ```
 src/
-  main.rs            start-up, argument parsing, main loop
+  main.rs            start-up, argument parsing, the `add-folder` command
+  game.rs            the game loop: songs → singing → results → songs
   lib.rs             the modules below as a library, used by main.rs and tests
   check.rs           the `check` command
   play.rs            the `play` command: a song's audio and the clock, for testing
-  sing.rs            the `sing` command: the singing screen for one song, until the song list exists
+  sing.rs            the `sing` command: one song and its results, mics and levels from the command line
   mics.rs            the `mics` command: lists the mics and shows what each one hears
   strings.rs         all interface text, so it can be translated
   testsong.rs        the generated test song (`make-test-song`)
@@ -255,9 +256,11 @@ Title, pulsing "Press Start", "Hold B to quit". A melody of bars in the player c
 - Each cover shows title, artist, a Duet label and the stars of the best result by anyone.
 - The bottom bar shows the selected song, its best score with name and level, Surprise me and Sing.
 - After 0.6 s on a song, its preview fades in.
-- Only visible covers are in GPU memory. Thumbnails are cached on disk at 256 px.
+- Only visible covers are in GPU memory (64 slots of 256 px). Thumbnails are cached on disk at 256 px. A song without a cover gets a coloured tile with its first letter, the colour picked by the song.
+- A plays the song, Y picks a random one (clearing the search), X opens the keyboard. B clears the search first; with no search it leaves (until the start screen exists in milestone 11, it quits).
+- Up from the top row goes to the header: search field, keyboard button, filter chips.
 
-**On-screen keyboard:** A to Z, 0 to 9, Space, Delete, on the left with live results on the right. Keys that lead to no result are dimmed and skipped. A real keyboard can type at any time.
+**On-screen keyboard:** A to Z, 0 to 9, Space, Delete, on the left with live results on the right. Keys that lead to no result are dimmed and skipped. On the keyboard A types, B deletes (and closes it when the search is empty), X adds a space, Y closes it. A real keyboard can type at any time; `/` opens the search, Backspace deletes.
 
 ### Players (`04`)
 
@@ -328,11 +331,11 @@ Put all interface text in one place from the start, so German can be added.
 
 ## 9. Library and search
 
-- Default folder `~/Music/UltraStar`, more can be added. A song is any folder with a UltraStar `.txt`.
-- Cache parsed headers in the database with file size and time. On start show the cache at once, then look for changes in the background.
-- **Song identity** is a hash of the note lines only, so scores survive renamed folders and corrected headers.
+- Default folder `~/Music/UltraStar`, more can be added: `karaoke-star add-folder <folder>`, or `song_folders` in the settings file (the settings screen comes in milestone 10). A song is any folder with a UltraStar `.txt`. A song without an audio file is skipped with a warning.
+- Cache parsed headers in the database with file size and time. On start show the cache at once, then look for changes in the background. A folder that can't be read (an unmounted drive) keeps its cached songs.
+- **Song identity** is a 64-bit FNV-1a hash of the note lines only (voice, type, beat, length, pitch, syllable, line breaks), so scores survive renamed folders and corrected headers.
 
-**Search** covers title, artist, year, genre, language, edition, tags and the word "duet". Split the query into words, and every word must appear. Show title matches first, then artist, then the rest. Ignore case and accents: "uber" finds "Über".
+**Search** covers title, artist, year, genre, language, edition, tags and the word "duet". Split the query into words, and every word must appear. Show title matches first, then artist, then the rest. Ignore case, accents and apostrophes: "uber" finds "Über", "dont" finds "Don’t", and "ss" finds "ß".
 
 **Other scripts:** also index a romanised form, so Latin letters find everything. `any_ascii` works for Cyrillic and kana and roughly for Korean. **It reads kanji as Chinese** ("夜の灯台" gives "YenoDengTai" instead of "yoru no todai"). So for Japanese titles with kanji, don't index its output. Use a reading from the file or folder name if it contains one, otherwise let the owner enter it. A Japanese dictionary would be a large dependency: ask first.
 

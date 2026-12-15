@@ -122,6 +122,7 @@ pub fn glyph(glyph: Glyph, symbols: Symbols) -> &'static str {
         (Action::Left, _) => "←",
         (Action::Right, _) => "→",
         (Action::Background, _) => "V",
+        (Action::Erase, _) => "⌫",
     }
 }
 
@@ -146,6 +147,7 @@ fn key(glyph: Glyph) -> &'static str {
             Action::Left => "←",
             Action::Right => "→",
             Action::Background => "V",
+            Action::Erase => "⌫",
         },
     }
 }

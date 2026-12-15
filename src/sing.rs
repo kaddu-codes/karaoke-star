@@ -1,31 +1,14 @@
-//! `karaoke-star sing <song.txt>`: the singing screen for one song and its
-//! results, until the song list exists (milestone 8). "Next song" on the
-//! results leaves for now; "Sing again" sings it again with the same mics.
+//! `karaoke-star sing <song.txt>`: one song and its results, with mics and
+//! difficulties from the command line until player selection exists
+//! (milestone 9). The loop itself is the game's (`game.rs`).
 
 use std::path::Path;
-use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow, bail};
-use sdl3::event::Event;
-use tracing::{info, warn};
+use anyhow::Result;
+use tracing::warn;
 
-use crate::app;
-use crate::audio::Playback;
-use crate::audio::mic::{self, Mic, MicInfo};
-use crate::gpu::draw::DrawList;
-use crate::gpu::text::Text;
-use crate::input::Input;
-use crate::library::files::{Lookup, find_file};
-use crate::play::tracks_for_song;
+use crate::audio::mic::MicInfo;
 use crate::scoring::Difficulty;
-use crate::screens::results::{ResultsNext, ResultsScreen};
-use crate::screens::sing::background::BackgroundFiles;
-use crate::screens::sing::{Next, SingScreen};
-use crate::song;
-use crate::theme::{Rgba, Theme};
-
-/// While nothing moves, wake up this often anyway.
-const IDLE_WAIT: Duration = Duration::from_millis(250);
 
 /// Which microphones sing, until player selection exists (milestone 9).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,7 +81,7 @@ pub fn parse_options(args: &[&str]) -> Result<SingOptions, String> {
 }
 
 /// The mics to open at the start.
-fn chosen(found: &[MicInfo], choice: &MicChoice) -> Vec<MicInfo> {
+pub fn chosen(found: &[MicInfo], choice: &MicChoice) -> Vec<MicInfo> {
     match choice {
         MicChoice::All => found
             .iter()
@@ -118,216 +101,12 @@ fn chosen(found: &[MicInfo], choice: &MicChoice) -> Vec<MicInfo> {
     }
 }
 
-/// What is on screen.
-enum Showing {
-    Singing(Box<SingScreen>),
-    /// The results, holding the mics for "Sing again".
-    Results(Box<ResultsScreen>, Vec<Mic>),
-}
-
+/// Sings one song, then leaves after its results.
 pub fn run(song_path: &Path, options: &SingOptions) -> Result<()> {
-    let choice = &options.mics;
-    let bytes = std::fs::read(song_path)
-        .with_context(|| format!("could not read {}", song_path.display()))?;
-    let parsed = match song::parse(&bytes) {
-        Ok(parsed) => parsed,
-        Err(rejected) => bail!("{} can't be played: {rejected}", song_path.display()),
-    };
-    for warning in &parsed.warnings {
-        warn!("{}: {}", song_path.display(), warning.message);
-    }
-    let song = parsed.song;
-    let folder = song_path.parent().unwrap_or(Path::new("."));
-    let tracks = tracks_for_song(folder, &song)?;
-    let find = |name: &Option<String>| match name.as_deref().map(|n| find_file(folder, n)) {
-        Some(Lookup::Found(path)) => Some(path),
-        _ => None,
-    };
-    let files = BackgroundFiles {
-        video: find(&song.video),
-        background: find(&song.background),
-        cover: find(&song.cover),
-    };
-    let theme = Theme::clean();
-
-    // Reading the system's fonts is slow: do it while the window opens.
-    let family = theme.font.clone();
-    let fonts = std::thread::Builder::new()
-        .name("font loader".into())
-        .spawn(move || Text::load(&family))
-        .context("could not start the font loader")?;
-
-    let mut app = app::open(Some(&format!("{} - {}", song.artist, song.title)))?;
-    app.gpu.clear(&app.window, theme.sing.background)?;
-    let audio = app
-        .sdl
-        .audio()
-        .map_err(|e| anyhow!("could not start SDL audio: {e}"))?;
-    let mut input = Input::new(&app.sdl);
-    let mut text = fonts
-        .join()
-        .map_err(|_| anyhow!("the font loader stopped unexpectedly"))?;
-
-    let start_s = song.start_s.unwrap_or(0.0);
-    let playback = Playback::start(&audio, &tracks, start_s, song.end_s)?;
-    let origin = playback.origin();
-    let mut mics = Vec::new();
-    for info in chosen(&mic::list(&audio), choice).into_iter().take(4) {
-        // Rule 5: a mic that won't open is reported, and the song goes on.
-        match Mic::open(&audio, &info, origin) {
-            Ok(opened) => {
-                info!("P{}: {}", mics.len() + 1, info.name);
-                mics.push(opened);
-            }
-            Err(error) => warn!("{error:#}"),
-        }
-    }
-    if mics.is_empty() {
-        info!("no microphones: notes and lyrics only");
-    }
-    info!(
-        "singing {} - {}. Pause: Esc, F10 or Start; Enter resumes, Esc again quits. \
-         Left/Right: seek 5 s. V: video, picture or plain background.",
-        song.artist, song.title
-    );
-    let difficulties = options.difficulties;
-    let sing_screen = |playback, mics, text: &mut Text| {
-        let screen = SingScreen::new(
-            theme.clone(),
-            song.clone(),
-            playback,
-            files.clone(),
-            mics,
-            difficulties,
-            text,
-        );
-        Showing::Singing(Box::new(screen))
-    };
-    let mut screen = sing_screen(playback, mics, &mut text);
-
-    let mut last_frame = Instant::now();
-    let mut redraw = true;
-    loop {
-        // While something moves, take what's queued and draw at once; the
-        // GPU waits for the display, which paces the loop. Otherwise sleep
-        // until something happens.
-        let mut events: Vec<Event> = Vec::new();
-        if !is_animating(&screen) && !redraw && !input.is_holding() {
-            events.extend(app.events.wait_event_timeout(IDLE_WAIT));
-        }
-        events.extend(app.events.poll_iter());
-
-        let mut actions = Vec::new();
-        for event in &events {
-            if matches!(event, Event::Quit { .. }) {
-                info!("bye");
-                return Ok(());
-            }
-            if let Some(press) = input.handle(event) {
-                actions.push(press.action);
-            }
-            match *event {
-                Event::AudioDeviceAdded {
-                    which,
-                    iscapture: true,
-                    ..
-                } if *choice == MicChoice::All && !has_mic(&screen, which) => {
-                    let found = mic::list(&audio).into_iter().find(|m| m.id == which);
-                    if let Some(info) = found.filter(|m| !m.is_controller()) {
-                        match Mic::open(&audio, &info, origin) {
-                            Ok(opened) => {
-                                info!("microphone plugged in: {}", info.name);
-                                match &mut screen {
-                                    Showing::Singing(s) => {
-                                        s.add_mic(opened, &mut text);
-                                    }
-                                    Showing::Results(_, mics) if mics.len() < 4 => {
-                                        mics.push(opened)
-                                    }
-                                    Showing::Results(..) => {}
-                                }
-                            }
-                            Err(error) => warn!("{error:#}"),
-                        }
-                    }
-                }
-                Event::AudioDeviceRemoved {
-                    which,
-                    iscapture: true,
-                    ..
-                } if has_mic(&screen, which) => {
-                    info!("microphone unplugged");
-                    match &mut screen {
-                        Showing::Singing(s) => s.remove_mic(which, &mut text),
-                        Showing::Results(_, mics) => mics.retain(|m| m.info.id != which),
-                    }
-                }
-                _ => {}
-            }
-            redraw |= app::needs_redraw(event);
-        }
-        actions.extend(input.repeats().map(|p| p.action));
-        redraw |= !actions.is_empty();
-
-        let now = Instant::now();
-        let dt = (now - last_frame).as_secs_f64();
-        last_frame = now;
-        screen = match screen {
-            Showing::Singing(mut singing) => match singing.update(&actions, dt) {
-                Next::Stay => Showing::Singing(singing),
-                Next::Quit => break,
-                Next::Results => {
-                    let results = singing.results();
-                    for p in &results.players {
-                        info!("P{}: {} points", p.slot + 1, p.outcome.total);
-                    }
-                    let shown = ResultsScreen::new(theme.clone(), results, &mut text);
-                    redraw = true;
-                    Showing::Results(Box::new(shown), singing.into_mics())
-                }
-            },
-            Showing::Results(mut results, mics) => match results.update(&actions, dt) {
-                ResultsNext::Stay => Showing::Results(results, mics),
-                ResultsNext::NextSong => break,
-                ResultsNext::SingAgain => {
-                    // The mics keep their clock: the new playback shares it.
-                    let playback =
-                        Playback::start_with_origin(&audio, &tracks, start_s, song.end_s, origin)?;
-                    redraw = true;
-                    sing_screen(playback, mics, &mut text)
-                }
-            },
-        };
-
-        if redraw || is_animating(&screen) {
-            let (width, height) = app.window.size_in_pixels();
-            let mut list = DrawList::new(width, height, Rgba::TRANSPARENT);
-            text.begin_frame();
-            match &mut screen {
-                Showing::Singing(s) => s.draw(&mut list, &mut text),
-                Showing::Results(r, _) => r.draw(&mut list, &mut text),
-            }
-            app.gpu.render(&app.window, &list, text.take_uploads())?;
-            // A full glyph atlas leaves gaps: draw again next frame.
-            redraw = list.is_incomplete();
-        }
-    }
-    info!("bye");
-    Ok(())
-}
-
-fn is_animating(screen: &Showing) -> bool {
-    match screen {
-        Showing::Singing(s) => s.is_animating(),
-        Showing::Results(r, _) => r.is_animating(),
-    }
-}
-
-fn has_mic(screen: &Showing, device_id: u32) -> bool {
-    match screen {
-        Showing::Singing(s) => s.has_mic(device_id),
-        Showing::Results(_, mics) => mics.iter().any(|m| m.info.id == device_id),
-    }
+    crate::game::run(crate::game::Start::OneSong(
+        song_path.to_path_buf(),
+        options.clone(),
+    ))
 }
 
 #[cfg(test)]

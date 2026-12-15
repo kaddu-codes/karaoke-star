@@ -37,6 +37,32 @@ impl HintBar {
     pub fn draw(&mut self, list: &mut DrawList, text: &mut Text, theme: &Theme, symbols: Symbols) {
         let ui = &theme.ui;
         let w = &theme.widgets;
+        let top = HintBar::top(theme, list);
+        list.rect(0.0, top, list.width, w.bar_height, &Shape::filled(ui.bar));
+        if let Some(line) = ui.bar_top_line.0 {
+            list.rect(0.0, top, list.width, w.bar_line, &Shape::filled(line));
+        }
+        self.draw_row(
+            list,
+            text,
+            theme,
+            symbols,
+            (w.bar_padding, top + w.bar_height / 2.0),
+        );
+    }
+
+    /// Only the hints, in a row from `x`, centred on `mid`: for screens
+    /// whose footer holds more than the hint bar.
+    pub fn draw_row(
+        &mut self,
+        list: &mut DrawList,
+        text: &mut Text,
+        theme: &Theme,
+        symbols: Symbols,
+        (x, mid): (f32, f32),
+    ) {
+        let ui = &theme.ui;
+        let w = &theme.widgets;
         let fresh = self
             .laid
             .as_ref()
@@ -44,7 +70,7 @@ impl HintBar {
         if !fresh {
             let key = TextStyle::new(w.key_size, w.key_weight).with_line_height(w.key_height);
             let label = TextStyle::new(w.hint_size, w.hint_weight);
-            let laid = self
+            let hints = self
                 .items
                 .iter()
                 .map(|(g, words)| {
@@ -57,21 +83,14 @@ impl HintBar {
             self.laid = Some(Laid {
                 symbols,
                 theme: theme.name.clone(),
-                hints: laid,
+                hints,
             });
         }
-
-        let top = HintBar::top(theme, list);
-        list.rect(0.0, top, list.width, w.bar_height, &Shape::filled(ui.bar));
-        if let Some(line) = ui.bar_top_line.0 {
-            list.rect(0.0, top, list.width, w.bar_line, &Shape::filled(line));
-        }
-        let Some(Laid { hints: laid, .. }) = &self.laid else {
+        let Some(Laid { hints, .. }) = &self.laid else {
             return;
         };
-        let mid = top + w.bar_height / 2.0;
-        let mut x = w.bar_padding;
-        for (key, label) in laid {
+        let mut x = x;
+        for (key, label) in hints {
             let cap = (key.width + 2.0 * w.key_padding).max(w.key_height);
             let cap_y = mid - w.key_height / 2.0;
             let shape = Shape::rounded(w.key, w.key_height / 2.0);
@@ -83,6 +102,16 @@ impl HintBar {
             x += cap + w.hint_inner_gap;
             text.draw(list, label, x, mid - label.height / 2.0, |_| ui.text_soft);
             x += label.width + w.hint_gap;
+        }
+    }
+
+    /// Different hints from now on (the screen's mode changed).
+    pub fn set(&mut self, items: &[(Glyph, &str)]) {
+        let items: Vec<(Glyph, String)> =
+            items.iter().map(|(g, s)| (*g, (*s).to_owned())).collect();
+        if items != self.items {
+            self.items = items;
+            self.laid = None;
         }
     }
 }

@@ -37,6 +37,9 @@ pub enum Action {
     /// Video, picture or plain background. Keyboard only until the pause
     /// menu (milestone 10) offers it to controllers.
     Background,
+    /// Backspace: deletes a letter of a search. Keyboard only; on a
+    /// controller, B deletes while the on-screen keyboard has focus.
+    Erase,
 }
 
 impl Action {
@@ -331,6 +334,7 @@ fn from_key(key: Keycode, keymod: Mod) -> Option<Action> {
         Keycode::Left => Action::Left,
         Keycode::Right => Action::Right,
         Keycode::V => Action::Background,
+        Keycode::Backspace => Action::Erase,
         _ => return None,
     })
 }

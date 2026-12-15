@@ -4,12 +4,12 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::Result;
-use karaoke_star::sing::SingOptions;
 use karaoke_star::{app, check, mics, play, results_demo, sing, testsong};
 
 const USAGE: &str = "\
 Usage:
-  karaoke-star                          start the game (for now: sings the test song)
+  karaoke-star                          start the game: the song list
+  karaoke-star add-folder <folder>      add a song folder (see settings.toml)
   karaoke-star check <folder>           check the songs in a folder and report problems
   karaoke-star sing <song.txt> [--mics 2,3] [--difficulty easy,hard]
                                         sing one song; every mic sings, or the ones
@@ -63,6 +63,7 @@ fn main() -> Result<ExitCode> {
             app::init_logging();
             results_demo::run(players).map(|()| ExitCode::SUCCESS)
         }
+        ["add-folder", folder] => add_folder(folder).map(|()| ExitCode::SUCCESS),
         ["widgets"] => {
             app::init_logging();
             karaoke_star::widgets_demo::run().map(|()| ExitCode::SUCCESS)
@@ -88,6 +89,27 @@ fn main() -> Result<ExitCode> {
 /// The game. Until the song list exists (milestone 8), it sings the
 /// generated test song, so a plain `cargo run` shows something useful.
 fn run_game() -> Result<()> {
-    let song = testsong::ensure_in_cache()?;
-    sing::run(&song, &SingOptions::default())
+    karaoke_star::game::run(karaoke_star::game::Start::Songs)
+}
+
+fn add_folder(folder: &str) -> Result<()> {
+    use karaoke_star::store::{Paths, settings::Settings};
+    let path = Path::new(folder);
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    if !path.is_dir() {
+        anyhow::bail!("{} is not a folder", path.display());
+    }
+    let paths = Paths::find().ok_or_else(|| anyhow::anyhow!("no home folder for the settings"))?;
+    let mut settings = Settings::load(&paths.settings);
+    if settings.add_folder(path.clone()) {
+        settings.save(&paths.settings)?;
+        println!("added {}", path.display());
+    } else {
+        println!("{} is already a song folder", path.display());
+    }
+    println!("song folders, in {}:", paths.settings.display());
+    for folder in &settings.song_folders {
+        println!("  {}", folder.display());
+    }
+    Ok(())
 }
