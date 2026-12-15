@@ -1,0 +1,548 @@
+//! The singing screen, without microphones yet. SPEC section 8, "Singing",
+//! and design `05-singing-clean`.
+//!
+//! Everything that moves takes its time from the audio clock (rule 1): the
+//! screen reads `Playback::position_s` once per frame and derives note
+//! positions, the pitch view, lyric highlights and the progress bar from it.
+//! Frame time is only used for the 3-2-1 countdown, which runs while the
+//! music is paused.
+
+pub mod view;
+
+use crate::audio::Playback;
+use crate::gpu::draw::{DrawList, Shape};
+use crate::gpu::text::{Text, TextBlock, TextStyle};
+use crate::input::Action;
+use crate::song::lyrics::{self, Phrase};
+use crate::song::timing::last_note_end_s;
+use crate::song::{NoteKind, Song};
+use crate::strings;
+use crate::theme::{Rgba, Theme};
+use view::{PitchView, ScrollSpeed, TimedVoice, note_area_visibility};
+
+/// SPEC section 5, "Resume after pause": go back this far, then count down.
+const RESUME_REWIND_S: f64 = 3.0;
+const COUNTDOWN_S: f64 = 3.0;
+/// Testing aid until the pause menu exists: Left and Right seek this far.
+const SEEK_STEP_S: f64 = 5.0;
+/// SPEC section 8: the "now" line is at 25% of the width.
+const NOW_LINE_AT: f32 = 0.25;
+
+/// What the screen wants after an update.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    Stay,
+    Quit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum State {
+    Playing,
+    Paused,
+    /// Counting down to resume; seconds left.
+    Countdown(f64),
+}
+
+struct Lane {
+    voice: usize,
+    notes: TimedVoice,
+    view: PitchView,
+    color: Rgba,
+    label: Option<TextBlock>,
+}
+
+/// A shaped lyric line, remembered while it is on screen.
+struct ShapedLine {
+    phrase: usize,
+    max_width: f32,
+    block: TextBlock,
+}
+
+pub struct SingScreen {
+    theme: Theme,
+    playback: Playback,
+    song: Song,
+    phrases: Vec<Phrase>,
+    lanes: Vec<Lane>,
+    start_s: f64,
+    speed: ScrollSpeed,
+    state: State,
+    position_s: f64,
+
+    title: TextBlock,
+    paused: TextBlock,
+    countdown: [TextBlock; 3],
+    /// Who sings: one per voice, then "Together".
+    who: Vec<TextBlock>,
+    current: Option<ShapedLine>,
+    next: Option<ShapedLine>,
+}
+
+impl SingScreen {
+    pub fn new(theme: Theme, song: Song, playback: Playback, text: &mut Text) -> SingScreen {
+        let sing = &theme.sing;
+        let notes = &theme.notes;
+        let start_s = song.start_s.unwrap_or(0.0);
+
+        // Lanes, SPEC section 8: one tall lane for a normal song, one lane
+        // per part for a duet (never more than two).
+        let lane_count = song.voices.len().clamp(1, 2);
+        let lane_height = lane_height(&theme, lane_count);
+        let span = f64::from((lane_height - notes.bar_height) / sing.semitone);
+        let label_style = TextStyle::new(sing.label_size, sing.label_weight);
+        let lanes = song
+            .voices
+            .iter()
+            .take(lane_count)
+            .enumerate()
+            .map(|(index, voice)| {
+                let timed = TimedVoice::new(&song, voice);
+                let label = song
+                    .is_duet()
+                    .then(|| text.layout(&voice_name(&song, index), label_style));
+                Lane {
+                    voice: index,
+                    view: PitchView::new(&timed, span),
+                    notes: timed,
+                    color: theme.players.colors[index],
+                    label,
+                }
+            })
+            .collect();
+
+        let who_style = TextStyle::new(sing.who_size, sing.who_weight);
+        let mut who: Vec<TextBlock> = (0..song.voices.len())
+            .map(|i| text.layout(&voice_name(&song, i), who_style))
+            .collect();
+        who.push(text.layout(strings::TOGETHER, who_style));
+
+        let big = TextStyle::new(sing.countdown_size, theme.lyrics.weight);
+        let title = text.layout(
+            &song.title,
+            TextStyle::new(sing.title_size, sing.title_weight),
+        );
+        let paused = text.layout(
+            strings::PAUSED,
+            TextStyle::new(theme.lyrics.size, theme.lyrics.weight),
+        );
+        let countdown = [
+            text.layout("1", big),
+            text.layout("2", big),
+            text.layout("3", big),
+        ];
+
+        SingScreen {
+            phrases: lyrics::phrases(&song),
+            lanes,
+            start_s,
+            speed: ScrollSpeed::default(),
+            state: State::Playing,
+            position_s: start_s,
+            title,
+            paused,
+            countdown,
+            who,
+            current: None,
+            next: None,
+            song,
+            playback,
+            theme,
+        }
+    }
+
+    /// True while something on screen moves, so every frame must be drawn.
+    pub fn is_animating(&self) -> bool {
+        match self.state {
+            State::Playing => !self.playback.is_finished(),
+            State::Paused => false,
+            State::Countdown(_) => true,
+        }
+    }
+
+    /// Handles this frame's actions. `dt` is the frame time, used only for
+    /// the countdown.
+    pub fn update(&mut self, actions: &[Action], dt: f64) -> Next {
+        for &action in actions {
+            if let Some(next) = self.handle(action) {
+                return next;
+            }
+        }
+        if let State::Countdown(left) = self.state {
+            let left = left - dt;
+            if left <= 0.0 {
+                self.playback.set_paused(false);
+                self.state = State::Playing;
+            } else {
+                self.state = State::Countdown(left);
+            }
+        }
+        // The only clock: read once per frame, used for everything drawn.
+        self.position_s = self.playback.position_s();
+        Next::Stay
+    }
+
+    fn handle(&mut self, action: Action) -> Option<Next> {
+        let finished = self.playback.is_finished();
+        match (self.state, action) {
+            (_, Action::Back | Action::Confirm) if finished => return Some(Next::Quit),
+            (State::Playing, Action::Pause | Action::Back) => {
+                self.playback.set_paused(true);
+                self.state = State::Paused;
+            }
+            (State::Paused, Action::Pause | Action::Confirm) => {
+                let back_to = (self.position_s - RESUME_REWIND_S).max(self.start_s);
+                self.playback.seek(back_to);
+                self.state = State::Countdown(COUNTDOWN_S);
+            }
+            // Until the pause menu exists (milestone 10), Back while paused
+            // leaves the song.
+            (State::Paused, Action::Back) => return Some(Next::Quit),
+            (State::Countdown(_), Action::Pause | Action::Back) => {
+                self.state = State::Paused;
+            }
+            (_, Action::Left) => {
+                self.playback
+                    .seek((self.position_s - SEEK_STEP_S).max(self.start_s));
+            }
+            (_, Action::Right) => self.playback.seek(self.position_s + SEEK_STEP_S),
+            _ => {}
+        }
+        None
+    }
+
+    pub fn draw(&mut self, list: &mut DrawList, text: &mut Text) {
+        let t = self.position_s;
+        // First, while nothing else borrows `self`: it may shape new lines.
+        self.draw_lyrics(list, text, t);
+
+        let theme = &self.theme;
+        let sing = &theme.sing;
+        list.clear = sing.background;
+        let top = list.top_offset();
+
+        text.draw(list, &self.title, sing.title_x, sing.title_y + top, |_| {
+            sing.title
+        });
+
+        // The note area.
+        let now_x = list.width * NOW_LINE_AT;
+        let pps = f64::from(self.speed.pixels_per_second());
+        let lane_h = lane_height(theme, self.lanes.len());
+        let mut most_visible: f32 = 0.0;
+        for (index, lane) in self.lanes.iter().enumerate() {
+            let lane_top = sing.lane_top + top + index as f32 * (lane_h + sing.lane_gap);
+            let alpha = note_area_visibility(&lane.notes, self.start_s, t);
+            most_visible = most_visible.max(alpha);
+            if alpha <= 0.0 {
+                continue;
+            }
+            let geometry = LaneGeometry {
+                top: lane_top,
+                height: lane_h,
+                now_x,
+                pps,
+                time_s: t,
+            };
+            draw_lane(list, theme, lane, &geometry, alpha);
+            if let Some(label) = &lane.label {
+                let color = lane.color.faded(alpha);
+                text.draw(
+                    list,
+                    label,
+                    sing.label_x,
+                    lane_top - sing.label_above,
+                    |_| color,
+                );
+            }
+        }
+        if most_visible > 0.0 {
+            let width = theme.notes.now_line_width;
+            let area_bottom = sing.lane_bottom + top;
+            list.rect(
+                now_x - width / 2.0,
+                sing.lane_top + top,
+                width,
+                area_bottom - sing.lane_top - top,
+                &Shape::rounded(theme.notes.now_line, width / 2.0).faded(most_visible),
+            );
+        }
+
+        // Progress along the song.
+        let end_s = self
+            .song
+            .end_s
+            .or(self.playback.duration_s())
+            .unwrap_or_else(|| last_note_end_s(&self.song));
+        let progress = if end_s > self.start_s {
+            ((t - self.start_s) / (end_s - self.start_s)).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        };
+        let bar_y = list.height - sing.progress_height;
+        list.rect(
+            0.0,
+            bar_y,
+            list.width,
+            sing.progress_height,
+            &Shape::filled(sing.progress_track),
+        );
+        list.rect(
+            0.0,
+            bar_y,
+            list.width * progress,
+            sing.progress_height,
+            &Shape::filled(sing.progress_fill),
+        );
+
+        // Paused, or counting down to resume, over the middle of the notes.
+        let message = match self.state {
+            State::Playing => None,
+            State::Paused => Some(&self.paused),
+            State::Countdown(left) => {
+                let digit = (left.ceil() as usize).clamp(1, 3);
+                Some(&self.countdown[digit - 1])
+            }
+        };
+        if let Some(block) = message {
+            let middle = (sing.lane_top + sing.lane_bottom) / 2.0 + top;
+            text.draw(
+                list,
+                block,
+                (list.width - block.width) / 2.0,
+                middle - block.height / 2.0,
+                |_| theme.ui.text,
+            );
+        }
+    }
+
+    fn draw_lyrics(&mut self, list: &mut DrawList, text: &mut Text, t: f64) {
+        let theme = &self.theme;
+        let sing = &theme.sing;
+        let top = list.top_offset();
+        let max_width = list.width - 2.0 * sing.lyrics_margin;
+        let (current, next) = lyrics::current_and_next(&self.phrases, t);
+
+        let current_style = TextStyle::new(theme.lyrics.size, theme.lyrics.weight)
+            .with_line_height(sing.line_height);
+        let next_style = TextStyle::new(theme.lyrics.next_size, sing.next_weight)
+            .with_line_height(sing.next_line_height);
+        shape_line(
+            &mut self.current,
+            current,
+            &self.phrases,
+            current_style,
+            max_width,
+            text,
+        );
+        shape_line(
+            &mut self.next,
+            next,
+            &self.phrases,
+            next_style,
+            max_width,
+            text,
+        );
+
+        if let (Some(index), Some(shaped)) = (current, &self.current) {
+            let phrase = &self.phrases[index];
+            let (sung_color, who) = if phrase.is_together() {
+                (theme.notes.gold, self.who.last())
+            } else {
+                let voice = phrase.voices.first().copied().unwrap_or(0);
+                (self.voice_color(voice), self.who.get(voice))
+            };
+            // The tag is for duets; a solo song has only one singer.
+            if self.song.is_duet()
+                && let Some(who) = who
+            {
+                text.draw(
+                    list,
+                    who,
+                    (list.width - who.width) / 2.0,
+                    sing.who_y + top,
+                    |_| sung_color,
+                );
+            }
+            let sung = lyrics::sung_count(phrase, t);
+            let block = &shaped.block;
+            text.draw(
+                list,
+                block,
+                (list.width - block.width) / 2.0,
+                sing.line_y + top,
+                |syllable| {
+                    if syllable < sung {
+                        sung_color
+                    } else {
+                        theme.ui.text
+                    }
+                },
+            );
+        }
+        if let Some(shaped) = &self.next {
+            let block = &shaped.block;
+            text.draw(
+                list,
+                block,
+                (list.width - block.width) / 2.0,
+                sing.next_y + top,
+                |_| theme.ui.text_soft,
+            );
+        }
+    }
+
+    fn voice_color(&self, voice: usize) -> Rgba {
+        self.lanes
+            .iter()
+            .find(|lane| lane.voice == voice)
+            .map_or(self.theme.players.colors[0], |lane| lane.color)
+    }
+}
+
+/// A duet part's name: `#P1` and so on, else "Part 1".
+fn voice_name(song: &Song, index: usize) -> String {
+    let voice = &song.voices[index];
+    voice
+        .name
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| strings::part(voice.number))
+}
+
+/// Height of each lane in design units.
+fn lane_height(theme: &Theme, lanes: usize) -> f32 {
+    let sing = &theme.sing;
+    let total = sing.lane_bottom - sing.lane_top;
+    if lanes > 1 {
+        (total - sing.lane_gap) / 2.0
+    } else {
+        total
+    }
+}
+
+/// Shapes a lyric line when it changes, shrinking it to fit the width.
+fn shape_line(
+    slot: &mut Option<ShapedLine>,
+    phrase: Option<usize>,
+    phrases: &[Phrase],
+    style: TextStyle,
+    max_width: f32,
+    text: &mut Text,
+) {
+    let Some(index) = phrase else {
+        *slot = None;
+        return;
+    };
+    if slot
+        .as_ref()
+        .is_some_and(|s| s.phrase == index && s.max_width == max_width)
+    {
+        return;
+    }
+    let spans: Vec<(&str, usize)> = phrases[index]
+        .syllables
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.text.as_str(), i))
+        .collect();
+    let mut block = text.layout_spans(&spans, style);
+    if block.width > max_width && block.width > 0.0 {
+        let factor = max_width / block.width;
+        let smaller = TextStyle {
+            size: style.size * factor,
+            ..style
+        };
+        block = text.layout_spans(&spans, smaller);
+    }
+    *slot = Some(ShapedLine {
+        phrase: index,
+        max_width,
+        block,
+    });
+}
+
+struct LaneGeometry {
+    top: f32,
+    height: f32,
+    now_x: f32,
+    pps: f64,
+    time_s: f64,
+}
+
+impl LaneGeometry {
+    fn x_of(&self, time_s: f64) -> f32 {
+        self.now_x + ((time_s - self.time_s) * self.pps) as f32
+    }
+}
+
+fn draw_lane(list: &mut DrawList, theme: &Theme, lane: &Lane, g: &LaneGeometry, alpha: f32) {
+    let sing = &theme.sing;
+    let notes = &theme.notes;
+    let bar = notes.bar_height;
+    let usable = g.height - bar;
+    let y_of = |pitch: f64| {
+        let height = lane.view.height_of(pitch, g.time_s) as f32;
+        g.top + bar / 2.0 + (1.0 - height) * usable
+    };
+    if notes.lane_background.a > 0.0 {
+        list.rect(
+            0.0,
+            g.top,
+            list.width,
+            g.height,
+            &Shape::filled(notes.lane_background).faded(alpha),
+        );
+    }
+
+    // Horizontal pitch lines, every few semitones.
+    let every = sing.pitch_line_every.max(1);
+    let low = lane.view.low_at(g.time_s);
+    let line = Shape::filled(notes.pitch_line).faded(alpha);
+    let first = (low.ceil() as i32).div_euclid(every) * every;
+    let mut pitch = first;
+    while f64::from(pitch) <= low + lane.view.span {
+        if f64::from(pitch) >= low {
+            list.rect(0.0, y_of(f64::from(pitch)) - 0.5, list.width, 1.0, &line);
+        }
+        pitch += every;
+    }
+
+    // A thin mark where each line ends.
+    let mark = Shape::filled(notes.phrase_line).faded(alpha);
+    for &end_s in &lane.notes.line_ends_s {
+        let x = g.x_of(end_s);
+        if x >= 0.0 && x <= list.width {
+            list.rect(x, g.top, 1.0, g.height, &mark);
+        }
+    }
+
+    // The notes that are on screen.
+    for note in &lane.notes.notes {
+        let x = g.x_of(note.start_s);
+        if x > list.width {
+            break;
+        }
+        let width = ((note.end_s - note.start_s) * g.pps) as f32 - sing.note_gap;
+        let width = width.max(bar);
+        if x + width < 0.0 {
+            continue;
+        }
+        let golden = note.kind.is_golden();
+        let (track, edge) = if golden {
+            (notes.gold_track, notes.gold)
+        } else {
+            (notes.track, notes.edge)
+        };
+        let mut shape = Shape::rounded(track, notes.bar_radius).with_outline(notes.outline, edge);
+        match note.kind {
+            NoteKind::Rap | NoteKind::GoldenRap => shape = shape.with_hatch(sing.hatch_spacing),
+            // Freestyle is never scored: hatched and fainter.
+            NoteKind::Freestyle => {
+                shape = shape.with_hatch(sing.hatch_spacing).faded(0.6);
+            }
+            NoteKind::Normal | NoteKind::Golden => {}
+        }
+        let y = y_of(f64::from(note.pitch));
+        list.rect(x, y - bar / 2.0, width, bar, &shape.faded(alpha));
+    }
+}

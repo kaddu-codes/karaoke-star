@@ -41,6 +41,9 @@ pub struct Shared {
     pub finished: AtomicBool,
     /// Callbacks that had to play some silence because the decoder was late.
     pub underruns: AtomicU64,
+    /// The longest track's length in milliseconds, once the decoder thread
+    /// has opened the files. 0 while unknown.
+    pub duration_ms: AtomicU64,
 
     volumes: [AtomicU32; 2],
 }
@@ -60,6 +63,7 @@ impl Shared {
             track_ended: (0..track_count).map(|_| AtomicBool::new(false)).collect(),
             finished: AtomicBool::new(false),
             underruns: AtomicU64::new(0),
+            duration_ms: AtomicU64::new(0),
             volumes: [
                 AtomicU32::new(1.0f32.to_bits()),
                 AtomicU32::new(1.0f32.to_bits()),

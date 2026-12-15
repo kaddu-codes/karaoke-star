@@ -2,7 +2,6 @@
 
 use anyhow::{Context, Result, anyhow};
 use sdl3::event::{Event, WindowEvent};
-use sdl3::pixels::Color;
 use tracing::info;
 
 use crate::{APP_NAME, gpu, media};
@@ -10,10 +9,6 @@ use crate::{APP_NAME, gpu, media};
 /// The window opens at the design size, SPEC section 8.
 const DESIGN_WIDTH: u32 = 1280;
 const DESIGN_HEIGHT: u32 = 720;
-
-/// Placeholder until `theme.rs` exists: the Clean theme's `ui.ground` (#101c2a).
-/// From milestone 3 this colour comes from `themes/*.toml`.
-pub const CLEAR_COLOR: Color = Color::RGB(0x10, 0x1c, 0x2a);
 
 /// Field order matters: Rust drops fields from the top down, and the GPU
 /// must let go of the window before the window closes, and SDL stop last.

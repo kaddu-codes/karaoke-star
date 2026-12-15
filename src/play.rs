@@ -3,7 +3,7 @@
 //! seeking can be checked by ear before any notes are drawn.
 //!
 //! Keys are read directly here because this is a developer tool, not a
-//! screen. The singing screen (milestone 3) replaces it and uses actions.
+//! screen. The singing screen (`sing`) is the real thing and uses actions.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -13,10 +13,11 @@ use sdl3::event::Event;
 use sdl3::keyboard::Keycode;
 use tracing::{info, warn};
 
-use crate::app::{self, CLEAR_COLOR};
+use crate::app;
 use crate::audio::{Playback, Role, TrackFile};
 use crate::library::files::{Lookup, find_file};
 use crate::song::{self, Song, timing};
+use crate::theme::Theme;
 
 const SEEK_STEP_S: f64 = 5.0;
 
@@ -49,6 +50,7 @@ pub fn run(song_path: &Path) -> Result<()> {
         song.artist, song.title
     );
 
+    let background = Theme::clean().ui.ground;
     let mut log = PositionLog::new();
     let mut needs_redraw = true;
     let mut finished_logged = false;
@@ -56,7 +58,7 @@ pub fn run(song_path: &Path) -> Result<()> {
 
     'running: loop {
         if needs_redraw {
-            app.gpu.clear(&app.window, CLEAR_COLOR)?;
+            app.gpu.clear(&app.window, background)?;
             needs_redraw = false;
         }
 

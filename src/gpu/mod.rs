@@ -1,22 +1,60 @@
 //! Drawing with the SDL3 GPU API (Vulkan on Linux).
 //!
-//! Milestone 0 only clears the screen. Pipelines, textures and text come later.
+//! One pipeline draws everything as instanced quads: rounded rectangles
+//! (with outline, glow and hatching) and glyphs from the text atlas. Screens
+//! fill a `DrawList`; `render` uploads it and draws it in one pass.
+
+pub mod atlas;
+pub mod draw;
+pub mod text;
 
 use std::ffi::CStr;
 
 use anyhow::{Context, Result, anyhow};
 use sdl3::VideoSubsystem;
-use sdl3::gpu::{ColorTargetInfo, Device, LoadOp, ShaderFormat, StoreOp};
+use sdl3::gpu::{
+    BlendFactor, BlendOp, Buffer, BufferBinding, BufferRegion, BufferUsageFlags,
+    ColorTargetBlendState, ColorTargetDescription, ColorTargetInfo, CullMode, Device, Filter,
+    GraphicsPipeline, GraphicsPipelineTargetInfo, LoadOp, PrimitiveType, RasterizerState, Sampler,
+    SamplerAddressMode, SamplerCreateInfo, SamplerMipmapMode, ShaderFormat, ShaderStage, StoreOp,
+    Texture, TextureCreateInfo, TextureFormat, TextureRegion, TextureSamplerBinding,
+    TextureTransferInfo, TextureType, TextureUsage, TransferBuffer, TransferBufferLocation,
+    TransferBufferUsage, VertexAttribute, VertexBufferDescription, VertexElementFormat,
+    VertexInputRate, VertexInputState,
+};
 use sdl3::pixels::Color;
 use sdl3::video::Window;
 use tracing::warn;
 
+use crate::theme::Rgba;
+use draw::{DrawList, Instance};
+use text::{ATLAS_SIZE, Upload};
+
+const VERTEX_SHADER: &[u8] = include_bytes!("../../shaders/quad.vert.spv");
+const FRAGMENT_SHADER: &[u8] = include_bytes!("../../shaders/quad.frag.spv");
+
+/// Room for this many instances at first; grows when needed.
+const FIRST_CAPACITY: usize = 4096;
+
+// Field order matters: Rust drops fields from the top down, and everything
+// made from the device must go before the device itself.
 pub struct Gpu {
+    pipeline: GraphicsPipeline,
+    atlas: Texture<'static>,
+    sampler: Sampler,
+    instances: Option<InstanceBuffers>,
     device: Device,
 }
 
+struct InstanceBuffers {
+    gpu: Buffer,
+    transfer: TransferBuffer,
+    capacity: usize,
+}
+
 impl Gpu {
-    /// Creates the GPU device and attaches it to the window.
+    /// Creates the GPU device, attaches it to the window and builds the
+    /// pipeline.
     ///
     /// Debug builds ask for Vulkan validation. If that fails (for example
     /// because the validation layers are not installed), try again without it.
@@ -34,7 +72,39 @@ impl Gpu {
         let device = device
             .with_window(window)
             .context("could not attach the GPU to the window")?;
-        Ok(Self { device })
+
+        let pipeline = create_pipeline(&device, window)?;
+        let atlas = device
+            .create_texture(
+                TextureCreateInfo::new()
+                    .with_type(TextureType::_2D)
+                    .with_format(TextureFormat::R8Unorm)
+                    .with_usage(TextureUsage::SAMPLER)
+                    .with_width(ATLAS_SIZE)
+                    .with_height(ATLAS_SIZE)
+                    .with_layer_count_or_depth(1)
+                    .with_num_levels(1),
+            )
+            .context("could not create the glyph texture")?;
+        let sampler = device
+            .create_sampler(
+                SamplerCreateInfo::new()
+                    .with_min_filter(Filter::Linear)
+                    .with_mag_filter(Filter::Linear)
+                    .with_mipmap_mode(SamplerMipmapMode::Nearest)
+                    .with_address_mode_u(SamplerAddressMode::ClampToEdge)
+                    .with_address_mode_v(SamplerAddressMode::ClampToEdge)
+                    .with_address_mode_w(SamplerAddressMode::ClampToEdge),
+            )
+            .context("could not create the glyph sampler")?;
+
+        Ok(Self {
+            pipeline,
+            atlas,
+            sampler,
+            instances: None,
+            device,
+        })
     }
 
     /// The backend SDL picked, normally "vulkan".
@@ -51,35 +121,271 @@ impl Gpu {
     }
 
     /// Fills the window with one colour and shows it.
-    pub fn clear(&self, window: &Window, color: Color) -> Result<()> {
-        let mut command_buffer = self
+    pub fn clear(&mut self, window: &Window, color: Rgba) -> Result<()> {
+        let (w, h) = window.size_in_pixels();
+        self.render(window, &DrawList::new(w, h, color), Vec::new())
+    }
+
+    /// Uploads new glyphs and the list, draws it and shows the result.
+    /// Waits for the display when it is ahead, which paces the frames.
+    pub fn render(&mut self, window: &Window, list: &DrawList, uploads: Vec<Upload>) -> Result<()> {
+        let count = list.instances.len();
+        if count > 0 {
+            self.ensure_capacity(count)?;
+        }
+        let glyph_transfer = self.glyph_transfer(&uploads)?;
+
+        let command_buffer = self
             .device
             .acquire_command_buffer()
             .context("could not get a GPU command buffer")?;
+
+        // Copy first: the instances, and glyph pixels into the atlas.
+        if count > 0 || glyph_transfer.is_some() {
+            let copy = self
+                .device
+                .begin_copy_pass(&command_buffer)
+                .context("could not start a GPU copy")?;
+            if let Some(buffers) = &self.instances
+                && count > 0
+            {
+                let bytes = instance_bytes(&list.instances);
+                write_transfer(&self.device, &buffers.transfer, bytes)?;
+                copy.upload_to_gpu_buffer(
+                    TransferBufferLocation::new()
+                        .with_transfer_buffer(&buffers.transfer)
+                        .with_offset(0),
+                    BufferRegion::new()
+                        .with_buffer(&buffers.gpu)
+                        .with_offset(0)
+                        .with_size(bytes.len() as u32),
+                    true,
+                );
+            }
+            if let Some((transfer, offsets)) = &glyph_transfer {
+                for (upload, &offset) in uploads.iter().zip(offsets) {
+                    copy.upload_to_gpu_texture(
+                        TextureTransferInfo::new()
+                            .with_transfer_buffer(transfer)
+                            .with_offset(offset)
+                            .with_pixels_per_row(upload.width)
+                            .with_rows_per_layer(upload.height),
+                        TextureRegion::new()
+                            .with_texture(&self.atlas)
+                            .with_x(upload.x)
+                            .with_y(upload.y)
+                            .with_width(upload.width)
+                            .with_height(upload.height)
+                            .with_depth(1),
+                        // Keep what is already in the atlas.
+                        false,
+                    );
+                }
+            }
+            self.device.end_copy_pass(copy);
+        }
+
         match command_buffer.wait_and_acquire_swapchain_texture(window) {
             Ok(Some(swapchain)) => {
+                let screen = [
+                    swapchain.width() as f32,
+                    swapchain.height() as f32,
+                    0.0,
+                    0.0,
+                ];
                 let targets = [ColorTargetInfo::default()
                     .with_texture(&swapchain)
                     .with_load_op(LoadOp::CLEAR)
                     .with_store_op(StoreOp::STORE)
-                    .with_clear_color(color)];
+                    .with_clear_color(to_sdl_color(list.clear))];
                 let pass = self
                     .device
                     .begin_render_pass(&command_buffer, &targets, None)
                     .context("could not start a render pass")?;
+                if let Some(buffers) = &self.instances
+                    && count > 0
+                {
+                    pass.bind_graphics_pipeline(&self.pipeline);
+                    pass.bind_vertex_buffers(
+                        0,
+                        &[BufferBinding::new()
+                            .with_buffer(&buffers.gpu)
+                            .with_offset(0)],
+                    );
+                    pass.bind_fragment_samplers(
+                        0,
+                        &[TextureSamplerBinding::new()
+                            .with_texture(&self.atlas)
+                            .with_sampler(&self.sampler)],
+                    );
+                    command_buffer.push_vertex_uniform_data(0, &screen);
+                    pass.draw_primitives(6, count, 0, 0);
+                }
                 self.device.end_render_pass(pass);
-                command_buffer
-                    .submit()
-                    .context("could not submit GPU work")?;
             }
             // No swapchain image, for example while the window is minimised.
-            // Skip this frame.
-            Ok(None) => command_buffer.cancel(),
-            Err(err) => {
-                command_buffer.cancel();
-                warn!("no swapchain image this frame: {err}");
-            }
+            // The copies above still have to happen, so submit anyway.
+            Ok(None) => {}
+            Err(err) => warn!("no swapchain image this frame: {err}"),
         }
+        command_buffer
+            .submit()
+            .context("could not submit GPU work")?;
         Ok(())
     }
+
+    fn ensure_capacity(&mut self, count: usize) -> Result<()> {
+        if self.instances.as_ref().is_some_and(|b| b.capacity >= count) {
+            return Ok(());
+        }
+        let capacity = count.next_power_of_two().max(FIRST_CAPACITY);
+        let bytes = u32::try_from(capacity * size_of::<Instance>())
+            .context("too much to draw in one frame")?;
+        let gpu = self
+            .device
+            .create_buffer()
+            .with_usage(BufferUsageFlags::VERTEX)
+            .with_size(bytes)
+            .build()
+            .context("could not create the vertex buffer")?;
+        let transfer = self
+            .device
+            .create_transfer_buffer()
+            .with_usage(TransferBufferUsage::UPLOAD)
+            .with_size(bytes)
+            .build()
+            .context("could not create the upload buffer")?;
+        self.instances = Some(InstanceBuffers {
+            gpu,
+            transfer,
+            capacity,
+        });
+        Ok(())
+    }
+
+    /// One upload buffer with every new glyph in it, and where each starts.
+    fn glyph_transfer(&self, uploads: &[Upload]) -> Result<Option<(TransferBuffer, Vec<u32>)>> {
+        if uploads.is_empty() {
+            return Ok(None);
+        }
+        let mut bytes = Vec::new();
+        let mut offsets = Vec::with_capacity(uploads.len());
+        for upload in uploads {
+            // Start each glyph on a 4-byte boundary, which Vulkan likes.
+            while !bytes.len().is_multiple_of(4) {
+                bytes.push(0);
+            }
+            offsets.push(u32::try_from(bytes.len()).context("glyph upload too large")?);
+            bytes.extend_from_slice(&upload.pixels);
+        }
+        let transfer = self
+            .device
+            .create_transfer_buffer()
+            .with_usage(TransferBufferUsage::UPLOAD)
+            .with_size(u32::try_from(bytes.len()).context("glyph upload too large")?)
+            .build()
+            .context("could not create the glyph upload buffer")?;
+        write_transfer(&self.device, &transfer, &bytes)?;
+        // Dropping `transfer` later is fine: SDL keeps it until the GPU is done.
+        Ok(Some((transfer, offsets)))
+    }
+}
+
+fn create_pipeline(device: &Device, window: &Window) -> Result<GraphicsPipeline> {
+    let vertex = device
+        .create_shader()
+        .with_code(ShaderFormat::SPIRV, VERTEX_SHADER, ShaderStage::Vertex)
+        .with_uniform_buffers(1)
+        .with_entrypoint(c"main")
+        .build()
+        .context("could not load the vertex shader")?;
+    let fragment = device
+        .create_shader()
+        .with_code(ShaderFormat::SPIRV, FRAGMENT_SHADER, ShaderStage::Fragment)
+        .with_samplers(1)
+        .with_entrypoint(c"main")
+        .build()
+        .context("could not load the fragment shader")?;
+
+    // Six vec4 per instance, in `Instance` order.
+    let attributes: Vec<VertexAttribute> = (0..6u32)
+        .map(|i| {
+            VertexAttribute::new()
+                .with_location(i)
+                .with_buffer_slot(0)
+                .with_format(VertexElementFormat::Float4)
+                .with_offset(i * 16)
+        })
+        .collect();
+    let buffers = [VertexBufferDescription::new()
+        .with_slot(0)
+        .with_pitch(size_of::<Instance>() as u32)
+        .with_input_rate(VertexInputRate::Instance)
+        .with_instance_step_rate(0)];
+    // Premultiplied alpha: the shader multiplies colours by their alpha.
+    let blend = ColorTargetBlendState::new()
+        .with_enable_blend(true)
+        .with_src_color_blendfactor(BlendFactor::One)
+        .with_dst_color_blendfactor(BlendFactor::OneMinusSrcAlpha)
+        .with_color_blend_op(BlendOp::Add)
+        .with_src_alpha_blendfactor(BlendFactor::One)
+        .with_dst_alpha_blendfactor(BlendFactor::OneMinusSrcAlpha)
+        .with_alpha_blend_op(BlendOp::Add);
+    let targets = [ColorTargetDescription::new()
+        .with_format(device.get_swapchain_texture_format(window))
+        .with_blend_state(blend)];
+
+    device
+        .create_graphics_pipeline()
+        .with_vertex_shader(&vertex)
+        .with_fragment_shader(&fragment)
+        .with_primitive_type(PrimitiveType::TriangleList)
+        .with_vertex_input_state(
+            VertexInputState::new()
+                .with_vertex_buffer_descriptions(&buffers)
+                .with_vertex_attributes(&attributes),
+        )
+        .with_rasterizer_state(RasterizerState::new().with_cull_mode(CullMode::None))
+        .with_target_info(
+            GraphicsPipelineTargetInfo::new().with_color_target_descriptions(&targets),
+        )
+        .build()
+        .context("could not create the drawing pipeline")
+}
+
+fn instance_bytes(instances: &[Instance]) -> &[u8] {
+    // SAFETY: `Instance` is `repr(C)` and made only of `f32` arrays, so it has
+    // no padding and every byte is initialised. The slice covers exactly the
+    // memory of `instances` and lives as long as it.
+    unsafe { std::slice::from_raw_parts(instances.as_ptr().cast::<u8>(), size_of_val(instances)) }
+}
+
+/// Copies `bytes` to the start of a transfer buffer. The sdl3 crate's own
+/// `map` doesn't check for failure, so this calls SDL directly.
+fn write_transfer(device: &Device, transfer: &TransferBuffer, bytes: &[u8]) -> Result<()> {
+    if bytes.len() > transfer.len() as usize {
+        return Err(anyhow!("upload larger than its buffer"));
+    }
+    // SAFETY: both handles are valid for the duration of the call. Mapping
+    // with `cycle = true` gives memory the GPU is not reading. SDL returns
+    // null on failure, which we check, and otherwise at least
+    // `transfer.len()` writable bytes, of which we write `bytes.len()`.
+    unsafe {
+        let memory = sdl3::sys::gpu::SDL_MapGPUTransferBuffer(device.raw(), transfer.raw(), true)
+            .cast::<u8>();
+        if memory.is_null() {
+            return Err(anyhow!(
+                "could not map a GPU upload buffer: {}",
+                sdl3::get_error()
+            ));
+        }
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), memory, bytes.len());
+        sdl3::sys::gpu::SDL_UnmapGPUTransferBuffer(device.raw(), transfer.raw());
+    }
+    Ok(())
+}
+
+fn to_sdl_color(c: Rgba) -> Color {
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color::RGBA(byte(c.r), byte(c.g), byte(c.b), byte(c.a))
 }

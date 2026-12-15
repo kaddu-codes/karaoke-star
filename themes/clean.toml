@@ -65,3 +65,37 @@ colors = ["#fff6da", "#ffdf8a", "#ffffff"]
 [defaults]
 video_dim = 50
 syllables_on_notes = false
+
+# The singing screen, SPEC section 8. Positions are from the top-left of the
+# 1280x720 design; other window shapes extend the width and centre the height.
+[sing]
+background = "#0c1522"
+title = "#d5dde6"
+title_x = 40
+title_y = 26
+title_size = 17
+title_weight = 500
+label_x = 40
+label_above = 34          # a lane's label sits this far above the lane
+label_size = 17
+label_weight = 500
+lane_top = 108
+lane_bottom = 486
+lane_gap = 42             # between two lanes
+semitone = 12             # one semitone, always the same height
+pitch_line_every = 2      # semitones between the horizontal lines
+note_gap = 5              # space between notes that touch
+hatch_spacing = 6         # rap and freestyle stripes
+who_y = 520
+who_size = 17
+who_weight = 500
+line_y = 548
+line_height = 60
+next_y = 624
+next_line_height = 36
+next_weight = 500
+lyrics_margin = 40        # lyrics shrink rather than come closer to the edge
+countdown_size = 96
+progress_height = 3
+progress_track = "#ffffff2e"
+progress_fill = "#ffffff"

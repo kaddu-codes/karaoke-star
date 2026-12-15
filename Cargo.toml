@@ -5,10 +5,19 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1.0.105"
+cosmic-text = "0.19"
 encoding_rs = "0.8.44"
 ffmpeg-next = "9.1"
 rtrb = "0.4.1"
 sdl3 = "0.23"
+serde = { version = "1", features = ["derive"] }
 thiserror = "2.0.21"
+toml = "1.2.3"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+
+# Optimise dependencies even in debug builds: font loading, glyph drawing and
+# audio decoding are many times slower without it. Our own code stays quick
+# to compile and easy to debug.
+[profile.dev.package."*"]
+opt-level = 2

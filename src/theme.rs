@@ -1,0 +1,275 @@
+//! Themes: colours and sizes, loaded from `themes/*.toml`. Rule 7: screen
+//! code takes every colour and size from here, never from literals.
+//!
+//! Both built-in themes are compiled into the program, so a missing or
+//! broken file on disk can't stop the app.
+//!
+//! Pure: text in, `Theme` out.
+
+use serde::Deserialize;
+
+/// A colour with straight (not premultiplied) alpha, each part 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Rgba {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+
+impl Rgba {
+    pub const TRANSPARENT: Rgba = Rgba {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 0.0,
+    };
+
+    /// Reads `#rrggbb` or `#rrggbbaa`.
+    pub fn parse(text: &str) -> Option<Rgba> {
+        let hex = text.trim().strip_prefix('#')?;
+        if !(hex.len() == 6 || hex.len() == 8) || !hex.is_ascii() {
+            return None;
+        }
+        let part = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+        let alpha = if hex.len() == 8 { part(6)? } else { 255 };
+        Some(Rgba {
+            r: f32::from(part(0)?) / 255.0,
+            g: f32::from(part(2)?) / 255.0,
+            b: f32::from(part(4)?) / 255.0,
+            a: f32::from(alpha) / 255.0,
+        })
+    }
+
+    /// The same colour with its alpha multiplied by `factor`, for fading.
+    pub fn faded(self, factor: f32) -> Rgba {
+        Rgba {
+            a: self.a * factor.clamp(0.0, 1.0),
+            ..self
+        }
+    }
+}
+
+impl TryFrom<String> for Rgba {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        Rgba::parse(&text).ok_or_else(|| format!("{text:?} is not a #rrggbb or #rrggbbaa colour"))
+    }
+}
+
+/// A colour that may be left empty (`""`) to mean "none".
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(try_from = "String")]
+pub struct OptionalRgba(pub Option<Rgba>);
+
+impl TryFrom<String> for OptionalRgba {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        if text.trim().is_empty() {
+            return Ok(OptionalRgba(None));
+        }
+        Rgba::try_from(text).map(|c| OptionalRgba(Some(c)))
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Theme {
+    pub name: String,
+    /// The font family for all text. Missing letters (Japanese, Korean and
+    /// so on) come from the system's fonts.
+    pub font: String,
+    pub ui: Ui,
+    pub players: Players,
+    pub notes: Notes,
+    pub lyrics: Lyrics,
+    pub stars: Stars,
+    pub sparkles: Sparkles,
+    pub defaults: Defaults,
+    pub sing: Sing,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ui {
+    pub ground: Rgba,
+    pub card: Rgba,
+    pub drawer: Rgba,
+    pub bar: Rgba,
+    pub well: Rgba,
+    pub chip: Rgba,
+    pub text: Rgba,
+    pub text_soft: Rgba,
+    pub text_off: Rgba,
+    pub accent: Rgba,
+    pub accent_text: Rgba,
+    pub rule: Rgba,
+    pub card_radius: f32,
+    pub button_radius: f32,
+    pub key_radius: f32,
+    pub avatar_shape: String,
+    pub bar_top_line: OptionalRgba,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Players {
+    /// By slot: P1 red, P2 blue, P3 green, P4 purple (rule 8).
+    pub colors: [Rgba; 4],
+    pub trail: [Rgba; 4],
+    pub on_color: Rgba,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Notes {
+    pub bar_height: f32,
+    pub bar_radius: f32,
+    pub outline: f32,
+    pub track: Rgba,
+    pub edge: Rgba,
+    pub gold: Rgba,
+    pub gold_track: Rgba,
+    pub glow_radius: f32,
+    pub lane_background: Rgba,
+    pub pitch_line: Rgba,
+    pub phrase_line: Rgba,
+    pub now_line: Rgba,
+    pub now_line_width: f32,
+    pub marker_size: f32,
+    pub trail_width: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lyrics {
+    pub size: f32,
+    pub next_size: f32,
+    pub weight: u16,
+    pub active_lift: f32,
+    /// "player": sung syllables take the singer's colour.
+    pub sung: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stars {
+    pub empty: Rgba,
+    pub easy: Rgba,
+    pub medium: Rgba,
+    pub hard: Rgba,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sparkles {
+    pub shape: String,
+    pub min_size: f32,
+    pub max_size: f32,
+    pub colors: Vec<Rgba>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Defaults {
+    pub video_dim: u8,
+    pub syllables_on_notes: bool,
+}
+
+/// The singing screen's layout. Positions are in pixels on the 1280x720
+/// design, from the top left.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sing {
+    pub background: Rgba,
+    pub title: Rgba,
+    pub title_x: f32,
+    pub title_y: f32,
+    pub title_size: f32,
+    pub title_weight: u16,
+    pub label_x: f32,
+    pub label_above: f32,
+    pub label_size: f32,
+    pub label_weight: u16,
+    pub lane_top: f32,
+    pub lane_bottom: f32,
+    pub lane_gap: f32,
+    pub semitone: f32,
+    pub pitch_line_every: i32,
+    pub note_gap: f32,
+    pub hatch_spacing: f32,
+    pub who_y: f32,
+    pub who_size: f32,
+    pub who_weight: u16,
+    pub line_y: f32,
+    pub line_height: f32,
+    pub next_y: f32,
+    pub next_line_height: f32,
+    pub next_weight: u16,
+    pub lyrics_margin: f32,
+    pub countdown_size: f32,
+    pub progress_height: f32,
+    pub progress_track: Rgba,
+    pub progress_fill: Rgba,
+}
+
+const CLEAN: &str = include_str!("../themes/clean.toml");
+const ARCADE: &str = include_str!("../themes/arcade.toml");
+
+impl Theme {
+    pub fn parse(text: &str) -> Result<Theme, toml::de::Error> {
+        toml::from_str(text)
+    }
+
+    /// The Clean theme, built into the program.
+    pub fn clean() -> Theme {
+        // The built-in file is checked by the tests below, so this can only
+        // fail if those tests fail.
+        Theme::parse(CLEAN).unwrap_or_else(|e| panic!("built-in Clean theme is broken: {e}"))
+    }
+
+    /// The Arcade theme, built into the program.
+    pub fn arcade() -> Theme {
+        // Checked by the tests below, as for `clean`.
+        Theme::parse(ARCADE).unwrap_or_else(|e| panic!("built-in Arcade theme is broken: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn colours() {
+        let c = Rgba::parse("#ff8000").expect("valid");
+        assert_eq!((c.r, c.g, c.a), (1.0, 128.0 / 255.0, 1.0));
+        let c = Rgba::parse("#ffffff33").expect("valid");
+        assert!((c.a - 0.2).abs() < 1e-6);
+        assert_eq!(Rgba::parse("ffffff"), None);
+        assert_eq!(Rgba::parse("#fff"), None);
+        assert_eq!(Rgba::parse("#gggggg"), None);
+        assert_eq!(Rgba::parse("#ffé000"), None);
+    }
+
+    #[test]
+    fn built_in_themes_load() {
+        let clean = Theme::parse(CLEAN).expect("clean.toml");
+        assert_eq!(clean.name, "Clean");
+        assert_eq!(clean.ui.bar_top_line, OptionalRgba(None));
+        let arcade = Theme::parse(ARCADE).expect("arcade.toml");
+        assert_eq!(arcade.name, "Arcade");
+        assert!(arcade.ui.bar_top_line.0.is_some());
+    }
+
+    #[test]
+    fn mistakes_are_reported() {
+        let broken = CLEAN.replace("ground = \"#101c2a\"", "ground = \"blue\"");
+        let error = Theme::parse(&broken).expect_err("bad colour");
+        assert!(error.to_string().contains("blue"), "{error}");
+        let typo = CLEAN.replace("bar_height", "bar_hieght");
+        assert!(Theme::parse(&typo).is_err());
+    }
+}

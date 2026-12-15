@@ -1,0 +1,46 @@
+// One instance per rectangle or glyph. SDL GPU, SPIR-V: vertex uniforms
+// live in set 1.
+#version 450
+
+layout(location = 0) in vec4 a_rect;   // x, y, width, height in pixels
+layout(location = 1) in vec4 a_uv;     // atlas u0, v0, u1, v1 (glyphs); hatch spacing in .x
+layout(location = 2) in vec4 a_fill;   // straight alpha
+layout(location = 3) in vec4 a_edge;
+layout(location = 4) in vec4 a_glow;
+layout(location = 5) in vec4 a_params; // radius, outline width, glow radius, mode
+
+layout(set = 1, binding = 0) uniform Screen {
+    vec4 size; // width, height in pixels
+} screen;
+
+layout(location = 0) out vec2 v_local;
+layout(location = 1) out flat vec2 v_half;
+layout(location = 2) out vec2 v_uv;
+layout(location = 3) out flat vec4 v_fill;
+layout(location = 4) out flat vec4 v_edge;
+layout(location = 5) out flat vec4 v_glow;
+layout(location = 6) out flat vec4 v_params;
+
+const vec2 CORNERS[6] = vec2[](
+    vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(0.0, 1.0),
+    vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0)
+);
+
+void main() {
+    vec2 corner = CORNERS[gl_VertexIndex];
+    bool glyph = a_params.w > 0.5 && a_params.w < 1.5;
+    // Shapes grow by their glow and one pixel of antialiasing.
+    float pad = glyph ? 0.0 : a_params.z + 1.0;
+    vec2 pos = a_rect.xy - pad + corner * (a_rect.zw + 2.0 * pad);
+
+    v_half = a_rect.zw * 0.5;
+    v_local = pos - (a_rect.xy + v_half);
+    v_uv = glyph ? mix(a_uv.xy, a_uv.zw, corner) : a_uv.xy;
+    v_fill = a_fill;
+    v_edge = a_edge;
+    v_glow = a_glow;
+    v_params = a_params;
+
+    vec2 ndc = pos / screen.size.xy * 2.0 - 1.0;
+    gl_Position = vec4(ndc.x, -ndc.y, 0.0, 1.0);
+}

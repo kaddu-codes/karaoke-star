@@ -89,6 +89,13 @@ pub fn run(
         }
         start_at(track, settings.start_s);
     }
+    let longest_s = tracks
+        .iter()
+        .filter_map(|t| t.decoder.as_ref().and_then(AudioDecoder::duration_s))
+        .fold(0.0, f64::max);
+    shared
+        .duration_ms
+        .store((longest_s * 1000.0).round() as u64, Ordering::Release);
 
     loop {
         match commands.try_recv() {

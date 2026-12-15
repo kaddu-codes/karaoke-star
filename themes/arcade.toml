@@ -65,3 +65,36 @@ colors = ["#ffd42e", "#ffffff", "#ff9a2f"]
 [defaults]
 video_dim = 0
 syllables_on_notes = true
+
+# The singing screen. Copied from Clean until milestone 11 styles Arcade.
+[sing]
+background = "#2a0f66"
+title = "#dccffa"
+title_x = 40
+title_y = 26
+title_size = 17
+title_weight = 400
+label_x = 40
+label_above = 34
+label_size = 17
+label_weight = 400
+lane_top = 108
+lane_bottom = 486
+lane_gap = 42
+semitone = 12
+pitch_line_every = 2
+note_gap = 5
+hatch_spacing = 8
+who_y = 520
+who_size = 17
+who_weight = 400
+line_y = 548
+line_height = 64
+next_y = 628
+next_line_height = 38
+next_weight = 400
+lyrics_margin = 40
+countdown_size = 96
+progress_height = 4
+progress_track = "#ffffff33"
+progress_fill = "#ffd42e"

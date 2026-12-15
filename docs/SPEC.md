@@ -60,6 +60,8 @@ src/
   lib.rs             the modules below as a library, used by main.rs and tests
   check.rs           the `check` command
   play.rs            the `play` command: a song's audio and the clock, for testing
+  sing.rs            the `sing` command: the singing screen for one song, until the song list exists
+  strings.rs         all interface text, so it can be translated
   testsong.rs        the generated test song (`make-test-song`)
   app.rs             SDL, window and GPU start-up, shared by the game and `play`
   song/              UltraStar parser, beat timing, voices            (pure)
@@ -259,12 +261,13 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 ### Singing (`05`)
 
 - Notes scroll right to left at constant speed. The "now" line is at 25% of the width. Default 200 px per second at 1280 wide (about 4.8 s ahead), Slow 150, Fast 270.
-- Height is pitch. One semitone is always the same distance, and the range is fixed for the whole song. If the song's range doesn't fit, glide slowly.
+- Height is pitch. One semitone is always the same distance (12 px at 1280x720, a line every 2 semitones), and the range is fixed for the whole song. If the song's range doesn't fit, glide slowly between lines. A duet lane holds about 13 semitones, so duets glide more often.
 - The sung pitch is moved to the octave nearest the target, so deep voices stay on screen.
 - The marker sits on the "now" line and leaves a trail. Bars fill in the player colour while hit. Missed notes stay dim. There is no red flash and no buzzer.
 - Golden notes: sparkles stream from the marker while hit, and burst when the whole note was hit.
 - Rap and freestyle notes get a different, hatched look.
 - Lyrics stand still at the bottom: current line, next line below. Syllables light up when sung. A tag shows who sings: a name or "Together".
+- Duet lyrics share that one area, in time order. A line both parts sing with the same words at the same time is one line, "Together". When the parts sing different words at the same time, the later one shows as the next line while it is sung.
 - In breaks over 6 s the note area fades out. It returns 3 s before the next note.
 - Arcade lifts the active syllable and shows "Perfect!" after a perfect line.
 
@@ -282,7 +285,7 @@ Marker shapes: P1 circle, P2 rounded square, P3 triangle, P4 diamond.
 
 ### Pause (`06`)
 
-Any controller can pause. Resume, Restart song, Change players, Quit to songs. The last three ask first, with Cancel selected. Beside them: background, dimming, sparkles, original singer, and lyric timing for this song in 25 ms steps. Losing the controller used last or an active mic also pauses, and says what was lost.
+Any controller can pause, with Pause or Back. Resume, Restart song, Change players, Quit to songs. The last three ask first, with Cancel selected. Beside them: background, dimming, sparkles, original singer, and lyric timing for this song in 25 ms steps. Losing the controller used last or an active mic also pauses, and says what was lost.
 
 ### Results (`07`)
 
