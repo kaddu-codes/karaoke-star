@@ -15,7 +15,7 @@ A karaoke game for people who already have UltraStar songs and find the existing
 
 **Not in version 1:** song editor, online features, accounts, phone app, vocal separation, macOS builds.
 
-**Owner's setup:** about 250 songs and growing, with English, German, Japanese, Korean and Cyrillic titles. Two separate Logitech USB microphones. PlayStation, Xbox, Nintendo and Steam controllers.
+**Designed for:** a library of about 250 songs and growing, with English, German, Japanese, Korean and Cyrillic titles. Two separate USB microphones of the same model. PlayStation, Xbox, Nintendo and Steam controllers.
 
 ## 2. Technology
 
@@ -34,7 +34,7 @@ A karaoke game for people who already have UltraStar songs and find the existing
 | Files and settings | `serde`, `toml`, `directories` | |
 | Errors and logs | `anyhow`, `thiserror`, `tracing`, `tracing-subscriber` | `tracing-subscriber` with `env-filter` prints the logs; `RUST_LOG=debug` shows more |
 
-These versions were checked in December 2026 and resolve together on stable Rust. SDL and FFmpeg have not been linked on the owner's machine yet: that is milestone 0.
+These versions were checked in December 2026 and resolve together on stable Rust.
 
 **Shaders:** keep GLSL in `shaders/`, compile with `glslc`, and commit the `.spv` files so that a normal build needs no shader compiler.
 
@@ -160,7 +160,7 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 
 **Relative timing** (`#RELATIVE:yes`). Each voice keeps an offset `rel` in beats. A note starts at `rel + start_beat`. A line break `- a b` sits at `rel + a`, then `rel` grows by `b`. The format document starts `rel` at the value of `#GAP`, which mixes milliseconds with beats. **Follow UltraStar Deluxe:** `rel` starts at 0 and `#GAP` applies as usual. Without `#RELATIVE`, the second number of `- a b` is ignored.
 
-**Video position.** The format document and UltraStar Deluxe disagree. The document says a positive `#VIDEOGAP` delays the video. UltraStar Deluxe's code does the opposite, `video_time = VIDEOGAP + audio_time`, and songs are made and tested with that program. **Follow UltraStar Deluxe.** When `video_time` is negative, show the fallback background. Keep this in one function with a comment, and let the owner confirm it with real songs.
+**Video position.** The format document and UltraStar Deluxe disagree. The document says a positive `#VIDEOGAP` delays the video. UltraStar Deluxe's code does the opposite, `video_time = VIDEOGAP + audio_time`, and songs are made and tested with that program. **Follow UltraStar Deluxe.** When `video_time` is negative, show the fallback background. This lives in one function with a comment, and is worth confirming with real songs.
 
 ### Things real files do
 
@@ -172,7 +172,7 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 - Missing cover, video or background. All optional.
 - No audio file but a video with sound. Then play the video's sound.
 
-`karaoke-star check <folder>` prints one line per problem with file and line number, then a summary. This is milestone 1 and the owner's first useful tool.
+`karaoke-star check <folder>` prints one line per problem with file and line number, then a summary. It was the first useful tool, milestone 1.
 
 - **Error** (song skipped): `#TITLE`, `#ARTIST` or a usable `#BPM` missing, no notes, no sound at all (no audio file and no video to take it from), or an empty `Song.txt` next to other files of the same name (an unfinished download).
 - **Warning** (song plays): lines skipped, unknown note types read as freestyle, duplicate headers (the last wins, like UltraStar Deluxe), a guessed encoding, notes out of order, missing cover, background, vocals or instrumental files.
@@ -184,7 +184,7 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 
 **The song position comes from the audio device.** The mixer counts the frames it hands to the device. `clock.rs` turns that count, minus the device's buffered amount, into seconds. Because the count moves in steps, the display interpolates between updates with a monotonic timer and corrects small errors gradually. Position never jumps backwards during normal play.
 
-**Latency:** the device's buffer size is the estimate of how long samples take to be heard (21 ms with PipeWire on the owner's machine). If notes turn out early or late against the speakers, the estimate needs a correction.
+**Latency:** the device's buffer size is the estimate of how long samples take to be heard (21 ms with PipeWire on the development machine). If notes turn out early or late against the speakers, the estimate needs a correction.
 
 **Testing without the game:** `karaoke-star play <song.txt>` plays a song in an empty window and logs the position every second. Space pauses, the arrow keys seek 5 s, Home restarts, V toggles the original singer. `tests/playback.rs` checks the same on SDL's silent dummy driver. `tests/playback_real_device.rs` measures the clock on the real output in silence (`cargo test --release -- --ignored`).
 
@@ -226,11 +226,11 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 A distortion figure is not given: through a speaker and a room it would mostly measure the speaker. The test needs speakers; Back or Stop ends it.
 - The voice is not played through the speakers.
 
-**Two identical mics.** The owner's mics may have the same name. SDL reports names but may not report the USB port. In milestone 5, first find out what SDL, PipeWire and `/dev/snd/by-path` offer. If the port is available, remember it. If not, keep the last assignment and rely on the swap button and "sing into your mic". Tell the owner what you found.
+**Two identical mics.** Two mics of one model may have the same name. SDL reports names but may not report the USB port. If the port is available, remember it. If not, keep the last assignment and rely on the swap button and "sing into your mic".
 
-What milestone 5 found, before the owner's mics were tried: SDL gives only a name (PipeWire's node description), no port or serial. PipeWire's device has `device.bus-path`, which for USB includes the port, and `/dev/snd/by-path` names cards the same way. Whether SDL's devices can be matched to PipeWire's reliably is still open: check with both mics plugged in.
+What was found: SDL gives only a name (PipeWire's node description), no port or serial. PipeWire's device has `device.bus-path`, which for USB includes the port, and `/dev/snd/by-path` names cards the same way. Whether SDL's devices can be matched to PipeWire's reliably is still open: check with both mics plugged in.
 
-**Testing without the game:** `karaoke-star mics` lists the mics with a number each and shows each one's level and note live, so the owner can tell which is which by singing into one. Until player selection exists, `karaoke-star sing <song.txt> --mics 2,3` picks mics by those numbers, first is P1, and `--difficulty hard` or `--difficulty easy,hard` sets the difficulty for everyone or by player (Medium otherwise); without it every mic except controllers' sings, including ones plugged in during the song. `tests/mic_dummy.rs` runs the whole path on SDL's silent dummy driver.
+**Testing without the game:** `karaoke-star mics` lists the mics with a number each and shows each one's level and note live, so you can tell which is which by singing into one. Until player selection exists, `karaoke-star sing <song.txt> --mics 2,3` picks mics by those numbers, first is P1, and `--difficulty hard` or `--difficulty easy,hard` sets the difficulty for everyone or by player (Medium otherwise); without it every mic except controllers' sings, including ones plugged in during the song. `tests/mic_dummy.rs` runs the whole path on SDL's silent dummy driver.
 
 Never pick a controller's built-in microphone automatically. PlayStation 5 controllers have one.
 
@@ -334,7 +334,7 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 ### Singing (`05`)
 
 - Notes scroll right to left at constant speed. The "now" line is at 25% of the width. Default 200 px per second at 1280 wide (about 4.8 s ahead), Slow 150, Fast 270.
-- Height is pitch. Within a song, one semitone is always the same distance (a line every 2 semitones), and the range is fixed for the whole song. Each lane sizes its semitone so the whole range of its part fits: 12 px at 1280x720 at most, smaller for a wider song, with the note bars shrinking in step. Only below 5 px (a range of about 32 semitones in a half-height lane; 5 of the owner's 265 parts) does the view glide slowly between lines instead.
+- Height is pitch. Within a song, one semitone is always the same distance (a line every 2 semitones), and the range is fixed for the whole song. Each lane sizes its semitone so the whole range of its part fits: 12 px at 1280x720 at most, smaller for a wider song, with the note bars shrinking in step. Only below 5 px (a range of about 32 semitones in a half-height lane; 5 of 265 parts in the test library) does the view glide slowly between lines instead.
 - What is sung is drawn as blocks on the note grid, like the notes: one pitch per beat (the median of its 10 ms steps), moved to the octave nearest the note so deep voices stay on screen, then rounded to a semitone. Beats at the same semitone in one note join into one block. A voice just past the half-way point between two semitones stays on the semitone it had, so it doesn't flicker.
 - **Snapping:** within the tolerance of the note (Medium's 1 semitone until difficulty exists, then the difficulty's), the block is drawn on the note in the full player colour, so the bar fills while it is hit. Off the note, it sits on its own semitone, fainter. Rap notes fill whenever a voice is heard. Nothing is drawn for freestyle notes or between notes.
 - The marker sits on the "now" line at the current sung pitch on the grid, also between notes, so singers can find the next note. Blocks are drawn up to a short, measured time behind the newest pitch, so they grow evenly although pitch arrives in bursts. Missed notes stay dim. There is no red flash and no buzzer.
@@ -424,7 +424,7 @@ All interface text is in `strings.rs`, in English; `strings::tr` gives the Germa
 
 **Search** covers title, artist, year, genre, language, edition, tags and the word "duet". Split the query into words, and every word must appear. Show title matches first, then artist, then the rest. Ignore case, accents and apostrophes: "uber" finds "Über", "dont" finds "Don’t", and "ss" finds "ß".
 
-**Other scripts:** also index a romanised form, so Latin letters find everything. `any_ascii` works for Cyrillic and kana and roughly for Korean. **It reads kanji as Chinese** ("夜の灯台" gives "YenoDengTai" instead of "yoru no todai"). So for Japanese titles with kanji, don't index its output. Use a reading from the file or folder name if it contains one, otherwise let the owner enter it. A Japanese dictionary would be a large dependency: ask first.
+**Other scripts:** also index a romanised form, so Latin letters find everything. `any_ascii` works for Cyrillic and kana and roughly for Korean. **It reads kanji as Chinese** ("夜の灯台" gives "YenoDengTai" instead of "yoru no todai"). So for Japanese titles with kanji, don't index its output. Use a reading from the file or folder name if it contains one, otherwise let the player enter it. A Japanese dictionary would be a large dependency.
 
 Sort Japanese by reading, else by Unicode order. Use a CJK-capable font fallback.
 
@@ -489,11 +489,11 @@ Measure in a release build with 250 songs. Memory is the proportional set size (
 
 ## 13. Milestones
 
-Do them in order. Each ends with something the owner can try.
+The game was built in this order. Each milestone ended with something to try.
 
 | # | Result | Done when |
 |---|---|---|
-| 0 | Project, SDL3 window, FFmpeg linked, GPU clears the screen | `cargo run` opens a window on the owner's machine and Esc closes it |
+| 0 | Project, SDL3 window, FFmpeg linked, GPU clears the screen | `cargo run` opens a window and Esc closes it |
 | 1 | Parser and `check` command | All 250 songs parse or give a clear reason. Unit tests cover section 4 |
 | 2 | Audio playback and clock | A song plays. The log shows a steady position. Pause and seek work |
 | 3 | Singing screen without mic, Clean theme | Notes and lyrics run in time with a real song |
@@ -508,9 +508,9 @@ Do them in order. Each ends with something the owner can try.
 | 11 | Arcade theme, start screen, travelling crown, polish | Themes switch live. Budgets are met |
 | 12 | Packaging | Installs with an icon and menu entry: Fedora, Arch, Debian, AppImage and Windows, built by GitHub Actions (section 2, Packaging) |
 
-Milestones 2 to 4 carry the most risk: sync and video. Don't build menus before they are solid.
+Milestones 2 to 4 carried the most risk, sync and video, so they came before the menus.
 
-**Test song.** Generate it, don't download one: a script that writes a short `.txt` and matching sine-wave audio with clicks on each note. Include a duet version. It makes sync audible and gives scoring tests a "perfect singer" by feeding the tones into the pitch detector. Video is tested with the owner's own songs instead of a generated one: `tests/video_real_file.rs` plays the file named by `KS_TEST_VIDEO`, and nothing from those songs goes into git.
+**Test song.** Generate it, don't download one: a script that writes a short `.txt` and matching sine-wave audio with clicks on each note. Include a duet version. It makes sync audible and gives scoring tests a "perfect singer" by feeding the tones into the pitch detector. Video is tested with your own songs instead of a generated one: `tests/video_real_file.rs` plays the file named by `KS_TEST_VIDEO`, and nothing from those songs goes into git.
 
 ## 14. Later
 
@@ -524,4 +524,4 @@ Keep the design open for these, but don't build them: phone queue by QR code, vo
 - The mockups show placeholders for music videos, covers and avatars. Songs and names are invented.
 - Where a mockup and this document differ, this document wins.
 - The Jukebox theme's designs are `design/screens/*-jukebox.png`, with exact values in `design/source/*-jukebox.html`.
-- Fonts: Figtree, Lilita One, Righteous and Monoton, all under the SIL Open Font License. Download the originals, put them in `assets/fonts/` and include their licence texts.
+- Fonts: Figtree, Lilita One, Righteous and Monoton, all under the SIL Open Font License, are in `assets/fonts/` with their licence texts.
