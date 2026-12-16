@@ -2,6 +2,7 @@
 name = "karaoke-star"
 version = "0.1.0"
 edition = "2024"
+description = "A lightweight karaoke game that plays UltraStar songs"
 
 [dependencies]
 any_ascii = "0.3.3"
@@ -9,7 +10,9 @@ anyhow = "1.0.105"
 cosmic-text = "0.19"
 directories = "6.0.0"
 encoding_rs = "0.8.44"
-ffmpeg-next = "9.1"
+# Only the parts we use: no filters or devices, so packages need fewer of
+# FFmpeg's libraries.
+ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-resampling", "software-scaling"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp"] }
 pitch-detection = "0.3"
 rtrb = "0.4.1"
@@ -21,6 +24,12 @@ toml = "1.2.3"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 unicode-normalization = "0.1.26"
+
+[features]
+# Build SDL from source and link it in, for the AppImage and Windows: they
+# can't count on the system having a new enough SDL 3. Distro packages use
+# the system's.
+bundled-sdl = ["sdl3/build-from-source-static"]
 
 # Optimise dependencies even in debug builds: font loading, glyph drawing and
 # audio decoding are many times slower without it. Our own code stays quick

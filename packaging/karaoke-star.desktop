@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Karaoke Star
+GenericName=Karaoke Game
+GenericName[de]=Karaoke-Spiel
+Comment=Sing UltraStar songs with microphones and a controller
+Comment[de]=UltraStar-Lieder mit Mikrofon und Controller singen
+Exec=karaoke-star
+Icon=karaoke-star
+Terminal=false
+Categories=Game;
+Keywords=karaoke;sing;ultrastar;singstar;music;
+StartupWMClass=karaoke-star
+PrefersNonDefaultGPU=true

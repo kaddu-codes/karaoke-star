@@ -1,5 +1,9 @@
 //! Karaoke Star: start-up, argument parsing and main loop.
 
+// On Windows a release build opens no console window beside the game (the
+// test commands then print nothing; a debug build keeps the console).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use std::path::Path;
 use std::process::ExitCode;
 

@@ -980,7 +980,7 @@ fn facts(
 }
 
 /// Shows a folder in the system's file browser, made first if missing.
-/// On a worker thread: `xdg-open` may take a moment (rule 4).
+/// On a worker thread: the browser may take a moment (rule 4).
 fn open_folder(folder: PathBuf) {
     let spawned = std::thread::Builder::new()
         .name("open folder".into())
@@ -988,10 +988,16 @@ fn open_folder(folder: PathBuf) {
             if let Err(error) = std::fs::create_dir_all(&folder) {
                 warn!("could not make {}: {error}", folder.display());
             }
-            match std::process::Command::new("xdg-open").arg(&folder).status() {
-                Ok(status) if status.success() => {}
-                Ok(status) => warn!("xdg-open {}: {status}", folder.display()),
-                Err(error) => warn!("could not run xdg-open: {error}"),
+            let browser = if cfg!(windows) {
+                "explorer"
+            } else {
+                "xdg-open"
+            };
+            match std::process::Command::new(browser).arg(&folder).status() {
+                // Explorer reports failure even when it opens the folder.
+                Ok(status) if status.success() || cfg!(windows) => {}
+                Ok(status) => warn!("{browser} {}: {status}", folder.display()),
+                Err(error) => warn!("could not run {browser}: {error}"),
             }
         });
     if let Err(error) = spawned {

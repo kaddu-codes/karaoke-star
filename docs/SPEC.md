@@ -8,12 +8,12 @@ A karaoke game for people who already have UltraStar songs and find the existing
 
 **Goals**
 
-- Native on Linux (Wayland first, X11 works too). The development machine runs Fedora with KDE Plasma.
+- Native on Linux (Wayland first, X11 works too). The development machine runs Fedora with KDE Plasma. Windows builds too, from the same code (see Packaging below).
 - Light: see the budgets in section 12.
 - Everything works from a sofa with a controller.
 - Calm to look at, with a few effects that mean something.
 
-**Not in version 1:** song editor, online features, accounts, phone app, vocal separation, Windows or macOS builds.
+**Not in version 1:** song editor, online features, accounts, phone app, vocal separation, macOS builds.
 
 **Owner's setup:** about 250 songs and growing, with English, German, Japanese, Korean and Cyrillic titles. Two separate Logitech USB microphones. PlayStation, Xbox, Nintendo and Steam controllers.
 
@@ -50,7 +50,21 @@ sudo dnf install SDL3-devel ffmpeg-devel clang-devel pkgconf-pkg-config glslc vu
 
 Package names change between releases, so check with `dnf search` if one is missing. Rust comes from rustup, stable channel.
 
-`ffmpeg-next` version numbers follow FFmpeg's. If the build fails, compare with `pkg-config --modversion libavcodec` and pin a matching crate version. If Fedora's SDL3 is too old for the crate, use the crate's `build-from-source` feature.
+`ffmpeg-next` version numbers follow FFmpeg's. If the build fails, compare with `pkg-config --modversion libavcodec` and pin a matching crate version. If Fedora's SDL3 is too old for the crate, use our `bundled-sdl` feature.
+
+### Packaging
+
+GitHub Actions (`.github/workflows/build.yml`) builds every package. Run it by hand, or push a tag `v<version>` that matches `Cargo.toml`, which also makes a release. Each Linux build is a script in `packaging/` run in that distribution's container; `packaging/README.md` says how to run one locally.
+
+| Package | Built on | SDL 3 | FFmpeg |
+|---|---|---|---|
+| Fedora `.rpm` | Fedora 44 and 45 | the system's | the system's (RPM Fusion's for H.264 and AAC) |
+| Arch `.pkg.tar.zst` | Arch | the system's | the system's |
+| Debian `.deb` | Debian 13 | built in (Debian's is 3.2) | the system's |
+| AppImage | Ubuntu 22.04 | built in | BtbN's LGPL build, inside |
+| Windows installer and `.zip` | Windows, MSVC | built in | BtbN's LGPL build, DLLs beside the program |
+
+"Built in" is the `bundled-sdl` feature: SDL from source, linked statically, with every backend loaded at run time. Fonts, themes, sounds and shaders are inside the binary, so a package is the binary, `packaging/karaoke-star.desktop`, the icons and the font licences. On Windows SDL runs on Vulkan, since our shaders are SPIR-V; a release build opens no console, so the test commands print nothing there.
 
 ## 3. Code layout
 
@@ -492,7 +506,7 @@ Do them in order. Each ends with something the owner can try.
 | 10a | Pause menu and settings: Look, Video, Sound, Singing, Library and controls | Everything in those sections and the pause menu can be changed and survives a restart |
 | 10b | Settings: Microphones, Profiles (with "Save to a profile" on the results), German | Everything else in section 8 can be changed and survives a restart |
 | 11 | Arcade theme, start screen, travelling crown, polish | Themes switch live. Budgets are met |
-| 12 | Packaging | Installs with an icon and menu entry. Ask the owner: Flatpak, RPM or both |
+| 12 | Packaging | Installs with an icon and menu entry: Fedora, Arch, Debian, AppImage and Windows, built by GitHub Actions (section 2, Packaging) |
 
 Milestones 2 to 4 carry the most risk: sync and video. Don't build menus before they are solid.
 

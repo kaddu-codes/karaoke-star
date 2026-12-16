@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, anyhow};
 use sdl3::event::{Event, WindowEvent};
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::{APP_NAME, gpu, media};
 
@@ -28,6 +28,16 @@ pub fn open(subtitle: Option<&str>) -> Result<App> {
     // FFmpeg first: a missing codec is a warning, not a reason to stop.
     media::init().context("could not start FFmpeg")?;
 
+    // The identifier ties the window to `karaoke-star.desktop`, for the
+    // dock's icon on Wayland.
+    let metadata = sdl3::set_app_metadata(
+        Some(APP_NAME),
+        Some(env!("CARGO_PKG_VERSION")),
+        Some("karaoke-star"),
+    );
+    if let Err(error) = metadata {
+        warn!("could not set the app's name for SDL: {error}");
+    }
     let sdl = sdl3::init().map_err(|e| anyhow!("could not start SDL: {e}"))?;
     let video = sdl
         .video()
