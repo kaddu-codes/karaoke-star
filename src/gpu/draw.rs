@@ -26,6 +26,54 @@ enum Mode {
     Triangle3 = 9,
     Ridge = 10,
     Ring = 11,
+    Record = 12,
+}
+
+/// The records' look (a theme's `[records]`), the same for every record in
+/// a frame: the shader gets it once.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RecordLook {
+    pub disc: Rgba,
+    pub groove: Rgba,
+    pub rim: Rgba,
+    pub streak: Rgba,
+    pub hole: Rgba,
+    pub mark: Rgba,
+    /// Design units from one groove to the next.
+    pub groove_spacing: f32,
+    /// The hole's radius, as a part of the record's.
+    pub hole_size: f32,
+    /// The plain label's mark's radius, as a part of the label's.
+    pub mark_size: f32,
+}
+
+/// What a record's label shows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RecordLabel {
+    /// The plain label's colour, under the cover while it fades in.
+    pub color: Rgba,
+    /// A ring on the plain label; transparent for none.
+    pub ring: Rgba,
+    /// A pale mark on the plain label, so it can be seen to turn.
+    pub mark: bool,
+    /// The cover slot, and how far it shows (0 to 1).
+    pub cover: Option<(usize, f32)>,
+}
+
+/// One record to draw. Design units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Record {
+    pub centre: (f32, f32),
+    pub diameter: f32,
+    /// The label's part of the diameter.
+    pub label_part: f32,
+    /// The label's turn, radians, clockwise.
+    pub angle: f32,
+    pub label: RecordLabel,
+    /// Fades the whole record.
+    pub alpha: f32,
+    /// Only the label (and the hole): a new label fading in over the old.
+    pub only_label: bool,
 }
 
 /// The cover texture holds this many thumbnails across and down.
@@ -167,6 +215,8 @@ pub struct DrawList {
     /// Set when something could not be drawn this frame (the glyph atlas
     /// was full) and the next frame should be drawn soon to fix it.
     pub(crate) incomplete: bool,
+    /// The records' look for the shader, once a record is drawn.
+    pub(crate) records: Option<RecordLook>,
 }
 
 impl DrawList {
@@ -184,6 +234,7 @@ impl DrawList {
             clip: None,
             instances: Vec::new(),
             incomplete: false,
+            records: None,
         }
     }
 
@@ -500,6 +551,82 @@ impl DrawList {
             glow: [0.0; 4],
             params: [radius * s, 0.0, 0.0, Mode::Cover as u8 as f32],
         });
+    }
+
+    /// A vinyl record (shaders/quad.frag, `record`). Only one look per
+    /// frame: the last one given wins.
+    pub fn record(&mut self, look: &RecordLook, record: &Record) {
+        let s = self.scale;
+        let d = record.diameter * s;
+        if d <= 0.0 || record.alpha <= 0.0 {
+            return;
+        }
+        let (cx, cy) = (record.centre.0 * s, record.centre.1 * s);
+        let on_screen = cx + d / 2.0 >= 0.0
+            && cy + d / 2.0 >= 0.0
+            && cx - d / 2.0 <= self.width * s
+            && cy - d / 2.0 <= self.height * s;
+        if !on_screen {
+            return;
+        }
+        self.records = Some(*look);
+        let label = &record.label;
+        let cell = 1.0 / COVER_GRID as f32;
+        let flags = f32::from(u8::from(record.only_label)) + 2.0 * f32::from(u8::from(label.mark));
+        // Numbers, not colours, go where nothing treats them as colours
+        // (`darken_since` scales fill, edge and glow).
+        let cover = match label.cover {
+            Some((slot, shown)) if slot < COVER_SLOTS && shown > 0.0 => [
+                (slot as u32 % COVER_GRID) as f32 * cell,
+                (slot as u32 / COVER_GRID) as f32 * cell,
+                shown.min(1.0),
+                flags,
+            ],
+            _ => [0.0, 0.0, 0.0, flags],
+        };
+        let fill = Rgba {
+            a: record.alpha.min(1.0),
+            ..label.color
+        };
+        self.push(Instance {
+            clip: NO_CLIP,
+            rect: [cx - d / 2.0, cy - d / 2.0, d, d],
+            uv: cover,
+            fill: rgba(fill),
+            edge: rgba(label.ring),
+            glow: [0.0; 4],
+            params: [
+                record.angle,
+                record.label_part,
+                0.0,
+                Mode::Record as u8 as f32,
+            ],
+        });
+    }
+
+    /// The records' look as the shader takes it: colours, then the groove
+    /// spacing in pixels, the hole's and the mark's size and the cover
+    /// texture's width, and a cover cell's size in it. Zero when no
+    /// record is drawn.
+    pub(crate) fn record_uniforms(&self, cover_texture: f32) -> [[f32; 4]; 8] {
+        let Some(l) = self.records else {
+            return [[0.0; 4]; 8];
+        };
+        [
+            rgba(l.disc),
+            rgba(l.groove),
+            rgba(l.rim),
+            rgba(l.streak),
+            rgba(l.hole),
+            rgba(l.mark),
+            [
+                l.groove_spacing * self.scale,
+                l.hole_size,
+                l.mark_size,
+                cover_texture,
+            ],
+            [1.0 / COVER_GRID as f32, 0.0, 0.0, 0.0],
+        ]
     }
 
     /// A glyph from the atlas, already in pixels.

@@ -281,6 +281,11 @@ Three are built in: Clean, Arcade and Jukebox (`themes/*.toml`, chosen under Loo
 - `[button_glow]`: a glow behind accent buttons.
 - Sparkle shape `bubble`: a ring with a highlight that rises.
 - `[sing] scene` and `[results] scene`: shapes behind a plain song and the result cards. With a results scene, losing cards darken instead of fading.
+- `[records]`: vinyl records, drawn by one function (`ui/records.rs`) as a shader shape from the distance to the centre: black disc, fine grooves that fade out below 2 px, a thin rim, two still light streaks, a label (the song's cover cut to a circle, or red with a gold ring and a pale mark) and the hole. Only the label turns, once in 1.8 s, speeding up and slowing to a stop in 0.4 s; with sparkles off records don't turn. Records turn on frame time: they are decoration, not song time. Where they are:
+  - Start: 340 across at (640, 656), label 42%, the playing song's cover. It turns while the music plays; when the song changes it slows down while the label fades to the next cover (0.5 s, once that has loaded) and speeds up again. The note bars and the marker that sings them pass in front of it, the marker in the middle as in the other themes; the song's title and artist stand at the bottom right and "Hold B to quit" at the bottom left.
+  - Song list and search: one behind every cover, 94% of its size, 12 px showing on the right. The selected one slides out to 46 px in 0.25 s while its cover moves 6 px left, above its neighbour and under its own cover, and turns while its preview plays (always with previews off). The grid keeps 46 px free on the right for it. The bottom bar has a 64 px one half out of the cover, turning with it.
+  - Singing and pause: 46 px right of the title, the song's cover on it, turning while the song plays.
+  - Results: 158 px behind each avatar, the label in the player's colour; the winners' records turn once the crown has landed.
 
 Sparkles "subtle" make the rainbow flow at half speed; "off" stops everything in the theme moving, while the colours stay. Brightness changes always fade.
 

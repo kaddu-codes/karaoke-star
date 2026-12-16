@@ -28,11 +28,13 @@ use crate::screens::sing::{PlayerResult, Results};
 use crate::screens::sparkles::Sparkles;
 use crate::sound::{self, Cue};
 use crate::store::records::NameProblem;
+use crate::store::settings::SparkleLevel;
 use crate::strings;
 use crate::theme::{Results as ResultsTheme, Rgba, Theme};
 use crate::ui::Rect;
 use crate::ui::name_dialog::{DialogEvent, NameDialog};
 use crate::ui::neon;
+use crate::ui::records::{self, Spin};
 use crate::ui::widgets::{self, ButtonKind};
 
 /// The design's timeline, in seconds from the screen appearing.
@@ -157,6 +159,9 @@ pub struct ResultsScreen {
     area: (f32, f32),
     /// A save asked for, until the game takes it.
     save: Option<SaveGuest>,
+    /// The winners' records (themes with `[records]`), turning once the
+    /// crown has landed.
+    spin: Spin,
 }
 
 impl ResultsScreen {
@@ -282,6 +287,7 @@ impl ResultsScreen {
             list_amount: 0.0,
             sparkles: Sparkles::default(),
             crown_sparked: false,
+            spin: Spin::default(),
             stars_heard: 0,
             stars_sparked: Vec::new(),
             cheered: false,
@@ -335,6 +341,7 @@ impl ResultsScreen {
 
     pub fn is_animating(&self) -> bool {
         self.t < SETTLED
+            || self.spin.is_turning()
             || !self.sparkles.is_empty()
             || (self.list_amount - f64::from(u8::from(self.list_open))).abs() > 0.0
     }
@@ -371,6 +378,12 @@ impl ResultsScreen {
         let step = dt / LIST_S;
         self.list_amount += (target - self.list_amount).clamp(-step, step);
         self.sparkles.update(dt);
+        if let Some(look) = &self.theme.records {
+            let someone_won = self.cards.iter().any(|c| c.won);
+            let wanted =
+                someone_won && self.t >= LAND && self.sparkles.level() != SparkleLevel::Off;
+            self.spin.update(dt as f32, wanted, look);
+        }
         ResultsNext::Stay
     }
 
@@ -525,11 +538,12 @@ impl ResultsScreen {
                 list.cover_uploads.extend(uploads);
                 slot
             });
+            let turn = if card.won { self.spin.angle } else { 0.0 };
             let stars = draw_card(
                 list,
                 text,
                 theme,
-                (card, picture),
+                (card, picture, turn),
                 (x, cards_top, width),
                 alpha,
                 open,
@@ -655,7 +669,7 @@ fn draw_card(
     list: &mut DrawList,
     text: &mut Text,
     theme: &Theme,
-    (card, picture): (&Card, Option<usize>),
+    (card, picture, turn): (&Card, Option<usize>, f32),
     (x, y, width): (f32, f32, f32),
     alpha: f32,
     open: f32,
@@ -735,8 +749,13 @@ fn draw_card(
     );
 
     // The avatar: a ring, gold for the winner once the crown lands, and the
-    // picture, or the player's marker shape without one.
+    // picture, or the player's marker shape without one. With records, one
+    // behind it, its label in the player's colour.
     let centre = (x + width / 2.0, avatar_y + r.avatar_size / 2.0);
+    if let Some(look) = &theme.records {
+        let at = (centre, look.results_size, look.label);
+        records::draw(list, look, at, records::colored(dim(color)), turn, 1.0);
+    }
     let ring = if card.won && landed {
         theme.notes.gold
     } else {

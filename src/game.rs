@@ -37,7 +37,7 @@ use crate::screens::sing::background::BackgroundFiles;
 use crate::screens::sing::singers::default_part;
 use crate::screens::sing::{Next, Results, SingScreen, SingSettings, SingerSetup};
 use crate::screens::songs::{SongsNext, SongsScreen};
-use crate::screens::start::{StartNext, StartScreen};
+use crate::screens::start::{NowPlaying, StartNext, StartScreen};
 use crate::sing::{MicChoice, SingOptions, chosen};
 use crate::song::identity::identity;
 use crate::song::{self, Song};
@@ -526,7 +526,11 @@ pub fn run(start: Start) -> Result<()> {
                     start_song.failed();
                 }
                 let song = start_song.song.as_ref();
-                start.set_song(song.map(|s| format!("{} – {}", s.title, s.artist)));
+                start.set_song(song.map(|s| NowPlaying {
+                    title: s.title.clone(),
+                    artist: s.artist.clone(),
+                    cover: s.cover.clone(),
+                }));
                 if let Some(tune) = tunes.want(song.map(|s| s.path.as_path()))
                     && start.needs_tune()
                 {
@@ -562,6 +566,12 @@ pub fn run(start: Start) -> Result<()> {
                     update_preview(&mut preview, wanted, &audio, &session, dt as f32);
                     // Sing swells on the preview's beat.
                     songs.set_beat(preview_beat(&mut preview, &session));
+                    // The selected record turns while its preview plays,
+                    // or always with previews off; never with sparkles off.
+                    let sound = &session.settings.sound;
+                    let playing = preview.as_ref().is_some_and(|p| !p.playback.is_finished());
+                    let still = session.settings.look.sparkles == SparkleLevel::Off;
+                    songs.set_turning(!still && (!sound.preview || playing));
                     Showing::Songs
                 }
                 SongsNext::Quit if session.one_song => break,
@@ -884,7 +894,7 @@ pub fn run(start: Start) -> Result<()> {
                 Showing::Players(p) => {
                     p.draw(&mut list, &mut text, symbols, &mut covers, &session.records)
                 }
-                Showing::Singing(s) => s.draw(&mut list, &mut text, symbols),
+                Showing::Singing(s) => s.draw(&mut list, &mut text, symbols, &mut covers),
                 Showing::Results(r, _) => r.draw(&mut list, &mut text, symbols, &mut covers),
             }
             (list.width, list.height) = full;

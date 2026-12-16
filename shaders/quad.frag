@@ -14,6 +14,22 @@ layout(location = 8) in flat vec4 v_clip;
 layout(set = 2, binding = 0) uniform sampler2D atlas;
 layout(set = 2, binding = 1) uniform sampler2D covers;
 
+// The records' look, from the theme (straight alpha), the same for every
+// record in a frame. SDL GPU, SPIR-V: fragment uniforms live in set 3.
+layout(set = 3, binding = 0) uniform Records {
+    vec4 disc;
+    vec4 groove;
+    vec4 rim;
+    vec4 streak;
+    vec4 hole;
+    vec4 mark;
+    // Groove spacing in pixels, hole radius and mark radius as parts of
+    // the record's and the label's radius, the cover texture's width.
+    vec4 sizes;
+    // A cover cell's size in the texture.
+    vec4 cells;
+} records;
+
 layout(location = 0) out vec4 out_color;
 
 const float MODE_GLYPH = 1.0;
@@ -27,6 +43,7 @@ const float MODE_COVER = 8.0;
 const float MODE_TRIANGLE3 = 9.0;
 const float MODE_RIDGE = 10.0;
 const float MODE_RING = 11.0;
+const float MODE_RECORD = 12.0;
 
 vec4 premultiply(vec4 c) {
     return vec4(c.rgb * c.a, c.a);
@@ -143,6 +160,95 @@ float crown(vec2 p) {
     return d;
 }
 
+// A cover sampled across a label pixel's footprint: a small label shows a
+// big thumbnail, and without mipmaps a turning one would shimmer.
+vec4 cover_average(vec2 uv, vec2 du, vec2 dv, int n) {
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < n; j++) {
+            vec2 o = (vec2(float(i), float(j)) + 0.5) / float(n) - 0.5;
+            sum += texture(covers, uv + du * o.x + dv * o.y);
+        }
+    }
+    return sum / float(n * n);
+}
+
+// A vinyl record filling its box, drawn from the distance to its centre.
+// v_fill: the plain label's colour, its alpha fading the whole record.
+// v_edge: a ring on the plain label (alpha 0: none). v_extra: the cover's
+// cell (u, v), how far the cover shows over the plain label (0: no
+// cover), and flags (1: only the label, for fading in a new one; 2: a
+// mark on a plain label, to see it turn). v_params: the label's turn in
+// radians and the label's part of the diameter.
+vec4 record() {
+    float big = v_half.x;
+    vec2 p = v_local;
+    float r = length(p);
+    float label_r = big * v_params.y;
+    float flags = v_extra.w;
+    bool only_label = mod(flags, 2.0) >= 1.0;
+    bool marked = mod(floor(flags / 2.0), 2.0) >= 1.0;
+
+    // The disc, its grooves fading out where they get too fine to draw,
+    // the still light streaks and the rim.
+    vec3 c = records.disc.rgb;
+    float pitch = records.sizes.x;
+    float fine = smoothstep(1.5, 2.5, pitch);
+    float wave = 0.5 + 0.5 * cos(6.2831853 * r / max(pitch, 0.1));
+    float band = smoothstep(label_r * 1.06, label_r * 1.06 + 1.0, r)
+        * (1.0 - smoothstep(big * 0.97 - 1.0, big * 0.97, r));
+    c = mix(c, records.groove.rgb, records.groove.a * wave * wave * fine * band);
+    float angle = atan(p.y, p.x);
+    float streak = 0.0;
+    for (int k = 0; k < 2; k++) {
+        float towards = 0.35 + 3.14159265 * float(k);
+        float off = atan(sin(angle - towards), cos(angle - towards));
+        streak += exp(-(off * off) / 0.05);
+    }
+    float reach = smoothstep(label_r, big * 0.75, r) * (1.0 - smoothstep(big * 0.75, big, r));
+    c = mix(c, records.streak.rgb, records.streak.a * streak * reach * (0.55 + 0.45 * wave));
+    float rim = clamp(1.6 - (big - r), 0.0, 1.0);
+    c = mix(c, records.rim.rgb, records.rim.a * rim);
+
+    // The label turns: the cover, or a plain colour with its ring and mark.
+    float turn = v_params.x;
+    vec2 q = vec2(cos(turn) * p.x + sin(turn) * p.y, -sin(turn) * p.x + cos(turn) * p.y);
+    vec3 label = v_fill.rgb;
+    if (v_edge.a > 0.0) {
+        float ring = abs(r - label_r * 0.82) - label_r * 0.05;
+        label = mix(label, v_edge.rgb, v_edge.a * clamp(0.5 - ring, 0.0, 1.0));
+    }
+    if (marked) {
+        float m = length(q - vec2(0.0, -label_r * 0.62)) - label_r * records.sizes.z;
+        label = mix(label, records.mark.rgb, records.mark.a * clamp(0.5 - m, 0.0, 1.0));
+    }
+    float cell = records.cells.x;
+    float shown = v_extra.z;
+    if (shown > 0.0) {
+        // Across the label, the cover's square is the circle's box.
+        float per = cell / (2.0 * label_r);
+        vec2 uv = v_extra.xy + (q / (2.0 * label_r) + 0.5) * cell;
+        float margin = 0.5 / records.sizes.w;
+        uv = clamp(uv, v_extra.xy + margin, v_extra.xy + cell - margin);
+        float texels = per * records.sizes.w;
+        int n = int(clamp(ceil(texels / 1.5), 1.0, 4.0));
+        vec2 du = vec2(cos(turn), -sin(turn)) * per;
+        vec2 dv = vec2(sin(turn), cos(turn)) * per;
+        vec4 art = cover_average(uv, du, dv, n);
+        label = mix(label, art.rgb, art.a * shown);
+    }
+    float in_label = clamp(label_r - r + 0.5, 0.0, 1.0);
+    c = mix(c, label, in_label);
+    float hole = clamp(big * records.sizes.y - r + 0.5, 0.0, 1.0);
+    c = mix(c, records.hole.rgb, records.hole.a * hole);
+
+    float a = clamp(big - r + 0.5, 0.0, 1.0) * v_fill.a;
+    if (only_label) {
+        a = v_fill.a * max(in_label, hole);
+    }
+    return vec4(c * a, a);
+}
+
 void main() {
     vec2 at = gl_FragCoord.xy;
     if (at.x < v_clip.x || at.y < v_clip.y || at.x > v_clip.z || at.y > v_clip.w) {
@@ -152,6 +258,11 @@ void main() {
     if (abs(mode - MODE_GLYPH) < 0.5) {
         float coverage = texture(atlas, v_uv).r;
         out_color = premultiply(v_fill) * coverage;
+        return;
+    }
+
+    if (abs(mode - MODE_RECORD) < 0.5) {
+        out_color = record();
         return;
     }
 

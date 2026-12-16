@@ -329,6 +329,8 @@ impl Gpu {
                 ],
             );
             command_buffer.push_vertex_uniform_data(0, &screen);
+            let cover_texture = (crate::library::thumbs::THUMB_SIZE * draw::COVER_GRID) as f32;
+            command_buffer.push_fragment_uniform_data(0, &list.record_uniforms(cover_texture));
             pass.draw_primitives(6, count, 0, 0);
         }
         self.device.end_render_pass(pass);
@@ -528,6 +530,7 @@ fn create_pipeline(device: &Device, window: &Window) -> Result<GraphicsPipeline>
         .create_shader()
         .with_code(ShaderFormat::SPIRV, FRAGMENT_SHADER, ShaderStage::Fragment)
         .with_samplers(2)
+        .with_uniform_buffers(1)
         .with_entrypoint(c"main")
         .build()
         .context("could not load the fragment shader")?;

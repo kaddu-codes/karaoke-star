@@ -54,6 +54,11 @@ impl Covers {
         !self.asked.is_empty() || !self.ready.is_empty()
     }
 
+    /// `cover` couldn't be read: it will never get a slot.
+    pub fn is_broken(&self, cover: &Picture) -> bool {
+        self.broken.contains(cover)
+    }
+
     /// The slot holding `cover` for drawing this frame, if it is there yet.
     /// Asks for it otherwise, and adds an upload once it has arrived.
     pub fn slot(&mut self, cover: &Picture, uploads: &mut Vec<CoverUpload>) -> Option<usize> {

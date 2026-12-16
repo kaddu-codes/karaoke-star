@@ -18,10 +18,14 @@ use crate::screens::covers::Covers;
 use crate::screens::sparkles::{self, Sparkles};
 use crate::store::settings::{Language, SparkleLevel};
 use crate::strings;
-use crate::theme::Theme;
+use std::path::PathBuf;
+
+use crate::theme::{Records, Theme};
 use crate::tune::{self, Tune, TuneNote};
 use crate::ui::key_caps::KeyCaps;
+use crate::ui::motion;
 use crate::ui::neon;
+use crate::ui::records::{self, Spin};
 use crate::ui::widgets::{self, KeyOn};
 
 /// Holding Back this long quits.
@@ -191,15 +195,43 @@ struct Laid {
     to_quit: TextBlock,
     /// "Title – Artist" of the song playing.
     song: Option<TextBlock>,
+    /// With records: its title and artist on two lines, at the bottom
+    /// right.
+    song_title: Option<TextBlock>,
+    song_artist: Option<TextBlock>,
+}
+
+/// The song now playing behind the screen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NowPlaying {
+    pub title: String,
+    pub artist: String,
+    pub cover: Option<PathBuf>,
+}
+
+/// The record at the bottom (themes with `[records]`): its turn, the cover
+/// on its label and the next one fading in over it.
+#[derive(Debug, Default)]
+struct Turntable {
+    spin: Spin,
+    /// The label's cover; `None`: the plain label.
+    cover: Option<PathBuf>,
+    /// The next song's cover fading in, and how far, 0 to 1. It waits
+    /// until the cover has loaded (or failed to).
+    next: Option<(Option<PathBuf>, f32)>,
+    /// The next cover can show: set when drawing, used when updating.
+    next_ready: bool,
 }
 
 /// The song playing behind the screen.
 struct Playing {
     tune: Option<Tune>,
-    words: String,
+    song: NowPlaying,
     position_s: f64,
     /// The music's beat now, 1 on it falling to 0; `None` until found.
     beat: Option<f32>,
+    /// Its audio clock moved since the last frame: music is playing.
+    moving: bool,
 }
 
 pub struct StartScreen {
@@ -215,6 +247,7 @@ pub struct StartScreen {
     laid: Option<Laid>,
     caps: KeyCaps,
     playing: Option<Playing>,
+    turntable: Turntable,
 }
 
 impl StartScreen {
@@ -230,6 +263,7 @@ impl StartScreen {
             laid: None,
             caps: KeyCaps::new(&[Glyph::Action(Action::Back)]),
             playing: None,
+            turntable: Turntable::default(),
         }
     }
 
@@ -239,14 +273,25 @@ impl StartScreen {
         self.sparkles.clear();
     }
 
-    /// The song now playing behind the screen ("Title – Artist"), or none.
-    pub fn set_song(&mut self, words: Option<String>) {
-        if self.playing.as_ref().map(|p| &p.words) != words.as_ref() {
-            self.playing = words.map(|words| Playing {
+    /// The song now playing behind the screen, or none.
+    pub fn set_song(&mut self, song: Option<NowPlaying>) {
+        if self.playing.as_ref().map(|p| &p.song) != song.as_ref() {
+            // The record's label fades to the new song's cover.
+            let cover = song.as_ref().and_then(|s| s.cover.clone());
+            let table = &mut self.turntable;
+            if let Some((next, _)) = table.next.take() {
+                table.cover = next;
+            }
+            if table.cover != cover {
+                table.next = Some((cover, 0.0));
+                table.next_ready = false;
+            }
+            self.playing = song.map(|song| Playing {
                 tune: None,
-                words,
+                song,
                 position_s: 0.0,
                 beat: None,
+                moving: false,
             });
             self.burst = None;
             self.laid = None;
@@ -269,6 +314,7 @@ impl StartScreen {
     /// and how hard its beat hits now (`audio::beats`), if it has one.
     pub fn set_position(&mut self, position_s: f64, beat: Option<f32>) {
         if let Some(playing) = &mut self.playing {
+            playing.moving = position_s > playing.position_s;
             playing.position_s = position_s;
             playing.beat = beat;
         }
@@ -330,7 +376,33 @@ impl StartScreen {
             return StartNext::Quit;
         }
         self.sing_sparkles(dt);
+        self.turn(dt as f32);
         StartNext::Stay
+    }
+
+    /// The record turns while music plays, and stops while the label
+    /// changes to the next song's cover.
+    fn turn(&mut self, dt: f32) {
+        let Some(look) = &self.theme.records else {
+            return;
+        };
+        let table = &mut self.turntable;
+        if let Some((next, amount)) = &mut table.next
+            && table.next_ready
+        {
+            *amount += if look.start_fade_s > 0.0 {
+                dt / look.start_fade_s
+            } else {
+                1.0
+            };
+            if *amount >= 1.0 {
+                table.cover = next.take();
+                table.next = None;
+            }
+        }
+        let playing = self.playing.as_ref().is_some_and(|p| p.moving);
+        let wanted = playing && table.next.is_none() && self.sparkles.level() != SparkleLevel::Off;
+        table.spin.update(dt, wanted, look);
     }
 
     /// Sparkles from the marker on golden notes, and a burst at the end.
@@ -400,18 +472,41 @@ impl StartScreen {
         };
         text.set_family(&self.theme.font);
         let quit = TextStyle::new(st.quit_size, st.quit_weight);
-        self.laid = Some(Laid {
-            theme: self.theme.name.clone(),
-            language: strings::language(),
-            title,
-            press: text.layout(
-                strings::tr(strings::PRESS_START),
-                TextStyle::new(st.press_size, st.press_weight),
-            ),
-            hold: text.layout(strings::tr(strings::HOLD), quit),
-            to_quit: text.layout(strings::tr(strings::TO_QUIT), quit),
-            song: self.playing.as_ref().map(|p| text.layout(&p.words, quit)),
-        });
+        self.laid =
+            Some(Laid {
+                theme: self.theme.name.clone(),
+                language: strings::language(),
+                title,
+                press: text.layout(
+                    strings::tr(strings::PRESS_START),
+                    TextStyle::new(st.press_size, st.press_weight),
+                ),
+                hold: text.layout(strings::tr(strings::HOLD), quit),
+                to_quit: text.layout(strings::tr(strings::TO_QUIT), quit),
+                song: self.playing.as_ref().map(|p| {
+                    let words = format!("{} – {}", p.song.title, p.song.artist);
+                    text.layout(&words, quit)
+                }),
+                song_title: self
+                    .theme
+                    .records
+                    .as_ref()
+                    .zip(self.playing.as_ref())
+                    .map(|(r, p)| {
+                        text.layout(
+                            &p.song.title,
+                            TextStyle::new(r.start_song_size, r.start_song_weight),
+                        )
+                    }),
+                song_artist: self.theme.records.as_ref().zip(self.playing.as_ref()).map(
+                    |(r, p)| {
+                        text.layout(
+                            &p.song.artist,
+                            TextStyle::new(r.start_artist_size, r.start_artist_weight),
+                        )
+                    },
+                ),
+            });
     }
 
     pub fn draw(
@@ -519,6 +614,11 @@ impl StartScreen {
         let px = (list.width - press.width) / 2.0;
         text.draw(list, press, px, press_y, |_| st.press.faded(alpha));
 
+        // The record, behind the melody.
+        let records = theme.records.as_ref();
+        if let Some(look) = records {
+            draw_turntable(list, covers, look, &mut self.turntable, (left, top));
+        }
         // The melody, and the marker singing it in the middle.
         let mid = list.width / 2.0;
         let band = st.melody_top + top;
@@ -558,7 +658,18 @@ impl StartScreen {
             );
         }
 
-        if let Some(song) = &laid.song {
+        if let (Some(look), Some(title), Some(artist)) =
+            (records, &laid.song_title, &laid.song_artist)
+        {
+            // Title over artist, at the bottom right.
+            let right = list.width - look.start_song_right;
+            let y = look.start_song_y + top;
+            text.draw(list, title, right - title.width, y, |_| st.quit);
+            let y = y + title.height;
+            text.draw(list, artist, right - artist.width, y, |_| {
+                look.start_artist_color
+            });
+        } else if let Some(song) = &laid.song {
             // A note before the song's name, drawn: the fonts have no ♪.
             let w = &theme.widgets;
             let note_w = w.key_icon_size + w.hint_inner_gap;
@@ -575,7 +686,9 @@ impl StartScreen {
         let cap_w = cap.map_or(0.0, |c| widgets::key_cap_width(theme, c) + gap);
         let width = laid.hold.width + gap + cap_w + laid.to_quit.width;
         let quit_y = st.quit_y + top;
-        let mut x = (list.width - width) / 2.0;
+        // Centred, or at the bottom left beside the record.
+        let quit_x = records.map_or((list.width - width) / 2.0, |r| r.start_quit_left);
+        let mut x = quit_x;
         let quit_mid = quit_y + laid.hold.height / 2.0;
         text.draw(list, &laid.hold, x, quit_y, |_| st.quit);
         x += laid.hold.width + gap;
@@ -587,15 +700,114 @@ impl StartScreen {
         if self.quit_progress > 0.0 {
             let line = Shape::rounded(st.quit, 1.0);
             let line_y = quit_y + laid.hold.height + 4.0;
-            let start = (list.width - width) / 2.0;
-            list.rect(start, line_y, width * self.quit_progress, 2.0, &line);
+            list.rect(quit_x, line_y, width * self.quit_progress, 2.0, &line);
         }
     }
+}
+
+/// The record at the bottom, with the playing song's cover on its label
+/// and the next one fading in over it.
+fn draw_turntable(
+    list: &mut DrawList,
+    covers: &mut Covers,
+    look: &Records,
+    table: &mut Turntable,
+    (left, top): (f32, f32),
+) {
+    let mut uploads = Vec::new();
+    let mut label_of = |cover: &Option<PathBuf>, covers: &mut Covers| match cover {
+        Some(path) => records::cover(
+            look,
+            covers.slot(&Picture::Cover(path.clone()), &mut uploads),
+        ),
+        None => records::plain(look),
+    };
+    let label = label_of(&table.cover, covers);
+    let at = (
+        (left + look.start_x, top + look.start_y),
+        look.start_size,
+        look.start_label,
+    );
+    let angle = table.spin.angle;
+    records::draw(list, look, at, label, angle, 1.0);
+    if let Some((next, amount)) = &table.next {
+        let next_label = label_of(next, covers);
+        // Ready once its cover has come, or never will.
+        table.next_ready = match next {
+            Some(path) => {
+                next_label.cover.is_some() || covers.is_broken(&Picture::Cover(path.clone()))
+            }
+            None => true,
+        };
+        if *amount > 0.0 {
+            records::draw_label(list, look, at, next_label, angle, motion::ease_out(*amount));
+        }
+    }
+    list.cover_uploads.extend(uploads);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn song(title: &str, cover: &str) -> Option<NowPlaying> {
+        Some(NowPlaying {
+            title: title.to_owned(),
+            artist: "Band".to_owned(),
+            cover: Some(PathBuf::from(cover)),
+        })
+    }
+
+    #[test]
+    fn the_record_stops_while_the_label_fades_to_the_next_cover() {
+        let mut screen = StartScreen::new(Theme::jukebox());
+        screen.set_song(song("One", "/one.png"));
+        // The cover hasn't loaded: the label waits, and nothing turns.
+        screen.set_position(0.5, None);
+        screen.set_position(0.6, None);
+        screen.turn(0.3);
+        assert!(screen.turntable.next.is_some());
+        assert!(!screen.turntable.spin.is_turning());
+        // Loaded: it fades in over 0.5 s, then the record turns.
+        screen.turntable.next_ready = true;
+        screen.turn(0.3);
+        assert!(screen.turntable.next.is_some());
+        screen.turn(0.3);
+        assert_eq!(screen.turntable.cover, Some(PathBuf::from("/one.png")));
+        screen.set_position(0.7, None);
+        screen.turn(0.1);
+        assert!(screen.turntable.spin.is_turning());
+        // The next song: the record slows down while its cover comes.
+        screen.set_song(song("Two", "/two.png"));
+        screen.set_position(0.1, None);
+        for _ in 0..5 {
+            screen.turn(0.1);
+        }
+        assert!(!screen.turntable.spin.is_turning());
+        // Music that isn't moving doesn't turn it either.
+        screen.turntable.next_ready = true;
+        screen.turn(0.3);
+        screen.turn(0.3);
+        assert!(screen.turntable.next.is_none());
+        screen.set_position(0.1, None);
+        screen.turn(0.1);
+        assert!(!screen.turntable.spin.is_turning());
+    }
+
+    #[test]
+    fn records_dont_turn_with_sparkles_off() {
+        let mut screen = StartScreen::new(Theme::jukebox());
+        screen.set_sparkles(SparkleLevel::Off);
+        screen.set_song(Some(NowPlaying {
+            title: "One".to_owned(),
+            artist: "Band".to_owned(),
+            cover: None,
+        }));
+        screen.set_position(0.5, None);
+        screen.set_position(0.6, None);
+        screen.turn(0.2);
+        assert!(!screen.turntable.spin.is_turning());
+    }
 
     #[test]
     fn bars_scroll_left_and_fill_while_sung() {

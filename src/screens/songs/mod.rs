@@ -28,11 +28,12 @@ use crate::screens::covers::Covers;
 use crate::search::Section;
 use crate::store::records::SongBest;
 use crate::strings;
-use crate::theme::{Rgba, Theme};
+use crate::theme::{Records, Rgba, Theme};
 use crate::ui::hints::HintBar;
 use crate::ui::key_caps::KeyCaps;
 use crate::ui::motion::{self, Appear};
 use crate::ui::neon;
+use crate::ui::records::{self, Spin};
 use crate::ui::text_cache::TextCache;
 use crate::ui::widgets::{self, ButtonKind, KeyOn};
 use crate::ui::{Rect, focus};
@@ -130,6 +131,13 @@ pub struct SongsScreen {
     /// The keyboard sliding in, and the selected song's details.
     keyboard_appear: Appear,
     footer_appear: Appear,
+    /// Records (themes with `[records]`): the selected one's turn, and how
+    /// far each record has slid out, by song (0 to 1, gone when back in).
+    spin: Spin,
+    slides: HashMap<PathBuf, f32>,
+    /// The selected record should turn: its preview plays, or previews
+    /// are off.
+    turning: bool,
 }
 
 impl SongsScreen {
@@ -169,6 +177,9 @@ impl SongsScreen {
             beat: 0.0,
             keyboard_appear: Appear::default(),
             footer_appear: Appear::default(),
+            spin: Spin::default(),
+            slides: HashMap::new(),
+            turning: false,
         };
         screen.set_hints();
         screen
@@ -350,6 +361,45 @@ impl SongsScreen {
         let target = self.scroll_target();
         (self.scroll - target).abs() > 0.5
             || (self.since < PREVIEW_AFTER_S && !self.spots.is_empty())
+            || self.records_moving()
+    }
+
+    /// A record turns or slides.
+    fn records_moving(&self) -> bool {
+        if self.theme.records.is_none() {
+            return false;
+        }
+        let selected = self.selected_song().map(|s| s.path.as_path());
+        let sliding = self.slides.iter().any(|(path, amount)| {
+            let out = Some(path.as_path()) == selected;
+            (out && *amount < 1.0) || (!out && *amount > 0.0)
+        });
+        let unslid = selected.is_some_and(|p| !self.slides.contains_key(p));
+        self.spin.is_turning() || self.turning || sliding || unslid
+    }
+
+    /// Whether the selected song's record should turn: its preview plays
+    /// (or previews are off) and the sparkles aren't off.
+    pub fn set_turning(&mut self, turning: bool) {
+        self.turning = turning;
+    }
+
+    /// Records slide out and back and turn, `dt` seconds on.
+    fn move_records(&mut self, dt: f32) {
+        let Some(look) = &self.theme.records else {
+            return;
+        };
+        let selected = self.selected_song().map(|s| s.path.clone());
+        if let Some(path) = &selected {
+            self.slides.entry(path.clone()).or_insert(0.0);
+        }
+        for (path, amount) in &mut self.slides {
+            let out = Some(path) == selected.as_ref();
+            *amount = records::slide(*amount, out, dt, look.songs_slide_s);
+        }
+        self.slides
+            .retain(|path, amount| *amount > 0.0 || Some(path) == selected.as_ref());
+        self.spin.update(dt, self.turning, look);
     }
 
     fn set_hints(&mut self) {
@@ -401,6 +451,7 @@ impl SongsScreen {
         if (target - self.scroll).abs() < 0.5 {
             self.scroll = target;
         }
+        self.move_records(dt as f32);
         SongsNext::Stay
     }
 
@@ -677,7 +728,9 @@ impl SongsScreen {
 
     fn grid(&self) -> Grid {
         let s = &self.theme.songs;
-        let right = self.size.0 - s.strip_width - s.grid_right;
+        // Room for the last column's record to slide out.
+        let record = self.theme.records.as_ref().map_or(0.0, |r| r.songs_out);
+        let right = self.size.0 - s.strip_width - s.grid_right - record;
         Grid::fit(right - self.grid_left(), s.min_cover, s.column_gap)
     }
 
@@ -991,8 +1044,11 @@ impl SongsScreen {
             spots,
             changing,
             laid,
+            slides,
+            spin,
             ..
         } = self;
+        let angle = spin.angle;
         let theme = &*theme;
         let s = &theme.songs;
         let ui = &theme.ui;
@@ -1014,6 +1070,8 @@ impl SongsScreen {
         }
 
         let mut uploads = Vec::new();
+        // Records sliding out, with their covers, for after the rest.
+        let mut out: Vec<(Face, f32, bool)> = Vec::new();
         for (at, spot) in spots.iter().enumerate() {
             let Some(&row_top) = rows.rows.get(spot.row) else {
                 continue;
@@ -1028,44 +1086,28 @@ impl SongsScreen {
             let x = left + grid.x(spot.column);
             let song = &entries[e].song;
             let selected = at == selected_at;
-            if let Some(shadow) = s.cover_shadow.0 {
-                let shape = Shape::rounded(shadow, s.cover_radius);
-                list.rect(x, y + s.cover_shadow_y, grid.cover, grid.cover, &shape);
-            }
             let slot = song
                 .cover
                 .as_ref()
                 .and_then(|c| covers.slot(&Picture::Cover(c.clone()), &mut uploads));
-            match slot {
-                Some(slot) => list.cover((x, y, grid.cover, grid.cover), slot, s.cover_radius, 1.0),
-                None => draw_placeholder(
-                    list,
-                    text,
-                    theme,
-                    song,
-                    Rect::new(x, y, grid.cover, grid.cover),
-                ),
-            }
-            if song.duet
-                && let Some(laid) = &laid
-            {
-                let w = laid.duet.width + 2.0 * s.duet_padding;
-                let dx = x + grid.cover - s.duet_inset - w;
-                let dy = y + grid.cover - s.duet_inset - s.duet_height;
-                list.rect(
-                    dx,
-                    dy,
-                    w,
-                    s.duet_height,
-                    &Shape::rounded(s.duet_fill, s.duet_radius),
-                );
-                widgets::centred(
-                    list,
-                    text,
-                    &laid.duet,
-                    Rect::new(dx, dy, w, s.duet_height),
-                    s.duet_text,
-                );
+            let slid = slides.get(&song.path).copied().unwrap_or(0.0);
+            let face = Face {
+                song,
+                slot,
+                at: (x, y),
+                size: grid.cover,
+                duet: laid.as_ref().map(|l| &l.duet),
+            };
+            if slid > 0.0 {
+                // Drawn after the others: over its neighbour, under its own
+                // cover.
+                out.push((face, motion::ease_out(slid), at == selected_at));
+            } else {
+                if let Some(look) = &theme.records {
+                    let record = record_behind(look, &face, 0.0);
+                    records::draw(list, look, record, records::cover(look, slot), 0.0, 1.0);
+                }
+                draw_face(list, text, theme, &face, 0.0);
             }
             let (title, artist) = items.entry(e).or_insert_with(|| {
                 let style = TextStyle::new(s.item_title_size, s.item_title_weight)
@@ -1094,7 +1136,27 @@ impl SongsScreen {
                 );
             }
         }
+        if let Some(look) = &theme.records {
+            for (face, slid, selected) in &out {
+                let record = record_behind(look, face, *slid);
+                let turn = if *selected { angle } else { 0.0 };
+                let label = records::cover(look, face.slot);
+                records::draw(list, look, record, label, turn, 1.0);
+                draw_face(list, text, theme, face, *slid * look.songs_shift);
+            }
+        }
         list.cover_uploads.extend(uploads);
+
+        // The selected cover moves left as its record slides out.
+        let shift = theme.records.as_ref().map_or(0.0, |look| {
+            let path = spots
+                .get(selected_at)
+                .and_then(|_| entry_index(groups, spots, selected_at))
+                .map(|e| &entries[e].song.path);
+            let slid = path.and_then(|p| slides.get(p)).copied().unwrap_or(0.0);
+            motion::ease_out(slid) * look.songs_shift
+        });
+        let selected_rect = selected_rect.map(|r| Rect::new(r.x - shift, r.y, r.w, r.h));
 
         // The ring around the selected cover, when the grid has focus.
         // It glides from cover to cover, and swells and glows on the
@@ -1380,14 +1442,24 @@ impl SongsScreen {
         let mut uploads = Vec::new();
         // A newly selected song's details rise a little into place.
         let details = list.mark();
+        // With records, one half out of the cover, the text after it.
+        let record_room = theme
+            .records
+            .as_ref()
+            .map_or(0.0, |r| r.songs_bar_size / 2.0);
         if let Some(e) = self.selected_entry() {
             let song = &self.entries[e].song;
             let rect = Rect::new(s.padding, cover_y, s.footer_cover, s.footer_cover);
-            match song
+            let slot = song
                 .cover
                 .as_ref()
-                .and_then(|c| covers.slot(&Picture::Cover(c.clone()), &mut uploads))
-            {
+                .and_then(|c| covers.slot(&Picture::Cover(c.clone()), &mut uploads));
+            if let Some(look) = &theme.records {
+                let at = ((rect.x + rect.w, mid), look.songs_bar_size, look.label);
+                let label = records::cover(look, slot);
+                records::draw(list, look, at, label, self.spin.angle, 1.0);
+            }
+            match slot {
                 Some(slot) => list.cover(
                     (rect.x, rect.y, rect.w, rect.h),
                     slot,
@@ -1397,7 +1469,7 @@ impl SongsScreen {
                 None => draw_placeholder(list, text, theme, song, rect),
             }
             if let Some((_, title, artist, meta)) = &self.changing.footer {
-                let x = s.padding + s.footer_cover + s.footer_gap;
+                let x = s.padding + s.footer_cover + record_room + s.footer_gap;
                 let block_h = title.height + artist.height + meta.height;
                 let mut y = mid - block_h / 2.0;
                 text.draw(list, title, x, y, |_| ui.text);
@@ -1552,6 +1624,61 @@ fn entry_index(groups: &[Group], spots: &[Spot], at: usize) -> Option<usize> {
 
 /// A tile for a song without a cover: a colour picked by the song, and its
 /// first letter.
+/// A cover in the grid, as drawn: once, or again over its record.
+struct Face<'a> {
+    song: &'a LibrarySong,
+    slot: Option<usize>,
+    at: (f32, f32),
+    size: f32,
+    duet: Option<&'a TextBlock>,
+}
+
+/// Where the record behind `face` sits, `slid` 0 (peeking) to 1 (out):
+/// centre, diameter and label.
+fn record_behind(look: &Records, face: &Face, slid: f32) -> ((f32, f32), f32, f32) {
+    let diameter = face.size * look.songs_behind;
+    let cover_right = face.at.0 - slid * look.songs_shift + face.size;
+    let right = cover_right + look.songs_peek + (look.songs_out - look.songs_peek) * slid;
+    let centre = (right - diameter / 2.0, face.at.1 + face.size / 2.0);
+    (centre, diameter, look.label)
+}
+
+/// A cover with its shadow and Duet label, moved `dx` to the left.
+fn draw_face(list: &mut DrawList, text: &mut Text, theme: &Theme, face: &Face, dx: f32) {
+    let s = &theme.songs;
+    let (x, y) = (face.at.0 - dx, face.at.1);
+    let size = face.size;
+    if let Some(shadow) = s.cover_shadow.0 {
+        let shape = Shape::rounded(shadow, s.cover_radius);
+        list.rect(x, y + s.cover_shadow_y, size, size, &shape);
+    }
+    match face.slot {
+        Some(slot) => list.cover((x, y, size, size), slot, s.cover_radius, 1.0),
+        None => draw_placeholder(list, text, theme, face.song, Rect::new(x, y, size, size)),
+    }
+    if face.song.duet
+        && let Some(duet) = face.duet
+    {
+        let w = duet.width + 2.0 * s.duet_padding;
+        let dx = x + size - s.duet_inset - w;
+        let dy = y + size - s.duet_inset - s.duet_height;
+        list.rect(
+            dx,
+            dy,
+            w,
+            s.duet_height,
+            &Shape::rounded(s.duet_fill, s.duet_radius),
+        );
+        widgets::centred(
+            list,
+            text,
+            duet,
+            Rect::new(dx, dy, w, s.duet_height),
+            s.duet_text,
+        );
+    }
+}
+
 fn draw_placeholder(
     list: &mut DrawList,
     text: &mut Text,

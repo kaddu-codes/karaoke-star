@@ -42,8 +42,16 @@ pub fn open(subtitle: Option<&str>) -> Result<App> {
         Some(subtitle) => format!("{APP_NAME} – {subtitle}"),
         None => APP_NAME.to_owned(),
     };
+    // For screenshots at other sizes while developing: `KS_SIZE=1920x1080`.
+    let (width, height) = std::env::var("KS_SIZE")
+        .ok()
+        .and_then(|size| {
+            let (w, h) = size.split_once('x')?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        })
+        .unwrap_or((DESIGN_WIDTH, DESIGN_HEIGHT));
     let mut window = video
-        .window(&title, DESIGN_WIDTH, DESIGN_HEIGHT)
+        .window(&title, width, height)
         .resizable()
         .high_pixel_density()
         .build()

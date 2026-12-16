@@ -122,6 +122,10 @@ pub struct Theme {
     pub cabinet: Option<Cabinet>,
     #[serde(default, deserialize_with = "optional_section")]
     pub button_glow: Option<ButtonGlow>,
+    /// Vinyl records behind covers and on the start screen. Without them,
+    /// no records and every screen as before.
+    #[serde(default, deserialize_with = "optional_section")]
+    pub records: Option<Records>,
 }
 
 /// An optional section: one that won't read is left out, with a log line,
@@ -190,6 +194,69 @@ pub struct Cabinet {
     pub slat_width: f32,
     pub slat: Rgba,
     pub slat_line: f32,
+}
+
+/// Vinyl records (the Jukebox theme's). Sizes in design units.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Records {
+    pub disc: Rgba,
+    pub groove: Rgba,
+    pub rim: Rgba,
+    pub streak: Rgba,
+    pub hole: Rgba,
+    /// The pale mark on a plain label, so it can be seen to turn.
+    pub mark: Rgba,
+    pub groove_spacing: f32,
+    /// The hole's radius as a part of the record's, the mark's as a part
+    /// of the label's.
+    pub hole_size: f32,
+    pub mark_size: f32,
+    /// The label's part of the diameter.
+    pub label: f32,
+    /// Seconds for one turn.
+    pub turn_s: f32,
+    /// Seconds to come up to speed or to a stop.
+    pub spin_change_s: f32,
+    /// A label without a cover, and the ring on it.
+    pub plain_label: Rgba,
+    pub plain_ring: Rgba,
+
+    /// The start screen: the record's size, centre and label.
+    pub start_size: f32,
+    pub start_x: f32,
+    pub start_y: f32,
+    pub start_label: f32,
+    /// Seconds the label takes to fade to the next song's cover.
+    pub start_fade_s: f32,
+    /// The song playing, at the bottom right: its title and artist, right
+    /// edges this far in from the right; and "Hold B to quit" this far in
+    /// from the left, at the bottom.
+    pub start_song_right: f32,
+    pub start_song_y: f32,
+    pub start_song_size: f32,
+    pub start_song_weight: u16,
+    pub start_artist_size: f32,
+    pub start_artist_weight: u16,
+    pub start_artist_color: Rgba,
+    pub start_quit_left: f32,
+
+    /// The song list: a record behind each cover, this part of its size,
+    /// showing this far on the right; the selected one's slides out this
+    /// far in `songs_slide_s`, moving its cover left by `songs_shift`.
+    pub songs_behind: f32,
+    pub songs_peek: f32,
+    pub songs_out: f32,
+    pub songs_slide_s: f32,
+    pub songs_shift: f32,
+    /// The bottom bar's record, half out of the selected cover.
+    pub songs_bar_size: f32,
+
+    /// Next to the song's title while singing.
+    pub singing_size: f32,
+    pub singing_gap: f32,
+    /// Behind each avatar on the results.
+    pub results_size: f32,
 }
 
 /// A glow behind accent buttons.

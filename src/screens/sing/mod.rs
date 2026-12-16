@@ -26,8 +26,10 @@ use crate::gpu::draw::{DrawList, MarkerShape, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
 use crate::input::glyphs::Symbols;
 use crate::input::{Action, Press};
+use crate::library::thumbs::Picture;
 use crate::scoring::highlights::{self, Highlight};
 use crate::scoring::{Difficulty, Outcome, Score, Sheet};
+use crate::screens::covers::Covers;
 use crate::screens::sparkles::Sparkles;
 use crate::song::lyrics::{self, Phrase};
 use crate::song::timing::{last_note_end_s, video_time};
@@ -37,6 +39,7 @@ use crate::store::settings::{SparkleLevel, volume};
 use crate::strings;
 use crate::theme::{Rgba, Theme};
 use crate::ui::neon;
+use crate::ui::records::{self, Spin};
 use crate::ui::text_cache::TextCache;
 use background::{Background, BackgroundFiles, Mode};
 use pause::{Choice, MenuOptions, Outcome as MenuOutcome, PauseMenu, Values};
@@ -298,6 +301,10 @@ pub struct SingScreen {
     /// Difficulty by slot, for singers who join later too.
     difficulties: [Difficulty; 4],
     sparkles: Sparkles,
+    /// The record by the title (themes with `[records]`): the song's cover
+    /// on its label, turning while the song plays.
+    cover: Option<std::path::PathBuf>,
+    spin: Spin,
     /// The menu's values when it opened: changed ones are saved.
     values_when_paused: Values,
     /// Golden notes already given their burst, per singer slot.
@@ -407,6 +414,7 @@ impl SingScreen {
             TextStyle::new(sing.perfect_size.max(1.0), theme.lyrics.weight),
         );
 
+        let cover = files.cover.clone();
         // Video falls back by itself when the song has none.
         let background = Background::new(
             files,
@@ -425,6 +433,8 @@ impl SingScreen {
             sheets,
             difficulties,
             sparkles,
+            cover,
+            spin: Spin::default(),
             values_when_paused: Values {
                 background: settings.background,
                 dimming: settings.dimming,
@@ -498,6 +508,7 @@ impl SingScreen {
             State::Countdown(_) => true,
         };
         moving
+            || self.spin.is_turning()
             || self.notice.is_some()
             || self.background.is_loading()
             || (self.state == State::Playing && !self.sparkles.is_empty())
@@ -540,6 +551,14 @@ impl SingScreen {
         self.listen(now_s);
         if self.state == State::Playing {
             self.sparkles.update(dt);
+        }
+        // The record turns while the song plays, and slows to a stop when
+        // it pauses (or the sparkles are turned off).
+        if let Some(look) = &self.theme.records {
+            let wanted = self.state == State::Playing
+                && !self.playback.is_finished()
+                && self.sparkles.level() != SparkleLevel::Off;
+            self.spin.update(dt as f32, wanted, look);
         }
         if self.state == State::Playing && self.playback.is_finished() {
             return Next::Results;
@@ -847,7 +866,14 @@ impl SingScreen {
         });
     }
 
-    pub fn draw(&mut self, list: &mut DrawList, text: &mut Text, symbols: Symbols) {
+    /// `covers`: the pictures on the GPU, for the record's label.
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        text: &mut Text,
+        symbols: Symbols,
+        covers: &mut Covers,
+    ) {
         let t = self.notes_s();
         // Behind everything: the video or picture, dimmed so the notes and
         // lyrics stay readable.
@@ -895,11 +921,40 @@ impl SingScreen {
             );
         }
 
+        // With records, one right of the title (or left of it, for a title
+        // on the left), the song's cover on its label.
+        let record_room = theme
+            .records
+            .as_ref()
+            .map_or(0.0, |r| r.singing_size + r.singing_gap);
         let title_x = if sing.title_right {
-            list.width - sing.title_x - self.title.width
+            list.width - sing.title_x - self.title.width - record_room
         } else {
-            sing.title_x
+            sing.title_x + record_room
         };
+        if let Some(look) = &theme.records {
+            let centre_x = if sing.title_right {
+                list.width - sing.title_x - look.singing_size / 2.0
+            } else {
+                sing.title_x + look.singing_size / 2.0
+            };
+            let centre = (centre_x, sing.title_y + top + self.title.height / 2.0);
+            let mut uploads = Vec::new();
+            let slot = self
+                .cover
+                .as_ref()
+                .and_then(|c| covers.slot(&Picture::Cover(c.clone()), &mut uploads));
+            list.cover_uploads.extend(uploads);
+            let at = (centre, look.singing_size, look.label);
+            records::draw(
+                list,
+                look,
+                at,
+                records::cover(look, slot),
+                self.spin.angle,
+                1.0,
+            );
+        }
         if let Some(shadow) = sing.shadow.0 {
             let y = sing.title_y + top + sing.shadow_offset * 0.75;
             text.draw(list, &self.title, title_x, y, |_| shadow);

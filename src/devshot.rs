@@ -5,6 +5,7 @@
 //! picture is taken a second after the last, so screens can settle.
 //!
 //! Example: `KS_KEYS=wait:2,Pause,NextTab KS_SHOT=/tmp/s.ppm cargo run`.
+//! `KS_SIZE=1920x1080` opens the window at that size (see `app::open`).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
