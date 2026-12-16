@@ -20,6 +20,18 @@ mkdir -p "$work/debian"
 printf 'Source: karaoke-star\n\nPackage: karaoke-star\nArchitecture: any\n' > "$work/debian/control"
 depends=$(cd "$work" && dpkg-shlibdeps -O "$staging/usr/bin/karaoke-star" | sed -n 's/^shlibs:Depends=//p')
 
+# Debian looks for the copyright here; the texts are with the others.
+mkdir -p "$staging/usr/share/doc/karaoke-star"
+cat > "$staging/usr/share/doc/karaoke-star/copyright" <<COPYRIGHT
+Karaoke Star is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the Free
+Software Foundation, either version 3 of the License, or (at your option)
+any later version. See /usr/share/common-licenses/GPL-3.
+
+The fonts, libraries and sounds built in, and their licences, are listed
+in /usr/share/licenses/karaoke-star/.
+COPYRIGHT
+
 mkdir -p "$staging/DEBIAN"
 cat > "$staging/DEBIAN/control" <<CONTROL
 Package: karaoke-star
@@ -28,6 +40,7 @@ Architecture: $arch
 Maintainer: Karaoke Star <karaoke-star@localhost>
 Depends: $depends
 Section: games
+Homepage: https://github.com/kaddu-codes/karaoke-star
 Priority: optional
 Installed-Size: $(du -sk "$staging" | cut -f1)
 Description: lightweight karaoke game that plays UltraStar songs

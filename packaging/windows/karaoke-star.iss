@@ -20,6 +20,8 @@ UninstallDisplayIcon={app}\karaoke-star.ico
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+LicenseFile=..\..\LICENSE
+AppPublisherURL=https://github.com/kaddu-codes/karaoke-star
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"

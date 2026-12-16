@@ -5,7 +5,8 @@ pkgver=0
 pkgrel=1
 pkgdesc='A lightweight karaoke game that plays UltraStar songs'
 arch=('x86_64')
-license=('LicenseRef-Proprietary' 'OFL-1.1')
+license=('GPL-3.0-or-later' 'OFL-1.1')
+url='https://github.com/kaddu-codes/karaoke-star'
 depends=('sdl3' 'ffmpeg' 'gcc-libs' 'glibc')
 options=('!debug' '!strip')
 

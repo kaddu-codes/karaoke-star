@@ -16,7 +16,11 @@ for size in 48 64 128 256 512; do
     install -Dm644 "$here/icons/karaoke-star-$size.png" \
         "$share/icons/hicolor/${size}x$size/apps/karaoke-star.png"
 done
-# The fonts built into the program ask for their licence to travel with it.
+# Our licence, the credits, and the licences of everything built in.
+licences=$share/licenses/karaoke-star
+install -Dm644 "$here/../LICENSE" "$licences/LICENSE"
+install -Dm644 "$here/../CREDITS.md" "$licences/CREDITS.md"
+install -Dm644 "$here/third-party-licenses.txt" "$licences/third-party-licenses.txt"
 for licence in "$here"/../assets/fonts/*-OFL.txt; do
     install -Dm644 "$licence" "$share/licenses/karaoke-star/fonts/$(basename "$licence")"
 done

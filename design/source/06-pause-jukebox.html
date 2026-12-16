@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pause menu, jukebox</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Righteous&display=swap">
+<style>
+body{margin:0}
+@keyframes flow{to{background-position:-200% 0}}@keyframes rise{from{transform:translateY(0);opacity:0}12%{opacity:.9}85%{opacity:.7}to{transform:translateY(-520px);opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+a{color:#ffffff}a:hover{color:#ffffff}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:4px solid #ffffff;outline-offset:3px}
+</style>
+</helmet>
+<div onKeyDown="{{ steer }}" style="position: relative; width: 1280px; height: 720px; overflow: hidden; background: #2a100d; color: #ffffff; font-family: 'Righteous', sans-serif">
+<div aria-hidden="true" style="position: absolute; left: 0; top: 0; width: 1280px; height: 720px"><dc-import name="Jukebox" paused="{{ frozen }}" cue="{{ cue }}" background="{{ background }}" dim="{{ dim }}" effects="{{ effects }}" syllables="{{ true }}" hint-size="1280px,720px"></dc-import></div>
+<sc-if value="{{ veil }}" hint-placeholder-val="{{ true }}"><div style="position: absolute; inset: 0; background: rgba(14, 4, 3, 0.5)"></div></sc-if>
+<sc-if value="{{ menu }}" hint-placeholder-val="{{ true }}"><div style="position: absolute; left: 190px; top: 84px; width: 900px; box-sizing: border-box; display: grid; grid-template-columns: 330px minmax(0, 1fr); border-radius: 14px; overflow: hidden; background: #3d1812; box-shadow: 0 0 0 4px #ffe9c2, 0 0 60px rgba(255, 130, 60, 0.6)">
+<div style="display: flex; flex-direction: column; gap: 12px; padding: 28px 26px">
+<h1 style="margin: 0; font-size: 46px; line-height: 1.15; font-weight: 400">Paused</h1>
+<div style="margin: -6px 0 10px; font-size: 16px; line-height: 22px; color: #f2d9b6">Windows of Gold<br>1:34 of 3:48</div>
+<button type="button" onClick="{{ resume }}" style="border: 0; font-family: inherit; cursor: pointer; height: 60px; padding: 0 22px; border-radius: 8px; background: #ffe9c2; color: #160706; box-shadow: 0 0 22px rgba(255, 170, 80, 0.55); font-size: 20px; font-weight: 400; text-align: left">Resume</button>
+<button type="button" onClick="{{ askRestart }}" style="border: 0; font-family: inherit; cursor: pointer; height: 60px; padding: 0 22px; border-radius: 8px; background: #74301f; color: #ffffff; font-size: 20px; font-weight: 400; text-align: left">Restart song</button>
+<button type="button" onClick="{{ askPlayers }}" style="border: 0; font-family: inherit; cursor: pointer; height: 60px; padding: 0 22px; border-radius: 8px; background: #74301f; color: #ffffff; font-size: 20px; font-weight: 400; text-align: left">Change players</button>
+<button type="button" onClick="{{ askQuit }}" style="border: 0; font-family: inherit; cursor: pointer; height: 60px; padding: 0 22px; border-radius: 8px; background: #74301f; color: #ffffff; font-size: 20px; font-weight: 400; text-align: left">Quit to songs</button>
+</div>
+<div style="display: flex; flex-direction: column; gap: 17px; padding: 28px 26px; background: #4c2018">
+<div role="group" aria-label="Background"><div style="display: flex; justify-content: space-between; margin-bottom: 7px; font-size: 16px; line-height: 20px"><span style="font-weight: 400">Background</span></div><div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 8px; background: #160706"><sc-for list="{{ backs }}" as="o" hint-placeholder-count="3"><button type="button" onClick="{{ o.go }}" aria-pressed="{{ o.on }}" style="border: 0; font-family: inherit; cursor: pointer; height: 44px; border-radius: 7px; background: {{ o.bg }}; color: {{ o.ink }}; font-size: 16px; font-weight: 400">{{ o.name }}</button></sc-for></div></div>
+<div><div style="display: flex; justify-content: space-between; margin-bottom: 7px; font-size: 16px; line-height: 20px"><span style="font-weight: 400">Dimming</span><span style="color: #f2d9b6; font-variant-numeric: tabular-nums">{{ dimText }}</span></div><input type="range" min="0" max="80" step="5" value="{{ dim }}" onChange="{{ setDim }}" aria-label="Dimming" style="display: block; width: 100%; height: 30px; margin: 0; accent-color: #ffb04a; cursor: pointer"></div>
+<div role="group" aria-label="Sparkles"><div style="display: flex; justify-content: space-between; margin-bottom: 7px; font-size: 16px; line-height: 20px"><span style="font-weight: 400">Sparkles</span></div><div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 8px; background: #160706"><sc-for list="{{ sparkles }}" as="o" hint-placeholder-count="3"><button type="button" onClick="{{ o.go }}" aria-pressed="{{ o.on }}" style="border: 0; font-family: inherit; cursor: pointer; height: 44px; border-radius: 7px; background: {{ o.bg }}; color: {{ o.ink }}; font-size: 16px; font-weight: 400">{{ o.name }}</button></sc-for></div></div>
+<div><div style="display: flex; justify-content: space-between; margin-bottom: 7px; font-size: 16px; line-height: 20px"><span style="font-weight: 400">Original singer</span><span style="color: #f2d9b6; font-variant-numeric: tabular-nums">{{ vocalText }}</span></div><input type="range" min="0" max="100" step="5" value="{{ vocals }}" onChange="{{ setVocals }}" aria-label="Original singer" style="display: block; width: 100%; height: 30px; margin: 0; accent-color: #ffb04a; cursor: pointer"></div>
+<div role="group" aria-label="Lyric timing"><div style="display: flex; justify-content: space-between; margin-bottom: 7px; font-size: 16px; line-height: 20px"><span style="font-weight: 400">Lyric timing, this song only</span></div><div style="display: flex; align-items: center; gap: 4px; padding: 4px; border-radius: 8px; background: #160706"><button type="button" onClick="{{ earlier }}" aria-label="Lyrics earlier" style="border: 0; font-family: inherit; cursor: pointer; flex: none; display: flex; align-items: center; justify-content: center; width: 60px; height: 44px; padding: 0; border-radius: 7px; background: #74301f; color: #ffffff"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M3 9H15"></path></svg></button><div style="flex: 1; text-align: center; font-size: 16px; font-weight: 400; font-variant-numeric: tabular-nums">{{ shiftText }}</div><button type="button" onClick="{{ later }}" aria-label="Lyrics later" style="border: 0; font-family: inherit; cursor: pointer; flex: none; display: flex; align-items: center; justify-content: center; width: 60px; height: 44px; padding: 0; border-radius: 7px; background: #74301f; color: #ffffff"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M3 9H15M9 3V15"></path></svg></button></div></div>
+</div>
+</div>
+<div style="position: absolute; left: 0; bottom: 22px; width: 1280px; display: flex; justify-content: center; gap: 24px; font-size: 14px; line-height: 24px; color: #ffffff"><span style="display: flex; align-items: center; gap: 8px"><span style="min-width: 24px; box-sizing: border-box; padding: 0 7px; border-radius: 12px; background: #ffffff; color: #0b1a28; text-align: center; font-size: 13px; line-height: 24px; font-weight: 400">A</span>Select</span><span style="display: flex; align-items: center; gap: 8px"><span style="min-width: 24px; box-sizing: border-box; padding: 0 7px; border-radius: 12px; background: #ffffff; color: #0b1a28; text-align: center; font-size: 13px; line-height: 24px; font-weight: 400">← →</span>Adjust</span><span style="display: flex; align-items: center; gap: 8px"><span style="min-width: 24px; box-sizing: border-box; padding: 0 7px; border-radius: 12px; background: #ffffff; color: #0b1a28; text-align: center; font-size: 13px; line-height: 24px; font-weight: 400">B</span>Resume</span></div></sc-if>
+<sc-if value="{{ asking }}" hint-placeholder-val="{{ false }}"><div role="alertdialog" aria-label="{{ askTitle }}" style="position: absolute; left: 400px; top: 244px; width: 480px; box-sizing: border-box; padding: 30px; border-radius: 14px; background: #3d1812; box-shadow: 0 0 0 4px #ffe9c2, 0 0 60px rgba(255, 130, 60, 0.6); text-align: center">
+<h2 style="margin: 0; font-size: 28px; line-height: 36px; font-weight: 400">{{ askTitle }}</h2>
+<p style="margin: 8px 0 24px; font-size: 17px; line-height: 24px; color: #f2d9b6">The score so far will be lost.</p>
+<div style="display: flex; gap: 12px"><button type="button" onClick="{{ back }}" style="border: 0; font-family: inherit; cursor: pointer; flex: 1; height: 54px; border-radius: 8px; background: #ffe9c2; color: #160706; box-shadow: 0 0 22px rgba(255, 170, 80, 0.55); font-size: 18px; font-weight: 400">Cancel</button>
+<sc-if value="{{ isRestart }}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{ restart }}" style="border: 0; font-family: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center; flex: 1; height: 54px; border-radius: 8px; background: #74301f; color: #ffffff; font-size: 18px; font-weight: 400; text-decoration: none">{{ askYes }}</button></sc-if>
+<sc-if value="{{ isPlayers }}" hint-placeholder-val="{{ false }}"><a href="PlayersJukebox.dc.html" style="display: flex; align-items: center; justify-content: center; flex: 1; height: 54px; border-radius: 8px; background: #74301f; color: #ffffff; font-size: 18px; font-weight: 400; text-decoration: none">{{ askYes }}</a></sc-if>
+<sc-if value="{{ isQuit }}" hint-placeholder-val="{{ true }}"><a href="SongsJukebox.dc.html" style="display: flex; align-items: center; justify-content: center; flex: 1; height: 54px; border-radius: 8px; background: #74301f; color: #ffffff; font-size: 18px; font-weight: 400; text-decoration: none">{{ askYes }}</a></sc-if></div>
+</div></sc-if>
+<sc-if value="{{ counting }}" hint-placeholder-val="{{ false }}"><div role="status" style="position: absolute; left: 565px; top: 225px; width: 150px; height: 150px; border-radius: 50%; background: #3d1812; box-shadow: 0 0 0 4px #ffe9c2, 0 0 60px rgba(255, 130, 60, 0.6); text-align: center; font-size: 92px; line-height: 150px; font-weight: 400; font-variant-numeric: tabular-nums">{{ left }}</div></sc-if>
+<sc-if value="{{ singing }}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{ pause }}" style="border: 0; font-family: inherit; cursor: pointer; position: absolute; right: 48px; top: 30px; height: 44px; padding: 0 20px; border-radius: 8px; background: #3d1812; color: #ffffff; font-size: 16px; font-weight: 400">Pause</button></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":720}}'>
+const DIM = 0, ON = '#ffe9c2', ON_INK = '#160706';
+
+const ASK = {
+  restart: { title: 'Restart this song?', yes: 'Restart' },
+  players: { title: 'Change players?', yes: 'Change players' },
+  quit: { title: 'Quit to songs?', yes: 'Quit' }
+};
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { mode: 'menu', ask: 'quit', left: 3, cue: { n: 0, to: 'back' }, background: 'video', dim: DIM, vocals: 30, effects: 'full', shift: 0 }; }
+  componentWillUnmount() { clearInterval(this.timer); }
+  go(to) {
+    clearInterval(this.timer);
+    this.setState((s) => ({ mode: 'count', left: 3, cue: { n: s.cue.n + 1, to } }));
+    this.timer = setInterval(() => {
+      if (this.state.left <= 1) { clearInterval(this.timer); this.setState({ mode: 'sing' }); } else this.setState((s) => ({ left: s.left - 1 }));
+    }, 900);
+  }
+  // arrow keys stand in for the D-pad
+  steer(e) {
+    if (e.key === 'Escape') { if (this.state.mode === 'ask') this.setState({ mode: 'menu' }); else if (this.state.mode === 'menu') this.go('back'); else if (this.state.mode === 'sing') this.setState({ mode: 'menu' }); return; }
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key], from = e.target;
+    if (!d || (from.tagName === 'INPUT' && d[0])) return;
+    e.preventDefault();
+    const a = from.getBoundingClientRect();
+    let best = null, score = Infinity;
+    e.currentTarget.querySelectorAll('button, a[href], input').forEach((el) => {
+      if (el === from) return;
+      const b = el.getBoundingClientRect(), dx = b.left + b.width / 2 - a.left - a.width / 2, dy = b.top + b.height / 2 - a.top - a.height / 2;
+      const ahead = d[0] ? dx * d[0] : dy * d[1], v = ahead + Math.abs(d[0] ? dy : dx) * 2.5;
+      if (ahead >= 6 && v < score) { score = v; best = el; }
+    });
+    if (best) best.focus();
+  }
+  renderVals() {
+    const s = this.state, set = (k, v) => () => this.setState({ [k]: v });
+    const choice = (k, list) => list.map(([id, name]) => ({ name, on: s[k] === id, bg: s[k] === id ? ON : 'transparent', ink: s[k] === id ? ON_INK : '#ffffff', go: set(k, id) }));
+    const ask = (id) => () => this.setState({ mode: 'ask', ask: id });
+    return { ...s, menu: s.mode === 'menu', asking: s.mode === 'ask', counting: s.mode === 'count', singing: s.mode === 'sing', frozen: s.mode !== 'sing', veil: s.mode === 'menu' || s.mode === 'ask',
+      steer: (e) => this.steer(e), resume: () => this.go('back'), pause: set('mode', 'menu'), back: set('mode', 'menu'),
+      askRestart: ask('restart'), askPlayers: ask('players'), askQuit: ask('quit'), askTitle: ASK[s.ask].title, askYes: ASK[s.ask].yes,
+      isRestart: s.ask === 'restart', isPlayers: s.ask === 'players', isQuit: s.ask === 'quit', restart: () => this.go('start'),
+      backs: choice('background', [['video', 'Video'], ['picture', 'Picture'], ['plain', 'Plain']]), sparkles: choice('effects', [['full', 'Full'], ['subtle', 'Subtle'], ['off', 'Off']]),
+      setDim: (e) => this.setState({ dim: Number(e.target.value) }), setVocals: (e) => this.setState({ vocals: Number(e.target.value) }),
+      dimText: s.dim + '%', vocalText: s.vocals ? s.vocals + '%' : 'Off',
+      earlier: () => this.setState({ shift: Math.max(-500, s.shift - 25) }), later: () => this.setState({ shift: Math.min(500, s.shift + 25) }),
+      shiftText: s.shift === 0 ? 'As in file' : Math.abs(s.shift) + ' ms ' + (s.shift > 0 ? 'later' : 'earlier') };
+  }
+}
+</script>
+</body>
+</html>

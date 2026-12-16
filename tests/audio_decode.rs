@@ -182,7 +182,7 @@ fn missing_and_broken_files_are_errors_not_crashes() {
     assert!(!decode_all(&mut decoder).is_empty());
 }
 
-/// Seeking in a real file, for example an MP3 from the owner's library:
+/// Seeking in a real file, for example an MP3 from your own library:
 /// `KARAOKE_AUDIO=/path/to/song.mp3 cargo test --release -- --ignored`
 /// Compares audio after a seek with the same moment in a full decode, and
 /// reports how many frames apart they are (0 is perfect).

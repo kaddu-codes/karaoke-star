@@ -3,6 +3,8 @@ name = "karaoke-star"
 version = "0.1.0"
 edition = "2024"
 description = "A lightweight karaoke game that plays UltraStar songs"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/kaddu-codes/karaoke-star"
 
 [dependencies]
 any_ascii = "0.3.3"
@@ -24,6 +26,10 @@ toml = "1.2.3"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 unicode-normalization = "0.1.26"
+
+# Windows only: puts the icon and version details into the .exe.
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1.34"
 
 [features]
 # Build SDL from source and link it in, for the AppImage and Windows: they

@@ -23,7 +23,7 @@ pub fn seconds_to_beat(song: &Song, seconds: f64) -> f64 {
 /// UltraStar Deluxe does the opposite, and songs are made and tested with it,
 /// so we follow UltraStar Deluxe: `video_time = VIDEOGAP + audio_time`.
 /// A negative result means the video hasn't started: show the fallback.
-/// SPEC section 4. The owner should confirm this with real songs.
+/// SPEC section 4. Worth confirming with real songs.
 pub fn video_time(song: &Song, audio_s: f64) -> f64 {
     song.video_gap_s + audio_s
 }

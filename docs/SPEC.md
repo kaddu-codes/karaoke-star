@@ -523,5 +523,5 @@ Keep the design open for these, but don't build them: phone queue by QR code, vo
 - `themes/*.toml`: the colours and sizes as a starting point for the real theme files.
 - The mockups show placeholders for music videos, covers and avatars. Songs and names are invented.
 - Where a mockup and this document differ, this document wins.
-- The Jukebox theme's designs are in `jukebox-theme/` (brief: `jukebox-theme/docs/JUKEBOX.md`).
+- The Jukebox theme's designs are `design/screens/*-jukebox.png`, with exact values in `design/source/*-jukebox.html`.
 - Fonts: Figtree, Lilita One, Righteous and Monoton, all under the SIL Open Font License. Download the originals, put them in `assets/fonts/` and include their licence texts.

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Start screen, jukebox</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Monoton&family=Righteous&display=swap">
+<style>
+body{margin:0}
+@keyframes flow{to{background-position:-200% 0}}@keyframes rise{from{transform:translateY(0);opacity:0}12%{opacity:.9}85%{opacity:.7}to{transform:translateY(-520px);opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+a{color:#ffffff}a:hover{color:#ffffff}
+a:focus-visible{outline:0}
+</style>
+</helmet>
+<a href="SongsJukebox.dc.html" aria-label="Press Start" style="position: relative; display: block; width: 100%; height: 100vh; min-height: 520px; overflow: hidden; background: radial-gradient(ellipse 75% 60% at 50% -12%, #8f3420 0%, transparent 100%), radial-gradient(ellipse 70% 55% at 50% 112%, #8a3d10 0%, transparent 100%), repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.16) 0 2px, transparent 2px 64px), #2a100d; color: #ffffff; font-family: 'Righteous', sans-serif; text-align: center; text-decoration: none">
+<svg aria-hidden="true" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" style="position: absolute; left: 0; top: 0; width: 100%; height: 100%"><defs><filter id="gl" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="13"></feGaussianBlur></filter><radialGradient id="in" cx="0.5" cy="0.95" r="0.95"><stop offset="0" stop-color="#ffab45"></stop><stop offset="0.45" stop-color="#a83a17"></stop><stop offset="1" stop-color="#3a100b"></stop></radialGradient></defs><path d="M300 760V492A340 340 0 0 1 980 492V760Z" fill="url(#in)"></path><g filter="url(#gl)"><g fill="none" stroke-width="17" opacity="0.95"><path d="M174 760V492A466 466 0 0 1 1106 492V760" stroke="#ff4d4d"></path><path d="M197 760V492A443 443 0 0 1 1083 492V760" stroke="#ff9a3c"></path><path d="M220 760V492A420 420 0 0 1 1060 492V760" stroke="#ffd84d"></path><path d="M243 760V492A397 397 0 0 1 1037 492V760" stroke="#4fe08a"></path><path d="M266 760V492A374 374 0 0 1 1014 492V760" stroke="#3fc3ff"></path><path d="M289 760V492A351 351 0 0 1 991 492V760" stroke="#8f7bff"></path></g></g><g fill="none" stroke-width="13" opacity="1"><path d="M174 760V492A466 466 0 0 1 1106 492V760" stroke="#ff4d4d"></path><path d="M197 760V492A443 443 0 0 1 1083 492V760" stroke="#ff9a3c"></path><path d="M220 760V492A420 420 0 0 1 1060 492V760" stroke="#ffd84d"></path><path d="M243 760V492A397 397 0 0 1 1037 492V760" stroke="#4fe08a"></path><path d="M266 760V492A374 374 0 0 1 1014 492V760" stroke="#3fc3ff"></path><path d="M289 760V492A351 351 0 0 1 991 492V760" stroke="#8f7bff"></path></g><g fill="none" stroke="#ffffff" stroke-width="2.5" opacity="0.7"><path d="M174 760V492A466 466 0 0 1 1106 492V760"></path><path d="M197 760V492A443 443 0 0 1 1083 492V760"></path><path d="M220 760V492A420 420 0 0 1 1060 492V760"></path><path d="M243 760V492A397 397 0 0 1 1037 492V760"></path><path d="M266 760V492A374 374 0 0 1 1014 492V760"></path><path d="M289 760V492A351 351 0 0 1 991 492V760"></path></g><circle cx="174" cy="700" r="3" fill="none" stroke="#fff6dc" stroke-width="2" style="animation: rise 5s linear 0.0s infinite"></circle><circle cx="197" cy="647" r="4" fill="none" stroke="#fff6dc" stroke-width="2" style="animation: rise 7s linear 5.7s infinite"></circle><circle cx="220" cy="684" r="5" fill="none" stroke="#fff6dc" stroke-width="2" style="animation: rise 9s linear 4.4s infinite"></circle><circle cx="243" cy="631" r="6" fill="none" stroke="#fff6dc" stroke-width="2" style="animation: rise 6s linear 3.1s infinite"></circle><circle cx="266" cy="668" r="3" fill="none" stroke="#fff6dc" stroke-width="2" style="animation: rise 8s linear 1.8s infinite"></circle><circle cx="289" cy="615" r="4" fill="none" stroke="#fff6dc" stroke-width="2" style="animation: rise 5s linear 0.5s infinite"></circle><circle cx="1106" cy="652" r="5" fill="none" stroke="#fff6dc" stroke-width="2" style="animation: rise 7s linear 6.2s infinite"></circle><circle cx="1083" cy="689" r="6" fill="none" stroke="#fff6dc" stroke-width="2" style="animation: rise 9s linear 4.9s infinite"></circle><circle cx="1060" cy="636" r="3" fill="none" stroke="#fff6dc" stroke-width="2" style="animation: rise 6s linear 3.6s infinite"></circle><circle cx="1037" cy="673" r="4" fill="none" stroke="#fff6dc" stroke-width="2" style="animation: rise 8s linear 2.3s infinite"></circle><circle cx="1014" cy="620" r="5" fill="none" stroke="#fff6dc" stroke-width="2" style="animation: rise 5s linear 1.0s infinite"></circle><circle cx="991" cy="657" r="6" fill="none" stroke="#fff6dc" stroke-width="2" style="animation: rise 7s linear 6.7s infinite"></circle></svg>
+<span aria-hidden="true" style="position: absolute; inset: 0; background: rgba(14, 4, 3, 0.12)"></span>
+<span style="position: absolute; left: 0; right: 0; top: 28.5%; display: block; font-family: 'Monoton', 'Righteous', sans-serif; font-size: 76px; line-height: 1.12; font-weight: 400; color: #fff3d6; text-shadow: 0 0 10px #ff8a3c, 0 0 34px #ff5a2c">Karaoke<br>Star</span>
+<span style="position: absolute; left: 0; right: 0; top: 57%; display: flex; justify-content: center"><span style="display: block; padding: 10px 34px; border-radius: 14px; background: #ffe9c2; color: #160706; box-shadow: 0 0 22px rgba(255, 170, 80, 0.55); font-size: 32px; line-height: 1.2; font-weight: 400; opacity: {{ glow }}; transform: scale({{ grow }})">Press Start</span></span>
+<span aria-hidden="true" style="position: absolute; left: 50%; top: 73%; display: block; width: 1280px; height: 170px; margin-left: -640px">
+<sc-for list="{{ notes }}" as="n" hint-placeholder-count="12"><span style="position: absolute; left: {{ n.x }}px; top: {{ n.y }}px; display: block; width: {{ n.w }}px; height: 22px; border-radius: 8px; box-sizing: border-box; background: #4a1d15; box-shadow: inset 0 0 0 3px {{ n.c }}"><span style="display: block; width: {{ n.f }}px; height: 22px; border-radius: 8px; background: {{ n.c }}"></span></span></sc-for>
+<sc-for list="{{ sparks }}" as="p" hint-placeholder-count="8"><span style="position: absolute; left: {{ p.x }}px; top: {{ p.y }}px; display: block; width: {{ p.z }}px; height: {{ p.z }}px; opacity: {{ p.o }}; background: {{ p.c }}; border-radius: 50%; box-shadow: 0 0 14px #ffb04a"></span></sc-for>
+<span style="position: absolute; left: 623px; top: {{ markY }}px; display: block; width: 34px; height: 34px; box-sizing: border-box; border-radius: 50%; background: #ffffff; border: 6px solid #160706; box-shadow: 0 0 0 4px #ffe9c2, 0 0 60px rgba(255, 130, 60, 0.6)"></span>
+</span>
+<span style="position: absolute; left: 0; right: 0; bottom: 22px; display: block; font-size: 15px; line-height: 20px; color: #ffffff">Hold B to quit</span>
+</a>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":720}}'>
+const COL = ['#ff5f52', '#46b8ff', '#4fe08a', '#cda0ff'], GOLD = '#ffcf4a', BAR = 22, MARK = 34, SP_MIN = 6, SP_VAR = 9;
+
+const LOOP = 16, PPS = 120, MID = 640;
+// [start s, length s, height 0-10, golden]
+const TUNE = [[0,.8,3],[.95,.5,5],[1.6,.5,6],[2.25,1.3,8,1],[3.8,.5,6],[4.45,.5,5],[5.1,1.1,3],[6.5,.5,2],[7.15,.5,4],[7.8,.7,5],[8.65,1.6,10,1],[10.5,.5,8],[11.15,.5,6],[11.8,1.2,5],[13.3,.6,3],[14.05,1.5,1]];
+const rnd = (i) => { const v = Math.sin(i * 127.1 + 3.7) * 43758.5453; return v - Math.floor(v); };
+const yOf = (p) => 150 - p * 13;
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { t: 3.1, beat: 0 }; }
+  componentDidMount() {
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    let last = null;
+    const tick = (now) => {
+      const dt = last === null ? 0 : Math.min(0.1, (now - last) / 1000);
+      last = now;
+      this.setState((s) => ({ t: (s.t + dt) % LOOP, beat: s.beat + dt }));
+      this.raf = requestAnimationFrame(tick);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+  componentWillUnmount() { cancelAnimationFrame(this.raf); }
+  renderVals() {
+    const { t, beat } = this.state, notes = [], sparks = [];
+    TUNE.forEach(([s0, d, p, gold], i) => [-LOOP, 0, LOOP].forEach((o) => {
+      const s = s0 + o, x = MID + (s - t) * PPS, w = d * PPS - 5, c = gold ? GOLD : COL[i % 4];
+      if (x + w > -700 && x < 2000) notes.push({ x: x.toFixed(1), y: (yOf(p) - BAR / 2).toFixed(1), w: w.toFixed(1), f: (Math.max(0, Math.min(1, (t - s) / d)) * w).toFixed(1), c });
+      if (gold && o <= 0) for (let k = 0; k < 46; k++) {
+        const born = k < 26 ? s + k * d / 26 : s + d, age = t - born, life = 0.7 + rnd(k) * 0.8;
+        if (age < 0 || age > life) continue;
+        const ang = rnd(k + 0.3) * 6.283, v = 40 + rnd(k + 0.6) * (k < 26 ? 80 : 170), z = SP_MIN + rnd(k + 0.9) * SP_VAR, q = age / life;
+        sparks.push({ x: (MID - age * PPS * 0.5 + Math.cos(ang) * v * age - z / 2).toFixed(1), y: (yOf(p) + Math.sin(ang) * v * age - 60 * age * age - z / 2).toFixed(1), z: z.toFixed(1), o: (1 - q * q).toFixed(2), r: Math.round(rnd(k) * 90 + age * 130), c: [GOLD, '#ffffff', '#fff3cf'][k % 3] });
+      }
+    }));
+    // the marker glides from note to note
+    let k = TUNE.findIndex((n) => t < n[0] + n[1]); const at = TUNE[k < 0 ? 0 : k], was = TUNE[(k <= 0 ? TUNE.length : k) - 1];
+    const gapFrom = k < 0 ? TUNE[TUNE.length - 1][0] + TUNE[TUNE.length - 1][1] : k === 0 ? 0 : was[0] + was[1], gapTo = k < 0 ? LOOP : at[0];
+    const u = gapTo > gapFrom ? Math.max(0, Math.min(1, (t - gapFrom) / (gapTo - gapFrom))) : 1, e = u * u * (3 - 2 * u);
+    return { notes, sparks, markY: (yOf((k < 0 ? TUNE[TUNE.length - 1][2] : was[2]) * (1 - e) + at[2] * e) - MARK / 2).toFixed(1), glow: (0.78 + 0.22 * Math.cos(beat * 2.6)).toFixed(2), grow: (1 + 0.018 * Math.cos(beat * 2.6)).toFixed(4) };
+  }
+}
+</script>
+</body>
+</html>

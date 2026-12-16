@@ -1,6 +1,6 @@
 # Colours are #rrggbb or #rrggbbaa. Sizes are in px at 1280x720.
-# The Jukebox: a mahogany cabinet, rainbow neon and amber glow. Design
-# files in jukebox-theme/design/.
+# The Jukebox: a mahogany cabinet, rainbow neon and amber glow. Designs in
+# design/screens/*-jukebox.png.
 name = "Jukebox"
 font = "Righteous"
 title_font = "Monoton"         # the start screen's title only

@@ -34,6 +34,7 @@ foreach ($name in 'avcodec', 'avformat', 'avutil', 'swresample', 'swscale') {
     Copy-Item "$ffmpeg\bin\$name-*.dll" $out
 }
 Copy-Item packaging\icons\karaoke-star.ico $out
+Copy-Item LICENSE, CREDITS.md, packaging\third-party-licenses.txt "$out\licenses"
 Copy-Item assets\fonts\*-OFL.txt "$out\licenses\fonts"
 Copy-Item "$ffmpeg\LICENSE.txt" "$out\licenses\ffmpeg"
 

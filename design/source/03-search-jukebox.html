@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Song search with on-screen keyboard, jukebox</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Righteous&display=swap">
+<style>
+body{margin:0}
+@keyframes flow{to{background-position:-200% 0}}@keyframes rise{from{transform:translateY(0);opacity:0}12%{opacity:.9}85%{opacity:.7}to{transform:translateY(-520px);opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+a{color:#ffffff}a:hover{color:#ffffff}
+button:focus-visible,a:focus-visible{outline:4px solid #ffffff;outline-offset:3px}
+input::placeholder{color:#f2d9b6;opacity:1}
+</style>
+</helmet>
+<div onKeyDown="{{ steer }}" style="position: relative; width: 100%; height: 100vh; min-height: 520px; overflow: hidden; display: flex; flex-direction: column; background: radial-gradient(ellipse 75% 60% at 50% -12%, #8f3420 0%, transparent 100%), radial-gradient(ellipse 70% 55% at 50% 112%, #8a3d10 0%, transparent 100%), repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.16) 0 2px, transparent 2px 64px), #2a100d; color: #ffffff; font-family: 'Righteous', sans-serif; box-sizing: border-box; padding: 12px 22px 0">
+<div aria-hidden="true" style="position: absolute; inset: 0; overflow: hidden; pointer-events: none; opacity: 1; transition: opacity 0.25s">
+<div style="position: absolute; inset: 0; filter: drop-shadow(0 0 5px rgba(255, 190, 110, 0.9)) drop-shadow(0 0 18px rgba(255, 110, 60, 0.75))"><div style="position: absolute; left: 7px; right: 7px; top: 7px; bottom: -60px; box-sizing: border-box; border: 8px solid transparent; border-radius: 54px 54px 0 0; background: linear-gradient(90deg, #ff4d4d, #ff9a3c, #ffd84d, #4fe08a, #3fc3ff, #8f7bff, #ff6bd6, #ff4d4d) border-box; background-size: 200% 100%; animation: flow 14s linear infinite; -webkit-mask: linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#fff 0 0) padding-box exclude, linear-gradient(#fff 0 0)"></div></div>
+<div style="position: absolute; left: 9px; right: 9px; top: 9px; bottom: -60px; box-sizing: border-box; border: 2px solid rgba(255, 255, 255, 0.75); border-radius: 52px 52px 0 0"></div>
+</div>
+
+<header style="position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; padding: 20px 28px 16px">
+<h1 style="margin: 0; font-size: 36px; line-height: 1.2; font-weight: 400">Songs</h1>
+<div style="flex: 1 1 320px; max-width: 520px; display: flex; align-items: center; gap: 10px; height: 46px; padding: 0 6px 0 16px; border-radius: 10px; background: #160706; box-shadow: inset 0 0 0 3px #c98a4e">
+<svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" style="flex: none"><circle cx="8.5" cy="8.5" r="5.5"></circle><path d="M13 13l4.5 4.5"></path></svg>
+<input type="text" value="{{ q }}" onChange="{{ setQ }}" aria-label="Search songs" placeholder="Title, artist, genre, year, language" style="flex: 1; min-width: 0; height: 44px; border: 0; outline-offset: 4px; background: transparent; color: #ffffff; font-family: inherit; font-size: 17px">
+<sc-if value="{{ hasQ }}" hint-placeholder-val="{{ false }}"><button type="button" onClick="{{ clearQ }}" style="border: 0; font-family: inherit; cursor: pointer; height: 36px; padding: 0 12px; border-radius: 10px; background: transparent; color: #f2d9b6; font-size: 15px">Clear</button></sc-if>
+<button type="button" onClick="{{ toggleKb }}" aria-pressed="{{ kb }}" aria-label="On-screen keyboard" style="border: 0; font-family: inherit; cursor: pointer; flex: none; display: flex; align-items: center; justify-content: center; width: 44px; height: 38px; padding: 0; border-radius: 10px; background: #74301f; color: #ffffff"><svg aria-hidden="true" width="24" height="18" viewBox="0 0 24 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="1" y="1" width="22" height="16" rx="3"></rect><path d="M5.5 6h.01M10 6h.01M14.500 6h.01M18.500 6h.01M7 12h10"></path></svg></button>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{ chips }}" as="c" hint-placeholder-count="4"><button type="button" onClick="{{ c.go }}" aria-pressed="{{ c.on }}" style="border: 0; font-family: inherit; cursor: pointer; height: 44px; padding: 0 15px; border-radius: 10px; background: {{ c.bg }}; color: {{ c.ink }}; font-size: 16px; font-weight: 400">{{ c.name }}</button></sc-for>
+</div>
+<div style="margin-left: auto; font-size: 16px; color: #f2d9b6; font-variant-numeric: tabular-nums">{{ count }}</div>
+<a href="SettingsJukebox.dc.html" aria-label="Settings" style="display: flex; align-items: center; justify-content: center; width: 46px; height: 46px; border-radius: 10px; background: #74301f; color: #ffffff"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M2 5H9M15 5H20M2 11H4M10 11H20M2 17H11M17 17H20"></path><circle cx="12" cy="5" r="2.600"></circle><circle cx="7" cy="11" r="2.600"></circle><circle cx="14" cy="17" r="2.600"></circle></svg></a>
+</header>
+<main style="position: relative; flex: 1; min-height: 0; display: flex">
+<sc-if value="{{ kb }}" hint-placeholder-val="{{ true }}"><div role="group" aria-label="On-screen keyboard" style="flex: none; width: 360px; max-width: 60%; box-sizing: border-box; overflow-y: auto; padding: 8px 4px 12px 28px">
+<div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 7px">
+<sc-for list="{{ keys }}" as="k" hint-placeholder-count="36"><button type="button" onClick="{{ k.go }}" aria-disabled="{{ k.off }}" style="border: 0; font-family: inherit; cursor: pointer; height: 46px; padding: 0; border-radius: 8px; background: {{ k.bg }}; color: {{ k.ink }}; font-size: 20px; font-weight: 400">{{ k.k }}</button></sc-for>
+<button type="button" onClick="{{ space }}" style="border: 0; font-family: inherit; cursor: pointer; grid-column: span 3; height: 46px; border-radius: 8px; background: #74301f; color: #ffffff; font-size: 17px; font-weight: 400">Space</button>
+<button type="button" onClick="{{ del }}" style="border: 0; font-family: inherit; cursor: pointer; grid-column: span 3; height: 46px; border-radius: 8px; background: #74301f; color: #ffffff; font-size: 17px; font-weight: 400">Delete</button>
+</div>
+</div></sc-if>
+<div ref="{{ setScroller }}" style="flex: 1; min-width: 0; overflow-y: auto; padding: 8px 12px 28px 28px; scrollbar-width: none">
+<sc-for list="{{ sections }}" as="sec" hint-placeholder-count="3"><section data-letter="{{ sec.label }}" style="display: flex; gap: 16px; margin-bottom: 30px">
+<h2 style="position: sticky; top: 0; align-self: flex-start; flex: none; width: 60px; margin: 0; font-size: {{ sec.size }}px; line-height: 1.1; font-weight: 400; color: #ffcf4a">{{ sec.label }}</h2>
+<div style="flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); align-items: start; gap: 20px 16px">
+<sc-for list="{{ sec.items }}" as="s" hint-placeholder-count="6"><button type="button" data-song="{{ s.id }}" onClick="{{ s.pick }}" onFocus="{{ s.pick }}" aria-pressed="{{ s.on }}" aria-label="{{ s.say }}" style="border: 0; font-family: inherit; cursor: pointer; display: block; min-width: 0; padding: 0; background: transparent; color: #ffffff; text-align: left">
+<span style="position: relative; display: block; width: 100%; aspect-ratio: 1; border-radius: 12px; background: {{ s.bg }}; box-shadow: {{ s.ring }}"><sc-if value="{{ s.duet }}" hint-placeholder-val="{{ false }}"><span style="position: absolute; right: 7px; bottom: 7px; padding: 3px 8px; border-radius: 6px; background: #ffffff; color: #160706; font-size: 13px; line-height: 16px; font-weight: 400">Duet</span></sc-if></span>
+<span style="display: block; margin-top: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; line-height: 21px; font-weight: 400; color: {{ s.ink }}">{{ s.title }}</span>
+<span style="display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 19px; color: #f2d9b6">{{ s.artist }}</span>
+<sc-if value="{{ s.sung }}" hint-placeholder-val="{{ true }}"><span style="display: block; margin-top: 5px"><span style="position: relative; display: block; width: 78px; height: 14px"><svg aria-hidden="true" width="78" height="14" viewBox="0 0 78 14" style="display: block; max-width: none"><path d="M7.0 0.0L8.8 4.8L13.7 5.0L9.9 8.1L11.2 13.0L7.0 10.4L2.8 13.0L4.1 8.1L0.3 5.0L5.2 4.8ZM23.0 0.0L24.8 4.8L29.7 5.0L25.9 8.1L27.2 13.0L23.0 10.4L18.8 13.0L20.1 8.1L16.3 5.0L21.2 4.8ZM39.0 0.0L40.8 4.8L45.7 5.0L41.9 8.1L43.2 13.0L39.0 10.4L34.8 13.0L36.1 8.1L32.3 5.0L37.2 4.8ZM55.0 0.0L56.8 4.8L61.7 5.0L57.9 8.1L59.2 13.0L55.0 10.4L50.8 13.0L52.1 8.1L48.3 5.0L53.2 4.8ZM71.0 0.0L72.8 4.8L77.7 5.0L73.9 8.1L75.2 13.0L71.0 10.4L66.8 13.0L68.1 8.1L64.3 5.0L69.2 4.8Z" fill="#6a3a2c"></path></svg><span style="position: absolute; left: 0; top: 0; width: {{ s.fillW }}%; height: 14px; overflow: hidden"><svg aria-hidden="true" width="78" height="14" viewBox="0 0 78 14" style="display: block; max-width: none"><path d="M7.0 0.0L8.8 4.8L13.7 5.0L9.9 8.1L11.2 13.0L7.0 10.4L2.8 13.0L4.1 8.1L0.3 5.0L5.2 4.8ZM23.0 0.0L24.8 4.8L29.7 5.0L25.9 8.1L27.2 13.0L23.0 10.4L18.8 13.0L20.1 8.1L16.3 5.0L21.2 4.8ZM39.0 0.0L40.8 4.8L45.7 5.0L41.9 8.1L43.2 13.0L39.0 10.4L34.8 13.0L36.1 8.1L32.3 5.0L37.2 4.8ZM55.0 0.0L56.8 4.8L61.7 5.0L57.9 8.1L59.2 13.0L55.0 10.4L50.8 13.0L52.1 8.1L48.3 5.0L53.2 4.8ZM71.0 0.0L72.8 4.8L77.7 5.0L73.9 8.1L75.2 13.0L71.0 10.4L66.8 13.0L68.1 8.1L64.3 5.0L69.2 4.8Z" fill="{{ s.metal }}"></path></svg></span></span></span></sc-if>
+</button></sc-for>
+</div>
+</section></sc-for>
+<sc-if value="{{ empty }}" hint-placeholder-val="{{ false }}"><div style="padding: 70px 20px; text-align: center"><p style="margin: 0 0 16px; font-size: 22px">No songs match that</p><button type="button" onClick="{{ clear }}" style="border: 0; font-family: inherit; cursor: pointer; height: 46px; padding: 0 20px; border-radius: 10px; background: #ffe9c2; color: #160706; box-shadow: 0 0 22px rgba(255, 170, 80, 0.55); font-size: 17px; font-weight: 400">Show all songs</button></div></sc-if>
+</div>
+<nav aria-label="Jump to letter" style="flex: none; width: 44px; display: flex; flex-direction: column; padding: 4px 8px 8px 0">
+<sc-for list="{{ letters }}" as="a" hint-placeholder-count="27"><button type="button" onClick="{{ a.go }}" disabled="{{ a.off }}" style="border: 0; font-family: inherit; cursor: pointer; flex: 1; min-height: 0; padding: 0; background: transparent; color: {{ a.c }}; font-size: 13px; line-height: 1; font-weight: 400">{{ a.l }}</button></sc-for>
+</nav>
+</main>
+<footer style="position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 12px 28px 8px; background: #160706; border-top: 5px solid transparent; background: linear-gradient(#160706, #160706) padding-box, linear-gradient(90deg, #ff4d4d, #ff9a3c, #ffd84d, #4fe08a, #3fc3ff, #8f7bff, #ff6bd6, #ff4d4d) border-box; box-shadow: 0 -4px 26px rgba(255, 130, 60, 0.45)">
+<div style="flex: none; width: 64px; height: 64px; border-radius: 12px; overflow: hidden; background: {{ cur.bg }}"></div>
+<div style="flex: 1 1 260px; min-width: 0">
+<div style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 22px; line-height: 28px; font-weight: 400">{{ cur.title }}</div>
+<div style="font-size: 15px; line-height: 21px; color: #f2d9b6">{{ cur.by }}</div>
+<div style="font-size: 14px; line-height: 19px; color: #f2d9b6">{{ cur.meta }}</div>
+</div>
+<div style="display: flex; flex-direction: column; align-items: flex-end; gap: 6px; font-size: 16px; line-height: 20px; color: #ffffff; font-variant-numeric: tabular-nums"><sc-if value="{{ cur.sung }}" hint-placeholder-val="{{ true }}"><span style="position: relative; display: block; width: 123px; height: 22px"><svg aria-hidden="true" width="123" height="22" viewBox="0 0 78 14" style="display: block; max-width: none"><path d="M7.0 0.0L8.8 4.8L13.7 5.0L9.9 8.1L11.2 13.0L7.0 10.4L2.8 13.0L4.1 8.1L0.3 5.0L5.2 4.8ZM23.0 0.0L24.8 4.8L29.7 5.0L25.9 8.1L27.2 13.0L23.0 10.4L18.8 13.0L20.1 8.1L16.3 5.0L21.2 4.8ZM39.0 0.0L40.8 4.8L45.7 5.0L41.9 8.1L43.2 13.0L39.0 10.4L34.8 13.0L36.1 8.1L32.3 5.0L37.2 4.8ZM55.0 0.0L56.8 4.8L61.7 5.0L57.9 8.1L59.2 13.0L55.0 10.4L50.8 13.0L52.1 8.1L48.3 5.0L53.2 4.8ZM71.0 0.0L72.8 4.8L77.7 5.0L73.9 8.1L75.2 13.0L71.0 10.4L66.8 13.0L68.1 8.1L64.3 5.0L69.2 4.8Z" fill="#6a3a2c"></path></svg><span style="position: absolute; left: 0; top: 0; width: {{ cur.fillW }}%; height: 22px; overflow: hidden"><svg aria-hidden="true" width="123" height="22" viewBox="0 0 78 14" style="display: block; max-width: none"><path d="M7.0 0.0L8.8 4.8L13.7 5.0L9.9 8.1L11.2 13.0L7.0 10.4L2.8 13.0L4.1 8.1L0.3 5.0L5.2 4.8ZM23.0 0.0L24.8 4.8L29.7 5.0L25.9 8.1L27.2 13.0L23.0 10.4L18.8 13.0L20.1 8.1L16.3 5.0L21.2 4.8ZM39.0 0.0L40.8 4.8L45.7 5.0L41.9 8.1L43.2 13.0L39.0 10.4L34.8 13.0L36.1 8.1L32.3 5.0L37.2 4.8ZM55.0 0.0L56.8 4.8L61.7 5.0L57.9 8.1L59.2 13.0L55.0 10.4L50.8 13.0L52.1 8.1L48.3 5.0L53.2 4.8ZM71.0 0.0L72.8 4.8L77.7 5.0L73.9 8.1L75.2 13.0L71.0 10.4L66.8 13.0L68.1 8.1L64.3 5.0L69.2 4.8Z" fill="{{ cur.metal }}"></path></svg></span></span></sc-if><span>{{ cur.score }}</span></div>
+<button type="button" onClick="{{ random }}" style="border: 0; font-family: inherit; cursor: pointer; height: 50px; padding: 0 20px; border-radius: 10px; background: #74301f; color: #ffffff; font-size: 17px; font-weight: 400">Surprise me</button>
+<a href="PlayersJukebox.dc.html" style="display: flex; align-items: center; height: 50px; padding: 0 34px; border-radius: 10px; background: #ffe9c2; color: #160706; box-shadow: 0 0 22px rgba(255, 170, 80, 0.55); font-size: 20px; font-weight: 400; text-decoration: none">Sing</a>
+</footer>
+<div style="position: relative; display: flex; flex-wrap: wrap; gap: 4px 24px; padding: 4px 28px 10px; background: #160706; font-size: 14px; line-height: 24px; color: #f2d9b6">
+<sc-for list="{{ hints }}" as="h" hint-placeholder-count="6"><span style="display: flex; align-items: center; gap: 8px"><span style="min-width: 24px; box-sizing: border-box; padding: 0 7px; border-radius: 12px; background: #ffffff; color: #0b1a28; text-align: center; font-size: 13px; line-height: 24px; font-weight: 400">{{ h.b }}</span>{{ h.t }}</span></sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":720}}'>
+const RING = '0 0 0 4px #2a100d, 0 0 0 8px #ffe9c2, 0 0 38px 6px #ff8a3c', NO_RING = '0 5px 0 #3d1812', SEL_INK = '#ffe9c2', OFF_INK = '#9a6a52', CHIP = '#4a1d15', CHIP_ON = '#ffe9c2', CHIP_ON_INK = '#160706', KEY = '#74301f', LETTER_SIZE = 50, WORD_SIZE = 20;
+const START_KB = true, START_Q = 'no';
+const PALS = [['#1f4e6b', '#f2b872', '#0f2c40'], ['#7a2e4d', '#f39a7b', '#3f1530'], ['#2f6b5a', '#e8d9a0', '#173c34'], ['#4a3f8c', '#8fd0e8', '#241c54'], ['#b5532f', '#f6d58c', '#5e2416'], ['#24567a', '#e87f7f', '#142f4a'], ['#5d6b2e', '#f0e2b6', '#323b14'], ['#8c3f78', '#f5c6d2', '#4a1c42'], ['#1d6f78', '#ffd36b', '#0d3b45']];
+const DATA = [
+  ["Afterglow Avenue", "Nora Vale", 2019, "Pop", "English", "v", 7420, ""],
+  ["All the Small Hours", "The Lanterns", 2004, "Rock", "English", "v", 6310, ""],
+  ["Als wir fliegen", "Jonas Feld", 2016, "Pop", "German", "v", 8105, ""],
+  ["Amber Signal", "Kite Season", 2021, "Indie", "English", "v", 0, ""],
+  ["Anchor Me", "Mara & Theo", 2012, "Ballad", "English", "dv", 5980, ""],
+  ["Another Tuesday", "Paper Radio", 1998, "Rock", "English", "", 0, ""],
+  ["Apricot Sky", "Nora Vale", 2021, "Pop", "English", "v", 8840, ""],
+  ["Arcade Hearts", "Neon Pilots", 1986, "Synthpop", "English", "v", 9015, ""],
+  ["Ask the River", "Old Harbour", 1974, "Folk", "English", "", 0, ""],
+  ["Back to the Balcony", "Mara & Theo", 2015, "Pop", "English", "dv", 7230, ""],
+  ["Bernstein", "Lotte Winter", 2009, "Ballad", "German", "v", 0, ""],
+  ["Better by Morning", "The Lanterns", 2006, "Rock", "English", "v", 6675, ""],
+  ["Blue Umbrella", "Kite Season", 2018, "Indie", "English", "v", 7790, ""],
+  ["Borrowed Car", "Paper Radio", 1996, "Rock", "English", "", 0, ""],
+  ["Bright Side Street", "Nora Vale", 2023, "Pop", "English", "v", 0, ""],
+  ["Café Lumière", "Elodie Marchand", 2011, "Chanson", "French", "v", 5440, ""],
+  ["Carousel", "Neon Pilots", 1984, "Synthpop", "English", "v", 8120, ""],
+  ["Cold Coffee Club", "Kite Season", 2020, "Indie", "English", "v", 0, ""],
+  ["Crossfade", "DJ Marlow", 2002, "Dance", "English", "v", 6900, ""],
+  ["Dancing on the Stairs", "DJ Marlow", 2005, "Dance", "English", "v", 7015, ""],
+  ["Dein Fenster", "Jonas Feld", 2018, "Pop", "German", "v", 0, ""],
+  ["Driftwood", "Old Harbour", 1971, "Folk", "English", "", 6120, ""],
+  ["Echo Park Lullaby", "Sable June", 2017, "Ballad", "English", "v", 0, ""],
+  ["Elevator Song", "Paper Radio", 1999, "Rock", "English", "v", 5870, ""],
+  ["Fireflies at Four", "Sable June", 2019, "Ballad", "English", "v", 7345, ""],
+  ["Frei wie Papier", "Lotte Winter", 2013, "Pop", "German", "v", 0, ""],
+  ["Glasshouse", "Neon Pilots", 1987, "Synthpop", "English", "v", 8260, ""],
+  ["Golden Hour Radio", "Nora Vale", 2020, "Pop", "English", "v", 9120, ""],
+  ["Hazel", "Old Harbour", 1976, "Folk", "English", "", 0, ""],
+  ["Home Before Snow", "Mara & Theo", 2018, "Ballad", "English", "dv", 8450, ""],
+  ["Jukebox Moon", "The Lanterns", 2001, "Rock", "English", "v", 0, ""],
+  ["Kites", "Kite Season", 2016, "Indie", "English", "v", 6580, ""],
+  ["Last Train, Window Seat", "Sable June", 2022, "Indie", "English", "v", 0, ""],
+  ["Maybe in May", "Mara & Theo", 2020, "Pop", "English", "dv", 0, ""],
+  ["Midnight Laundry", "DJ Marlow", 2008, "Dance", "English", "v", 7160, ""],
+  ["Nachtbus", "Jonas Feld", 2020, "Pop", "German", "v", 6940, ""],
+  ["The Paper Moon Hotel", "Paper Radio", 2000, "Rock", "English", "v", 0, ""],
+  ["Parade", "Neon Pilots", 1989, "Synthpop", "English", "v", 7705, ""],
+  ["Rooftop Weather", "Nora Vale", 2022, "Pop", "English", "v", 0, ""],
+  ["Salt & Sugar", "Mara & Theo", 2022, "Pop", "English", "dv", 8890, ""],
+  ["Sommer ohne Ende", "Lotte Winter", 2015, "Pop", "German", "v", 7050, ""],
+  ["Telephone Garden", "Elodie Marchand", 2014, "Pop", "English", "v", 0, ""],
+  ["Über den Dächern", "Jonas Feld", 2021, "Ballad", "German", "v", 7610, ""],
+  ["Violet Hour", "Sable June", 2020, "Ballad", "English", "v", 0, ""],
+  ["Windows of Gold", "Mara & Theo", 2024, "Pop", "English", "dv", 7940, ""],
+  ["夜の灯台", "Aoi Minato", 2018, "J-Pop", "Japanese", "v", 0, "Yoru no Tōdai"],
+  ["春色バス", "Aoi Minato", 2021, "J-Pop", "Japanese", "v", 6820, "Haruiro Basu"],
+  ["별빛 정류장", "Han Sol-bi", 2020, "K-Pop", "Korean", "v", 7480, "Byeolbit Jeongnyujang"],
+  ["파란 우산", "Han Sol-bi", 2022, "K-Pop", "Korean", "dv", 0, "Paran Usan"],
+  ["Ночной трамвай", "Vera Lisova", 2017, "Pop", "Russian", "v", 0, "Nochnoy Tramvay"],
+  ["Тихий снег", "Vera Lisova", 2012, "Ballad", "Russian", "v", 5960, "Tikhiy Sneg"]
+];
+
+const norm = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const sortKey = (title) => norm(title).replace(/^(the|a|an) /, '');
+// drawn stand-ins for cover art
+const cover = (i) => {
+  const [a, b, c] = PALS[(i * 5 + 1) % PALS.length];
+  return [
+    `radial-gradient(circle at 50% 62%, ${b} 0 34%, transparent 34.5%), linear-gradient(${a}, ${a})`,
+    `linear-gradient(to top, ${c} 0 28%, transparent 28%), radial-gradient(circle at 70% 38%, ${b} 0 17%, transparent 17.5%), linear-gradient(${a}, ${a})`,
+    `repeating-linear-gradient(135deg, ${a} 0 18px, ${b} 18px 36px)`,
+    `radial-gradient(circle at 0 100%, ${c} 0 30%, ${b} 30.5% 58%, transparent 58.5%), linear-gradient(${a}, ${a})`,
+    `linear-gradient(115deg, ${a} 0 46%, ${b} 46.3% 70%, ${c} 70.3%)`,
+    `radial-gradient(circle, ${b} 0 9%, ${a} 9.5% 24%, ${c} 24.5% 38%, ${a} 38.5%)`
+  ][(i * 7 + (i >> 2)) % 6];
+};
+const SCRIPTS = [['あ', /^[\u3040-\u30ff\u4e00-\u9fff]/], ['한', /^[\u1100-\u11ff\uac00-\ud7af]/], ['Я', /^[\u0400-\u04ff]/]];
+const letterOf = (s) => { if (/^[a-z]/.test(s.key)) return s.key[0].toUpperCase(); const f = SCRIPTS.find((x) => x[1].test(s.key)); return f ? f[0] : '#'; };
+const rank = (s) => { const i = SCRIPTS.findIndex((x) => x[0] === letterOf(s)); return i < 0 ? (letterOf(s) === '#' ? 0 : 1) : 2 + i; };
+const KEYS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890'.split('');
+const METAL = { Easy: '#e88a45', Medium: '#dfe6f5', Hard: '#ffcf4a' };
+// best result by anyone: highest difficulty first, then most points (1,800 points fill one star)
+const record = (d, i) => {
+  if (!d[6]) return { sung: false, fillW: 0, metal: 'transparent', starSay: 'not sung yet' };
+  const gold = d[0] === 'Windows of Gold', level = gold ? 'Hard' : ['Medium', 'Easy', 'Hard', 'Medium', 'Hard', 'Easy'][(i * 5 + (i >> 1)) % 6];
+  const n = Math.min(5, d[6] / 1800), full = Math.floor(n);
+  return { sung: true, level, by_: gold ? 'Lena' : ['Mika', 'Jo', 'Lena', 'Robin'][(i * 3 + (i >> 2)) % 4], metal: METAL[level], fillW: (Math.min(78, full * 16 + (n - full) * 14) / 78 * 100).toFixed(1), starSay: n.toFixed(1) + ' stars on ' + level };
+};
+const ALL = DATA.map((d, i) => ({ ...record(d, i), id: i, title: d[0], artist: d[1], year: d[2], genre: d[3], lang: d[4], duet: d[5].includes('d'), video: d[5].includes('v'), best: d[6], rom: d[7],
+  bg: cover(i), key: sortKey(d[0]), nt: norm(d[0] + ' ' + d[7]), na: norm(d[1]), hay: norm([d[0], d[7], d[1], d[2], d[3], d[4], d[5].includes('d') ? 'duet' : ''].join(' ')) }))
+  .sort((a, b) => rank(a) - rank(b) || (a.rom || a.key).localeCompare(b.rom || b.key));
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { kb: START_KB, q: START_Q, filter: 'all', sel: ALL.find((s) => s.title === 'Apricot Sky').id };
+    this.scroller = null;
+    this.setScroller = (el) => { this.scroller = el; };
+  }
+  // arrow keys stand in for the D-pad: jump to the nearest control in that direction
+  steer(e) {
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (e.key === 'Escape' && this.state.kb) { this.setState({ kb: false }); return; }
+    const from = e.target;
+    if (!d || (from.tagName === 'INPUT' && d[0])) return;
+    e.preventDefault();
+    const a = from.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+    let best = null, score = Infinity;
+    e.currentTarget.querySelectorAll('button, a[href], input').forEach((el) => {
+      if (el === from || el.disabled || el.getAttribute('aria-disabled') === 'true') return;
+      const b = el.getBoundingClientRect(), dx = b.left + b.width / 2 - ax, dy = b.top + b.height / 2 - ay;
+      const ahead = d[0] ? dx * d[0] : dy * d[1], side = Math.abs(d[0] ? dy : dx);
+      if (ahead < 6) return;
+      const v = ahead + side * 2.5;
+      if (v < score) { score = v; best = el; }
+    });
+    if (best) best.focus();
+  }
+  scrollTo(sel) {
+    requestAnimationFrame(() => {
+      const box = this.scroller, el = box && box.querySelector(sel);
+      if (el) box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 12;
+    });
+  }
+  renderVals() {
+    const { q, filter, sel, kb } = this.state;
+    const pass = { all: () => true, duet: (s) => s.duet, video: (s) => s.video, fresh: (s) => !s.best }[filter];
+    const pool = ALL.filter(pass), words = norm(q).split(/\s+/).filter(Boolean);
+    const groups = [];
+    const put = (label, s) => { let g = groups.find((x) => x.label === label); if (!g) groups.push(g = { label, items: [] }); g.items.push(s); };
+    if (!words.length) pool.forEach((s) => put(letterOf(s), s));
+    else {
+      const left = pool.filter((s) => words.every((w) => s.hay.includes(w)));
+      const inTitle = (s) => words.every((w) => s.nt.includes(w)), inArtist = (s) => words.every((w) => s.na.includes(w));
+      left.filter(inTitle).forEach((s) => put('Title', s));
+      left.filter((s) => !inTitle(s) && inArtist(s)).forEach((s) => put('Artist', s));
+      left.filter((s) => !inTitle(s) && !inArtist(s)).forEach((s) => put('Other', s));
+    }
+    const count = groups.reduce((n, g) => n + g.items.length, 0);
+    const pick = (id) => () => this.setState({ sel: id });
+    const sections = groups.map((g) => ({ label: g.label, size: words.length ? WORD_SIZE : LETTER_SIZE, items: g.items.map((s) => ({ ...s, pick: pick(s.id), on: s.id === sel, ring: s.id === sel ? RING : NO_RING, ink: s.id === sel ? SEL_INK : '#ffffff', say: s.title + ' by ' + s.artist + ', ' + s.starSay })) }));
+    const have = new Set(pool.map(letterOf));
+    const letters = '#ABCDEFGHIJKLMNOPQRSTUVWXYZあ한Я'.split('').map((l) => ({ l, off: !have.has(l), c: have.has(l) ? '#ffffff' : OFF_INK, go: () => { this.setState({ q: '' }); this.scrollTo('[data-letter="' + l + '"]'); } }));
+    const chips = [['all', 'All'], ['duet', 'Duets'], ['video', 'With video'], ['fresh', 'Not sung yet']].map(([id, name]) => ({ name, on: filter === id, bg: filter === id ? CHIP_ON : CHIP, ink: filter === id ? CHIP_ON_INK : '#ffffff', go: () => { this.setState({ filter: id }); if (this.scroller) this.scroller.scrollTop = 0; } }));
+    const cur = ALL.find((s) => s.id === sel);
+    const type = (text) => { this.setState({ q: text }); if (this.scroller) this.scroller.scrollTop = 0; };
+    const hits = (text) => { const w = norm(text).split(/\s+/).filter(Boolean); return pool.some((s) => w.every((x) => s.hay.includes(x))); };
+    const keys = KEYS.map((k) => { const ok = hits(q + k); return { k, off: !ok, bg: ok ? KEY : 'transparent', ink: ok ? '#ffffff' : OFF_INK, go: () => { if (ok) type(q + k.toLowerCase()); } }; });
+    const hints = (kb ? [['A', 'Type'], ['B', 'Delete'], ['X', 'Space'], ['Y', 'Close keyboard'], ['LB RB', 'Filters']] : [['A', 'Sing'], ['B', 'Back'], ['X', 'Search'], ['Y', 'Surprise me'], ['LB RB', 'Filters'], ['LT RT', 'Previous or next letter'], ['Menu', 'Settings']]).map(([b, t]) => ({ b, t }));
+    return { q, kb, keys, hints, steer: (e) => this.steer(e), toggleKb: () => this.setState({ kb: !kb }), space: () => { if (q && !q.endsWith(' ')) type(q + ' '); }, del: () => type(q.slice(0, -1)), sections, letters, chips, setScroller: this.setScroller, empty: count === 0,
+      count: count === 1 ? '1 song' : count + ' songs',
+      setQ: (e) => { this.setState({ q: e.target.value }); if (this.scroller) this.scroller.scrollTop = 0; },
+      clear: () => this.setState({ q: '', filter: 'all' }), hasQ: q.length > 0, clearQ: () => this.setState({ q: '' }),
+      random: () => { if (!pool.length) return; const s = pool[Math.floor(Math.random() * pool.length)]; this.setState({ q: '', sel: s.id }); this.scrollTo('[data-song="' + s.id + '"]'); },
+      cur: { ...cur, meta: [cur.year, cur.genre, cur.lang].concat(cur.duet ? ['Duet'] : [], cur.video ? ['Video'] : []).join(', '), by: cur.artist + (cur.rom ? ', ' + cur.rom : ''), score: cur.best ? cur.best.toLocaleString('en') + ' by ' + cur.by_ + ', ' + cur.level : 'Not sung yet' } };
+  }
+}
+</script>
+</body>
+</html>
