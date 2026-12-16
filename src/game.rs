@@ -18,6 +18,8 @@ use tracing::{info, warn};
 use crate::app;
 use crate::audio::mic::{self, Mic, MicInfo};
 use crate::audio::{self, Playback, Role, TrackFile};
+use crate::crown::Crown;
+use crate::devshot::DevShot;
 use crate::gpu::draw::DrawList;
 use crate::gpu::text::Text;
 use crate::input::{Device, Input, Press};
@@ -34,6 +36,7 @@ use crate::screens::sing::background::BackgroundFiles;
 use crate::screens::sing::singers::default_part;
 use crate::screens::sing::{Next, Results, SingScreen, SingSettings, SingerSetup};
 use crate::screens::songs::{SongsNext, SongsScreen};
+use crate::screens::start::{StartNext, StartScreen};
 use crate::sing::{MicChoice, SingOptions, chosen};
 use crate::song::identity::identity;
 use crate::song::{self, Song};
@@ -46,6 +49,8 @@ use crate::theme::{Rgba, Theme};
 
 /// While nothing moves, wake up this often anyway.
 const IDLE_WAIT: Duration = Duration::from_millis(250);
+/// SPEC section 8: idle this long in the song list, back to the start.
+const BACK_TO_START_AFTER: Duration = Duration::from_secs(5 * 60);
 /// How long the preview takes to fade in to its volume.
 const PREVIEW_FADE_S: f32 = 1.0;
 
@@ -59,6 +64,7 @@ pub enum Start {
 
 /// What is on screen.
 enum Showing {
+    Start(Box<StartScreen>),
     Songs,
     Settings(Box<SettingsScreen>),
     Players(Box<PlayersScreen>),
@@ -120,6 +126,8 @@ struct Singer {
 /// What lasts from one screen to the next.
 struct Session {
     theme: Theme,
+    /// Who wears the crown (SPEC section 8), until someone else wins.
+    crown: Crown,
     origin: Instant,
     records: Records,
     writer: Writer,
@@ -301,6 +309,7 @@ pub fn run(start: Start) -> Result<()> {
         current: None,
         singers: Vec::new(),
         seats: [None; 4],
+        crown: Crown::default(),
         benched: Vec::new(),
         pictures: paths.as_ref().map(|p| p.pictures.clone()),
         unsaved: Vec::new(),
@@ -312,7 +321,8 @@ pub fn run(start: Start) -> Result<()> {
             .filter(|_| one_song.is_none())
             .map(|p| p.settings.clone()),
     };
-    let mut screen = Showing::Songs;
+    // The library loads behind the start screen.
+    let mut screen = start_screen(&session);
     if let Some(prepared) = one_song {
         let mics = open_mics(&audio, &session);
         let n = mics.len();
@@ -340,8 +350,12 @@ pub fn run(start: Start) -> Result<()> {
     let mut preview: Option<Preview> = None;
     let mut last_frame = Instant::now();
     let mut redraw = true;
+    let mut shot = DevShot::from_env();
+    // The last press, for going back to the start screen when idle.
+    let mut last_press = Instant::now();
     loop {
         let animating = match &screen {
+            Showing::Start(_) => true,
             Showing::Songs => {
                 songs.is_animating()
                     || covers.is_loading()
@@ -355,7 +369,7 @@ pub fn run(start: Start) -> Result<()> {
             Showing::Results(r, _) => r.is_animating() || covers.is_loading(),
         };
         let mut events: Vec<Event> = Vec::new();
-        if !animating && !redraw && !input.is_holding() {
+        if !animating && !redraw && !input.is_holding() && shot.is_none() {
             events.extend(app.events.wait_event_timeout(IDLE_WAIT));
         }
         events.extend(app.events.poll_iter());
@@ -397,6 +411,10 @@ pub fn run(start: Start) -> Result<()> {
             handle_mic_event(event, &audio, &mut session, &mut screen, &mut text);
         }
         presses.extend(input.repeats());
+        if let Some(shot) = &mut shot {
+            presses.extend(shot.presses(Instant::now()));
+            redraw = true;
+        }
         redraw |= !presses.is_empty() || !typed.is_empty();
         // SPEC section 8: losing the controller used last pauses the song.
         if let Some(name) = input.take_lost()
@@ -445,14 +463,34 @@ pub fn run(start: Start) -> Result<()> {
         let dt = (now - last_frame).as_secs_f64();
         last_frame = now;
         let changed_from = std::mem::discriminant(&screen);
+        if !presses.is_empty() {
+            last_press = now;
+        }
         screen = match screen {
+            Showing::Start(mut start) => match start.update(&presses, dt) {
+                StartNext::Stay => Showing::Start(start),
+                StartNext::Continue => {
+                    last_press = now;
+                    Showing::Songs
+                }
+                StartNext::Quit => break,
+            },
+            // SPEC section 8: after 5 idle minutes, back to the start.
+            Showing::Songs if now - last_press >= BACK_TO_START_AFTER => {
+                preview = None;
+                start_screen(&session)
+            }
             Showing::Songs => match songs.update(&presses, &typed, dt) {
                 SongsNext::Stay => {
                     let wanted = songs.preview().filter(|_| session.settings.sound.preview);
                     update_preview(&mut preview, wanted, &audio, &session, dt as f32);
                     Showing::Songs
                 }
-                SongsNext::Quit => break,
+                SongsNext::Quit if session.one_song => break,
+                SongsNext::Quit => {
+                    preview = None;
+                    start_screen(&session)
+                }
                 SongsNext::Settings => {
                     preview = None;
                     folders_when_opened = session.settings.song_folders.clone();
@@ -628,6 +666,7 @@ pub fn run(start: Start) -> Result<()> {
         redraw |= std::mem::discriminant(&screen) != changed_from;
 
         let animating = match &screen {
+            Showing::Start(_) => true,
             Showing::Songs => songs.is_animating() || covers.is_loading(),
             Showing::Settings(s) => s.is_animating() || covers.is_loading(),
             Showing::Players(p) => p.is_animating() || covers.is_loading(),
@@ -641,6 +680,7 @@ pub fn run(start: Start) -> Result<()> {
             covers.begin_frame();
             let symbols = input.symbols();
             match &mut screen {
+                Showing::Start(s) => s.draw(&mut list, &mut text, symbols, &mut covers),
                 Showing::Songs => songs.draw(&mut list, &mut text, symbols, &mut covers),
                 Showing::Settings(s) => s.draw(&mut list, &mut text, symbols, &mut covers),
                 Showing::Players(p) => {
@@ -648,6 +688,14 @@ pub fn run(start: Start) -> Result<()> {
                 }
                 Showing::Singing(s) => s.draw(&mut list, &mut text, symbols),
                 Showing::Results(r, _) => r.draw(&mut list, &mut text, symbols, &mut covers),
+            }
+            if let Some(shot) = &shot
+                && shot.ready(Instant::now())
+            {
+                let (w, h, rgb) = app.gpu.capture(&app.window, &list, text.take_uploads())?;
+                shot.save(w, h, &rgb)?;
+                info!("screenshot saved");
+                break;
             }
             app.gpu.render(&app.window, &list, text.take_uploads())?;
             // A full glyph atlas leaves gaps: draw again next frame.
@@ -721,6 +769,12 @@ fn open_folder(folder: PathBuf) {
 }
 
 /// Applies what the settings screen changed, at once.
+fn start_screen(session: &Session) -> Showing {
+    let mut start = StartScreen::new(session.theme.clone());
+    start.set_sparkles(session.settings.look.sparkles);
+    Showing::Start(Box::new(start))
+}
+
 fn apply_settings(
     session: &mut Session,
     new: &Settings,
@@ -818,13 +872,17 @@ fn pick_folder(app: &app::App, settings: &Settings, sender: Sender<PathBuf>) {
 /// one; without, back to the list.
 fn players_screen(session: &Session, mics: Vec<(usize, Mic)>) -> Showing {
     match session.current.as_ref().and_then(|p| p.listed.clone()) {
-        Some(song) => Showing::Players(Box::new(PlayersScreen::new(
-            session.theme.clone(),
-            song,
-            mics,
-            &session.records,
-            session.guest_difficulty(),
-        ))),
+        Some(song) => {
+            let mut screen = PlayersScreen::new(
+                session.theme.clone(),
+                song,
+                mics,
+                &session.records,
+                session.guest_difficulty(),
+            );
+            screen.set_crown(session.crown.clone());
+            Showing::Players(Box::new(screen))
+        }
         None => Showing::Songs,
     }
 }
@@ -914,7 +972,19 @@ fn start_singing(
         })
         .collect();
     info!("singing {} - {}", song.artist, song.title);
-    let screen = SingScreen::new(
+    let crowned: Vec<usize> = setups
+        .iter()
+        .map(|s| s.slot)
+        .filter(|&slot| {
+            session
+                .seats
+                .get(slot)
+                .copied()
+                .flatten()
+                .is_some_and(|seat| session.crown.wears(slot, seat))
+        })
+        .collect();
+    let mut screen = SingScreen::new(
         session.theme.clone(),
         song.clone(),
         playback,
@@ -923,6 +993,7 @@ fn start_singing(
         session.sing_settings(),
         text,
     );
+    screen.set_crowned(&crowned);
     Ok(Showing::Singing(Box::new(screen)))
 }
 
@@ -999,7 +1070,17 @@ fn finish_song(session: &mut Session, mut results: Results, text: &mut Text) -> 
         can_change_players: !session.one_song,
         scoring_off: !scoring,
     };
-    ResultsScreen::new(session.theme.clone(), results, info, text)
+    let screen = ResultsScreen::new(session.theme.clone(), results, info, text);
+    // The `sing` command has no profiles, so no crown to carry.
+    if !session.one_song {
+        let winners = screen
+            .winner_slots()
+            .into_iter()
+            .filter_map(|slot| Some((slot, session.seats.get(slot).copied().flatten()?)))
+            .collect();
+        session.crown.won(winners);
+    }
+    screen
 }
 
 /// "Save to a profile": a new profile with the guest's score. It sits in
@@ -1033,6 +1114,7 @@ fn save_guest(
     if let Some(seat) = session.seats.get_mut(save.slot) {
         *seat = Some(Seat::Profile(profile.id));
     }
+    session.crown.saved(save.slot, profile.id);
     session.records.performances.push(performance);
     session.records.profiles.push(profile.clone());
     results.saved(
@@ -1118,7 +1200,7 @@ fn handle_mic_event(
     text: &mut Text,
 ) {
     let has_mic = |screen: &Showing, id: u32| match screen {
-        Showing::Songs | Showing::Settings(_) => true,
+        Showing::Start(_) | Showing::Songs | Showing::Settings(_) => true,
         Showing::Players(p) => p.has_mic(id),
         Showing::Singing(s) => s.has_mic(id),
         Showing::Results(_, mics) => mics.iter().any(|(_, m)| m.info.id == id),
@@ -1163,7 +1245,7 @@ fn handle_mic_event(
                                 mics.push((slot, opened));
                             }
                         }
-                        Showing::Songs | Showing::Settings(_) => {}
+                        Showing::Start(_) | Showing::Songs | Showing::Settings(_) => {}
                     }
                 }
                 Err(error) => warn!("{error:#}"),

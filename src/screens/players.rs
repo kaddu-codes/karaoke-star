@@ -13,6 +13,7 @@
 
 use crate::audio::mic::{Heard, Mic};
 use crate::avatars;
+use crate::crown::Crown;
 use crate::gpu::draw::{DrawList, MarkerShape, Shape};
 use crate::gpu::text::{Text, TextStyle};
 use crate::input::glyphs::{Glyph, Symbols};
@@ -103,6 +104,7 @@ pub struct PlayersScreen {
     cache: TextCache,
     /// The buttons shown on Back to songs and Start.
     caps: KeyCaps,
+    crown: Crown,
     heard: Vec<Heard>,
     /// The last frame's size in design units.
     size: (f32, f32),
@@ -110,6 +112,11 @@ pub struct PlayersScreen {
 
 impl PlayersScreen {
     /// `mics` with their slots: kept from the last song, or new.
+    /// Who wears the crown from the last song.
+    pub fn set_crown(&mut self, crown: Crown) {
+        self.crown = crown;
+    }
+
     pub fn new(
         theme: Theme,
         song: LibrarySong,
@@ -159,6 +166,7 @@ impl PlayersScreen {
             from_keyboard: false,
             cache: TextCache::default(),
             caps: KeyCaps::new(&[Glyph::Action(Action::Back), Glyph::Action(Action::Pause)]),
+            crown: Crown::default(),
             heard: Vec::new(),
             size: (1280.0, 720.0),
         };
@@ -830,6 +838,17 @@ impl PlayersScreen {
         );
         if let Some(slot) = covers.slot(&picture, uploads) {
             list.cover((ax, ay, size, size), slot, l.avatar_radius, opacity);
+        }
+        // The last winner keeps the crown (SPEC section 8).
+        if self.crown.wears(card.slot, card.seat) {
+            let r = &theme.results;
+            list.crown(
+                (ax + l.crown_x, ay + l.crown_y),
+                l.crown_width,
+                l.crown_turn.to_radians(),
+                (r.crown, r.crown_band),
+                (r.crown_glow, r.crown_glow_color),
+            );
         }
 
         // The name between its arrows, and the note under it.

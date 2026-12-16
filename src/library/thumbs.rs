@@ -19,7 +19,15 @@ pub enum Picture {
     /// A built-in picture, `avatars::render`.
     Avatar(usize),
     Guest,
+    /// The app's mark, for the start screen.
+    Logo,
 }
+
+/// The mark without its background, 256 by 256 RGBA with straight alpha,
+/// made from `assets/logo/mark.svg` (see `assets/logo/README.md`).
+pub const LOGO: &[u8] = include_bytes!("../../assets/logo/mark-256.rgba");
+/// The full app icon in the same format: the window's icon.
+pub const ICON: &[u8] = include_bytes!("../../assets/logo/icon-256.rgba");
 
 impl Picture {
     /// A profile's picture: own files are made into thumbnails like covers.
@@ -60,6 +68,7 @@ impl Thumbs {
                         Picture::Cover(cover) => thumbnail(cover, folder.as_deref()),
                         Picture::Avatar(n) => Some(crate::avatars::render(*n)),
                         Picture::Guest => Some(crate::avatars::render_guest()),
+                        Picture::Logo => Some(LOGO.to_vec()),
                     };
                     if finished.send(Thumb { picture, pixels }).is_err() {
                         return;

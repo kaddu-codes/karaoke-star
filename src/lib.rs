@@ -8,6 +8,8 @@ pub mod audio;
 pub mod avatars;
 pub mod check;
 pub mod clock;
+pub mod crown;
+pub mod devshot;
 pub mod game;
 pub mod gpu;
 pub mod input;

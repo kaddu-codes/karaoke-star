@@ -94,7 +94,7 @@ impl TimedVoice {
                     pitch: note.pitch,
                     kind: note.kind,
                 };
-                notes.push((timed, note.text.trim().to_owned()));
+                notes.push((timed, crate::song::lyrics::shown(note.text.trim())));
             }
             line_ends_s.push(seconds(last.end_beat()));
             lines.push(LineRange {

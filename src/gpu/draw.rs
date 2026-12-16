@@ -23,6 +23,8 @@ enum Mode {
     Star = 6,
     Crown = 7,
     Cover = 8,
+    Triangle3 = 9,
+    Ridge = 10,
 }
 
 /// The cover texture holds this many thumbnails across and down.
@@ -253,6 +255,87 @@ impl DrawList {
             glow: [0.0; 4],
             params: [half, 0.0, 0.0, Mode::Segment as u8 as f32],
         });
+    }
+
+    /// A filled triangle with these corners, in design units.
+    pub fn triangle(&mut self, corners: [(f32, f32); 3], color: Rgba) {
+        if color.a <= 0.0 {
+            return;
+        }
+        let s = self.scale;
+        let [a, b, c] = corners.map(|(x, y)| (x * s, y * s));
+        let left = a.0.min(b.0).min(c.0);
+        let top = a.1.min(b.1).min(c.1);
+        let w = a.0.max(b.0).max(c.0) - left;
+        let h = a.1.max(b.1).max(c.1) - top;
+        if w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let (cx, cy) = (left + w / 2.0, top + h / 2.0);
+        self.push(Instance {
+            clip: NO_CLIP,
+            rect: [left, top, w, h],
+            uv: [b.0 - cx, b.1 - cy, c.0 - cx, c.1 - cy],
+            fill: rgba(color),
+            edge: [0.0; 4],
+            glow: [0.0; 4],
+            params: [a.0 - cx, a.1 - cy, 0.0, Mode::Triangle3 as u8 as f32],
+        });
+    }
+
+    /// The area from a line down to `bottom`: the line runs from `from`
+    /// to `to`, left to right. Stretches side by side make a ridge without
+    /// seams between them.
+    pub fn ridge(&mut self, from: (f32, f32), to: (f32, f32), bottom: f32, color: Rgba) {
+        if color.a <= 0.0 || to.0 <= from.0 {
+            return;
+        }
+        let s = self.scale;
+        let top = from.1.min(to.1);
+        if bottom <= top {
+            return;
+        }
+        let rect = [from.0 * s, top * s, (to.0 - from.0) * s, (bottom - top) * s];
+        let cy = rect[1] + rect[3] / 2.0;
+        self.push(Instance {
+            clip: NO_CLIP,
+            rect,
+            uv: [from.1 * s - cy, to.1 * s - cy, 0.0, 0.0],
+            fill: rgba(color),
+            edge: [0.0; 4],
+            glow: [0.0; 4],
+            params: [0.0, 0.0, 0.0, Mode::Ridge as u8 as f32],
+        });
+    }
+
+    /// A four-pointed star, `size` across, centred on a point and turned by
+    /// `angle`: the design's sparkle, a square with a triangle on each side.
+    pub fn sparkle_star(&mut self, (cx, cy): (f32, f32), size: f32, angle: f32, color: Rgba) {
+        if color.a <= 0.0 || size <= 0.0 {
+            return;
+        }
+        let (sin, cos) = angle.sin_cos();
+        let at = |x: f32, y: f32| {
+            (
+                cx + (x * cos - y * sin) * size,
+                cy + (x * sin + y * cos) * size,
+            )
+        };
+        // Inner corners at 12% from the middle, points at 50%.
+        let inner = 0.12;
+        let corners = [
+            at(inner, -inner),
+            at(inner, inner),
+            at(-inner, inner),
+            at(-inner, -inner),
+        ];
+        let tips = [at(0.5, 0.0), at(0.0, 0.5), at(-0.5, 0.0), at(0.0, -0.5)];
+        // The middle as two triangles, then the four points.
+        self.triangle([corners[0], corners[1], corners[2]], color);
+        self.triangle([corners[0], corners[2], corners[3]], color);
+        for (i, tip) in tips.into_iter().enumerate() {
+            self.triangle([corners[i], corners[(i + 1) % 4], tip], color);
+        }
     }
 
     /// A singer's marker centred on a point, `size` across, with a glow.

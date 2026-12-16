@@ -145,6 +145,8 @@ pub const STRONG_FINISH: &str = "Strongest finish";
 pub const NOTES: &str = "Notes";
 pub const GOLDEN_NOTES: &str = "Golden notes";
 pub const PERFECT_LINES: &str = "Perfect lines";
+/// Over a lane after a perfect line, in themes that show it.
+pub const PERFECT: &str = "Perfect!";
 pub fn of(hit: u32, total: u32) -> String {
     pick(format!("{hit} of {total}"), || format!("{hit} von {total}"))
 }
@@ -157,6 +159,11 @@ pub const HIDE_NOTE_LIST: &str = "Hide note list";
 // The song list (designs 02 and 03).
 pub const SONGS: &str = "Songs";
 pub const SEARCH_PLACEHOLDER: &str = "Title, artist, genre, year, language";
+/// The start screen.
+pub const PRESS_START: &str = "Press Start";
+/// "Hold (B) to quit", around the button.
+pub const HOLD: &str = "Hold";
+pub const TO_QUIT: &str = "to quit";
 pub const CLEAR: &str = "Clear";
 pub const FILTER_ALL: &str = "All";
 pub const FILTER_DUETS: &str = "Duets";

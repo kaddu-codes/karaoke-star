@@ -218,10 +218,24 @@ impl Text {
         y: f32,
         color: impl Fn(usize) -> Rgba,
     ) {
+        self.draw_lifted(list, block, (x, y), color, |_| 0.0);
+    }
+
+    /// Like `draw`, with each span moved up or down by `lift` design units
+    /// (by its id, as `color` gets it): the syllable being sung.
+    pub fn draw_lifted(
+        &mut self,
+        list: &mut DrawList,
+        block: &TextBlock,
+        (x, y): (f32, f32),
+        color: impl Fn(usize) -> Rgba,
+        lift: impl Fn(usize) -> f32,
+    ) {
         let scale = list.scale;
         for run in block.buffer.layout_runs() {
             for glyph in run.glyphs {
-                let physical = glyph.physical((x * scale, (y + run.line_y) * scale), scale);
+                let dy = lift(glyph.metadata);
+                let physical = glyph.physical((x * scale, (y + dy + run.line_y) * scale), scale);
                 let Some(entry) = self.atlas_glyph(physical.cache_key) else {
                     if self.full {
                         list.incomplete = true;

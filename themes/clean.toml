@@ -43,6 +43,7 @@ now_line_width = 2
 marker_size = 18
 marker = "#ffffff"
 marker_glow = 22
+marker_ring = 0
 off_note_opacity = 0.45
 
 [lyrics]
@@ -115,6 +116,20 @@ dim = "#070d16"            # laid over a video or picture; how much: defaults.vi
 cover_blur = 46           # a cover used as the picture is blurred this much
 notice_size = 15          # short messages at the top right, such as a missing codec
 notice = "#b9c5d1"
+title_right = false
+shadow = ""
+shadow_offset = 0
+lane_rule = 0
+tag_height = 0            # names and scores as plain text
+tag_padding = 0
+tag_radius = 0
+score_size = 17
+who_tag_height = 0
+who_tag_padding = 0
+perfect_size = 0          # no "Perfect!"
+perfect_x = 400
+crown_width = 24          # before the last winner's name
+crown_gap = 8
 
 [results]
 title_y = 20
@@ -258,6 +273,7 @@ hint_weight = 500
 key_weight = 700
 
 [songs]
+settings_button = 46      # at the top right
 padding = 28
 header_top = 20
 header_height = 46
@@ -367,6 +383,10 @@ icon_line = 2
 caret_width = 2
 
 [lineup]
+crown_width = 60          # the last winner's crown on their picture
+crown_x = 24
+crown_y = -30
+crown_turn = -9
 padding = 28
 title_top = 20
 title_size = 30
@@ -487,3 +507,49 @@ ask_buttons_gap = 12
 ask_button_height = 54
 ask_button_size = 18
 ask_button_weight = 600
+
+# The start screen, design 01-start-clean.
+[start]
+scene = [
+  { kind = "rect", at = [0, 0, 1280, 720], color = "#1b3047" },
+  { kind = "rect", at = [0, 250, 1280, 200], color = "#2b4a60" },
+  { kind = "circle", at = [930, 230, 74], color = "#e9dcc0" },
+  { kind = "ridge", points = [[0, 330], [170, 240], [320, 310], [520, 200], [700, 320], [880, 270], [1060, 330], [1280, 230]], bottom = 460, color = "#203a4f" },
+  { kind = "ridge", points = [[0, 400], [240, 320], [460, 390], [700, 345], [960, 405], [1280, 330]], bottom = 470, color = "#162a3c" },
+  { kind = "rect", at = [0, 440, 1280, 280], color = "#12263a" },
+  { kind = "lines", lines = [[840, 462, 1020, 462], [865, 486, 995, 486], [820, 512, 1040, 512], [885, 540, 975, 540], [850, 572, 1010, 572], [900, 606, 960, 606]], width = 5, color = "#c9bfa68c" },
+  { kind = "polygon", points = [[300, 720], [350, 560], [362, 560], [372, 720]], color = "#0a1420" },
+  { kind = "rect", at = [262, 552, 188, 8], color = "#0a1420" },
+]
+veil = "#070d1673"
+logo_size = 150
+logo_gap = 18
+title_y = 108
+title_size = 136
+title_weight = 700
+title = "#ffffff"
+title_shadow_offsets = []
+title_shadows = []
+press_y = 324
+press_size = 34
+press_weight = 600
+press = "#ffffff"
+press_fill = ""
+press_padding_x = 34
+press_padding_y = 10
+press_radius = 14
+melody_top = 461
+melody_speed = 120        # design units per second
+melody_step = 13          # per step of the tune's height
+melody_bar = 14
+melody_radius = 7
+melody_outline = 1.5
+melody_track = "#ffffff24"
+marker_sizes = [20]
+marker_colors = ["#ffffff"]
+marker_glow = 24
+marker_glow_color = "#ffffff99"
+quit_y = 678
+quit_size = 15
+quit_weight = 500
+quit = "#b9c5d1"

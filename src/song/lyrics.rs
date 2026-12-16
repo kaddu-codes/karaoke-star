@@ -41,6 +41,12 @@ impl Phrase {
     }
 }
 
+/// A syllable as shown: without the `~` that marks a held vowel
+/// ("Hel" "~lo" is "Hello", "a" "~" holds the "a").
+pub fn shown(text: &str) -> String {
+    text.replace('~', "")
+}
+
 /// All phrases of a song, sorted by start time. Lines without notes are left
 /// out.
 pub fn phrases(song: &Song) -> Vec<Phrase> {
@@ -51,7 +57,7 @@ pub fn phrases(song: &Song) -> Vec<Phrase> {
                 .notes
                 .iter()
                 .map(|note| Syllable {
-                    text: note.text.clone(),
+                    text: shown(&note.text),
                     start_s: beat_to_seconds(song, f64::from(note.start_beat)),
                     end_s: beat_to_seconds(song, f64::from(note.end_beat())),
                 })
@@ -103,6 +109,15 @@ pub fn sung_count(phrase: &Phrase, time_s: f64) -> usize {
         .count()
 }
 
+/// The syllable being sung at `time_s`, if one is: it starts at or before
+/// then and hasn't ended.
+pub fn active(phrase: &Phrase, time_s: f64) -> Option<usize> {
+    phrase
+        .syllables
+        .iter()
+        .position(|s| time_s >= s.start_s && time_s < s.end_s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -110,6 +125,34 @@ mod tests {
 
     fn song(text: &str) -> Song {
         parse(text.as_bytes()).expect("test song parses").song
+    }
+
+    #[test]
+    fn held_vowels_lose_their_tilde() {
+        assert_eq!(shown("~"), "");
+        assert_eq!(shown("~d "), "d ");
+        assert_eq!(shown("Hel"), "Hel");
+    }
+
+    #[test]
+    fn the_active_syllable_is_the_one_being_sung() {
+        let syllable = |start_s: f64, end_s: f64| Syllable {
+            text: "la".into(),
+            start_s,
+            end_s,
+        };
+        let phrase = Phrase {
+            voices: vec![0],
+            syllables: vec![syllable(1.0, 1.5), syllable(2.0, 2.5)],
+            start_s: 1.0,
+            end_s: 2.5,
+        };
+        assert_eq!(active(&phrase, 0.5), None);
+        assert_eq!(active(&phrase, 1.2), Some(0));
+        // Between syllables nothing is lifted.
+        assert_eq!(active(&phrase, 1.7), None);
+        assert_eq!(active(&phrase, 2.0), Some(1));
+        assert_eq!(active(&phrase, 2.5), None);
     }
 
     // 0.05 s per beat, beat 0 at 1 s.

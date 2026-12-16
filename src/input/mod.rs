@@ -63,7 +63,7 @@ pub struct Press {
 }
 
 impl Press {
-    fn new(action: Action) -> Press {
+    pub fn new(action: Action) -> Press {
         Press {
             action,
             repeat: false,

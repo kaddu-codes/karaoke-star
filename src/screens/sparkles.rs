@@ -4,9 +4,10 @@
 //! random angle and speed, drifts with the notes, falls, and fades as
 //! `1 - age²`.
 //!
-//! Pure: positions in design units, no drawing. Moved by frame time, which
-//! is fine for decoration (rule 1 is about song time).
+//! Positions in design units; `draw_at` draws them. Moved by frame time,
+//! which is fine for decoration (rule 1 is about song time).
 
+use crate::gpu::draw::{DrawList, Shape};
 use crate::store::settings::SparkleLevel;
 use crate::theme::Sparkles as SparkleTheme;
 
@@ -49,6 +50,11 @@ pub struct Spark {
 }
 
 impl Spark {
+    /// How far it has turned, in radians: stars spin as they fly.
+    pub fn angle(&self) -> f32 {
+        (self.color as f32 * 0.7 + self.age * 2.3).rem_euclid(std::f32::consts::TAU)
+    }
+
     /// 1 when new, 0 at the end of its life.
     pub fn opacity(&self) -> f32 {
         let q = (self.age / self.life).clamp(0.0, 1.0);
@@ -246,6 +252,29 @@ impl Sparkles {
     /// 0 to 1.
     fn random(&mut self) -> f32 {
         self.next() as f32 / (1u32 << 24) as f32
+    }
+}
+
+/// Draws the sparks, moved by `origin`: glowing dots, or four-pointed stars
+/// when the theme's `shape` is "star".
+pub fn draw_at(
+    list: &mut DrawList,
+    sparkles: &Sparkles,
+    theme: &SparkleTheme,
+    (ox, oy): (f32, f32),
+) {
+    let stars = theme.shape == "star";
+    for spark in sparkles.iter() {
+        let opacity = spark.opacity();
+        let color = theme.colors[spark.color % theme.colors.len().max(1)].faded(opacity);
+        let (x, y, size) = (spark.x + ox, spark.y + oy, spark.size);
+        if stars {
+            list.sparkle_star((x, y), size, spark.angle(), color);
+            continue;
+        }
+        let shape = Shape::rounded(color, size / 2.0)
+            .with_glow(theme.glow_radius, theme.glow.faded(opacity));
+        list.rect(x - size / 2.0, y - size / 2.0, size, size, &shape);
     }
 }
 

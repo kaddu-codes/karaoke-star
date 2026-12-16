@@ -60,6 +60,8 @@ enum Focus {
     Search,
     KeysButton,
     Chip(usize),
+    /// The settings button at the top right.
+    SettingsButton,
     Key(usize),
 }
 
@@ -562,6 +564,7 @@ impl SongsScreen {
         let order: Vec<Focus> = [Focus::Search, Focus::KeysButton]
             .into_iter()
             .chain((0..FILTERS.len()).map(Focus::Chip))
+            .chain([Focus::SettingsButton])
             .collect();
         let i = order.iter().position(|f| *f == at).unwrap_or(0);
         match action {
@@ -584,6 +587,7 @@ impl SongsScreen {
                     }
                 }
                 Focus::Chip(c) => self.set_filter(FILTERS[c]),
+                Focus::SettingsButton => return SongsNext::Settings,
                 _ => {}
             },
             Action::Back => self.focus = Focus::Grid,
@@ -1152,11 +1156,25 @@ impl SongsScreen {
             |_| ui.text,
         );
 
-        // From the right: the count, then the chips leftwards of it.
+        // From the right: the settings button, the count, then the chips
+        // leftwards of it.
+        let button = s.settings_button;
+        let settings = Rect::new(
+            list.width - s.padding - button,
+            mid - button / 2.0,
+            button,
+            button,
+        );
+        if self.focus == Focus::SettingsButton {
+            widgets::focus_ring(list, theme, settings, s.pill_radius, 1.0);
+        }
+        let fill = Shape::rounded(s.keys_button_fill, s.pill_radius.min(button / 2.0));
+        list.rect(settings.x, settings.y, settings.w, settings.h, &fill);
+        draw_sliders_icon(list, settings, s.icon_size, s.icon_line, ui.text);
         let count = self.changing.count.as_ref();
-        let count_w = count.map_or(0.0, |c| c.width);
+        let count_w = count.map_or(0.0, |c| c.width) + button + s.header_gap;
         if let Some(count) = count {
-            let cx = list.width - s.padding - count.width;
+            let cx = settings.x - s.header_gap - count.width;
             text.draw(list, count, cx, mid - count.height / 2.0, |_| ui.text_soft);
         }
         let chip_ws: Vec<f32> = laid
@@ -1510,6 +1528,33 @@ fn draw_magnifier(list: &mut DrawList, at: (f32, f32), size: f32, line: f32, ink
     list.rect(at.0, at.1, ring, ring, &ring_shape);
     let from = (at.0 + ring * 0.85, at.1 + ring * 0.85);
     list.segment(from, (at.0 + size * 0.95, at.1 + size * 0.95), line, ink);
+}
+
+/// Settings: three sliders, each a line with a knob (the design's icon,
+/// 22 units square).
+fn draw_sliders_icon(list: &mut DrawList, rect: Rect, size: f32, line: f32, ink: Rgba) {
+    let k = size / 22.0;
+    let x0 = rect.x + (rect.w - size) / 2.0;
+    let y0 = rect.y + (rect.h - size) / 2.0;
+    let at = |x: f32, y: f32| (x0 + x * k, y0 + y * k);
+    for (y, knob, left_end, right_start) in [
+        (5.0, 12.0, 9.0, 15.0),
+        (11.0, 7.0, 4.0, 10.0),
+        (17.0, 14.0, 11.0, 17.0),
+    ] {
+        list.segment(at(2.0, y), at(left_end, y), line, ink);
+        list.segment(at(right_start, y), at(20.0, y), line, ink);
+        let r = 2.6 * k;
+        let (cx, cy) = at(knob, y);
+        let ring = Shape::rounded(Rgba::TRANSPARENT, r + line / 2.0).with_outline(line, ink);
+        list.rect(
+            cx - r - line / 2.0,
+            cy - r - line / 2.0,
+            2.0 * r + line,
+            2.0 * r + line,
+            &ring,
+        );
+    }
 }
 
 /// A keyboard: an outline with two rows of keys and a space bar.

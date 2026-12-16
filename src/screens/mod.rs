@@ -8,3 +8,4 @@ pub mod settings;
 pub mod sing;
 pub mod songs;
 pub mod sparkles;
+pub mod start;

@@ -34,7 +34,7 @@ use crate::song::timing::{last_note_end_s, video_time};
 use crate::song::{NoteKind, Song};
 use crate::store::settings::{SparkleLevel, volume};
 use crate::strings;
-use crate::theme::{Rgba, Sparkles as SparkleTheme, Theme};
+use crate::theme::{Rgba, Theme};
 use crate::ui::text_cache::TextCache;
 use background::{Background, BackgroundFiles, Mode};
 use pause::{Choice, MenuOptions, Outcome as MenuOutcome, PauseMenu, Values};
@@ -216,9 +216,55 @@ struct Singer {
     score: Score,
     /// The score shown and its text, laid out again when it changes.
     shown: Option<(u32, TextBlock)>,
+    /// Perfect lines so far, to notice a new one.
+    perfect_lines: u32,
+    /// Won the last song: wears the crown before the name.
+    crowned: bool,
     /// How far behind the song (after the mic delay) the newest pitch
     /// usually is. Starts high and settles.
     lag_s: f64,
+}
+
+/// "Perfect!" over a lane, from this song position on.
+struct Pop {
+    lane: usize,
+    at_s: f64,
+}
+
+/// How long "Perfect!" shows, in song seconds.
+const POP_S: f64 = 1.1;
+
+/// The lane of `voice`.
+fn index_of_lane(lanes: &[Lane], voice: usize) -> usize {
+    lanes.iter().position(|l| l.voice == voice).unwrap_or(0)
+}
+
+/// "Perfect!" after a perfect line: it pops up over the lane, rises a
+/// little and fades, timed by the song (rule 1).
+fn draw_pops(
+    list: &mut DrawList,
+    text: &mut Text,
+    theme: &Theme,
+    (perfect, pops): (&TextBlock, &mut Vec<Pop>),
+    now_s: f64,
+    (lane_h, top): (f32, f32),
+) {
+    pops.retain(|p| (0.0..POP_S).contains(&(now_s - p.at_s)));
+    let sing = &theme.sing;
+    let gold = theme.notes.gold;
+    for pop in pops.iter() {
+        let age = ((now_s - pop.at_s) / POP_S).clamp(0.0, 1.0) as f32;
+        let alpha = 1.0 - age * age;
+        let lane_top = sing.lane_top + top + pop.lane as f32 * (lane_h + sing.lane_gap);
+        let rise = age * sing.perfect_size * 0.4;
+        let y = lane_top + (lane_h - perfect.height) / 2.0 - rise;
+        let x = sing.perfect_x;
+        if let Some(shadow) = sing.shadow.0 {
+            let offset = sing.shadow_offset;
+            text.draw(list, perfect, x, y + offset, |_| shadow.faded(alpha));
+        }
+        text.draw(list, perfect, x, y, |_| gold.faded(alpha));
+    }
 }
 
 /// A short message at the top right.
@@ -276,6 +322,9 @@ pub struct SingScreen {
     title: TextBlock,
     paused: TextBlock,
     countdown: [TextBlock; 3],
+    perfect: TextBlock,
+    /// "Perfect!" showing over lanes.
+    pops: Vec<Pop>,
     /// Who sings: one per voice, then "Together".
     who: Vec<TextBlock>,
     current: Option<ShapedLine>,
@@ -342,6 +391,10 @@ impl SingScreen {
             text.layout("2", big),
             text.layout("3", big),
         ];
+        let perfect = text.layout(
+            strings::tr(strings::PERFECT),
+            TextStyle::new(sing.perfect_size.max(1.0), theme.lyrics.weight),
+        );
 
         // Video falls back by itself when the song has none.
         let background = Background::new(
@@ -385,12 +438,21 @@ impl SingScreen {
             title,
             paused,
             countdown,
+            perfect,
+            pops: Vec::new(),
             who,
             current: None,
             next: None,
             song,
             playback,
             theme,
+        }
+    }
+
+    /// The singers in these slots won the last song and wear the crown.
+    pub fn set_crowned(&mut self, slots: &[usize]) {
+        for singer in &mut self.singers {
+            singer.crowned = slots.contains(&singer.slot);
         }
     }
 
@@ -602,6 +664,7 @@ impl SingScreen {
     /// the old position, so the trails start over.
     fn jumped(&mut self, now_s: f64) {
         self.jumped_at_s = now_s;
+        self.pops.clear();
         for singer in &mut self.singers {
             singer.sung.clear();
         }
@@ -778,7 +841,16 @@ impl SingScreen {
             );
         }
 
-        text.draw(list, &self.title, sing.title_x, sing.title_y + top, |_| {
+        let title_x = if sing.title_right {
+            list.width - sing.title_x - self.title.width
+        } else {
+            sing.title_x
+        };
+        if let Some(shadow) = sing.shadow.0 {
+            let y = sing.title_y + top + sing.shadow_offset * 0.75;
+            text.draw(list, &self.title, title_x, y, |_| shadow);
+        }
+        text.draw(list, &self.title, title_x, sing.title_y + top, |_| {
             sing.title
         });
 
@@ -804,6 +876,10 @@ impl SingScreen {
                 mic_delay_s: self.settings.mic_delay_s,
             };
             draw_lane(list, theme, lane, &geometry, alpha);
+            if sing.lane_rule > 0.0 {
+                let rule = Shape::filled(lane.color).faded(alpha);
+                list.rect(0.0, lane_top, list.width, sing.lane_rule, &rule);
+            }
             if self.settings.syllables {
                 draw_syllables(
                     list,
@@ -848,31 +924,92 @@ impl SingScreen {
             }
             let mut label_x = sing.label_x;
             let label_y = lane_top - sing.label_above;
+            let tagged = sing.tag_height > 0.0;
             for &index in &lane.singers {
                 let Some(singer) = self.singers.get_mut(index) else {
                     continue;
                 };
-                let points = singer.score.outcome(&self.sheets[singer.voice]).total;
+                let outcome = singer.score.outcome(&self.sheets[singer.voice]);
+                let points = outcome.total;
+                // A new perfect line: "Perfect!" over the lane.
+                if outcome.lines_perfect > singer.perfect_lines {
+                    singer.perfect_lines = outcome.lines_perfect;
+                    if sing.perfect_size > 0.0 {
+                        self.pops.push(Pop {
+                            lane: index_of_lane(&self.lanes, lane.voice),
+                            at_s: self.position_s,
+                        });
+                    }
+                }
                 if singer
                     .shown
                     .as_ref()
                     .is_none_or(|(shown, _)| *shown != points)
                 {
-                    let style = TextStyle::new(sing.label_size, sing.score_weight);
+                    let style = TextStyle::new(sing.score_size, sing.score_weight);
                     singer.shown = Some((points, text.layout(&strings::points(points), style)));
                 }
-                let color = theme.players.label[singer.slot.min(3)].faded(alpha);
+                let slot = singer.slot.min(3);
                 let name = &singer.name;
-                text.draw(list, name, label_x, label_y, |_| color);
-                label_x += name.width + sing.label_gap;
-                // Scoring off: names only (SPEC section 8).
-                if !self.settings.scoring {
-                    label_x += sing.label_gap * 2.0;
+                let score = singer.shown.as_ref().map(|(_, s)| s).filter(|_| {
+                    // Scoring off: names only (SPEC section 8).
+                    self.settings.scoring
+                });
+                let crown_w = if singer.crowned {
+                    sing.crown_width + sing.crown_gap
+                } else {
+                    0.0
+                };
+                let r = &theme.results;
+                let crown = |list: &mut DrawList, x: f32, mid: f32| {
+                    let h = sing.crown_width * 56.0 / 80.0;
+                    list.crown(
+                        (x, mid - h / 2.0),
+                        sing.crown_width,
+                        0.0,
+                        (r.crown.faded(alpha), r.crown_band.faded(alpha)),
+                        (0.0, r.crown_glow_color),
+                    );
+                };
+                if tagged {
+                    // A tag in the player's colour, sitting on the lane.
+                    let inner =
+                        crown_w + name.width + score.map_or(0.0, |s| sing.label_gap + s.width);
+                    let w = inner + 2.0 * sing.tag_padding;
+                    let h = sing.tag_height;
+                    let y = lane_top - h;
+                    let fill = theme.players.colors[slot].faded(alpha);
+                    let r = sing.tag_radius.min(h / 2.0);
+                    list.rect(label_x, y, w, h, &Shape::rounded(fill, r));
+                    list.rect(label_x, y + h - r, w, r, &Shape::filled(fill));
+                    let ink = theme.players.on_color.faded(alpha);
+                    let mut x = label_x + sing.tag_padding;
+                    let mid = y + h / 2.0;
+                    if singer.crowned {
+                        crown(list, x, mid);
+                        x += crown_w;
+                    }
+                    text.draw(list, name, x, mid - name.height / 2.0, |_| ink);
+                    x += name.width + sing.label_gap;
+                    if let Some(score) = score {
+                        text.draw(list, score, x, mid - score.height / 2.0, |_| ink);
+                    }
+                    label_x += w + sing.label_gap;
                     continue;
                 }
-                if let Some((_, score)) = &singer.shown {
-                    text.draw(list, score, label_x, label_y, |_| color);
-                    label_x += score.width + sing.label_gap * 3.0;
+                let color = theme.players.label[slot].faded(alpha);
+                if singer.crowned {
+                    crown(list, label_x, label_y + name.height / 2.0);
+                    label_x += crown_w;
+                }
+                text.draw(list, name, label_x, label_y, |_| color);
+                label_x += name.width + sing.label_gap;
+                match score {
+                    Some(score) => {
+                        text.draw(list, score, label_x, label_y, |_| color);
+                        label_x += score.width + sing.label_gap * 3.0;
+                    }
+                    None => label_x += sing.label_gap * 2.0,
                 }
             }
             if lane.singers.is_empty()
@@ -888,7 +1025,16 @@ impl SingScreen {
                 );
             }
         }
-        draw_sparkles(list, &self.sparkles, sparkle_theme);
+        crate::screens::sparkles::draw_at(list, &self.sparkles, sparkle_theme, (0.0, 0.0));
+        let now_s = self.position_s;
+        draw_pops(
+            list,
+            text,
+            theme,
+            (&self.perfect, &mut self.pops),
+            now_s,
+            (lane_h, top),
+        );
         if most_visible > 0.0 {
             let width = theme.notes.now_line_width;
             let area_bottom = sing.lane_bottom + top;
@@ -990,21 +1136,36 @@ impl SingScreen {
             if self.song.is_duet()
                 && let Some(who) = who
             {
-                text.draw(
-                    list,
-                    who,
-                    (list.width - who.width) / 2.0,
-                    sing.who_y + top,
-                    |_| sung_color,
-                );
+                let x = (list.width - who.width) / 2.0;
+                let y = sing.who_y + top;
+                if sing.who_tag_height > 0.0 {
+                    let w = who.width + 2.0 * sing.who_tag_padding;
+                    let h = sing.who_tag_height;
+                    let tag = Shape::rounded(sung_color, theme.ui.key_radius.min(h / 2.0));
+                    list.rect((list.width - w) / 2.0, y, w, h, &tag);
+                    let ink = theme.players.on_color;
+                    text.draw(list, who, x, y + (h - who.height) / 2.0, |_| ink);
+                } else {
+                    text.draw(list, who, x, y, |_| sung_color);
+                }
             }
             let sung = lyrics::sung_count(phrase, t);
+            let active = lyrics::active(phrase, t);
+            let lift = theme.lyrics.active_lift;
+            let lifted = |syllable: usize| {
+                if Some(syllable) == active { lift } else { 0.0 }
+            };
             let block = &shaped.block;
-            text.draw(
+            let x = (list.width - block.width) / 2.0;
+            let y = sing.line_y + top;
+            if let Some(shadow) = sing.shadow.0 {
+                let at = (x, y + sing.shadow_offset);
+                text.draw_lifted(list, block, at, |_| shadow, lifted);
+            }
+            text.draw_lifted(
                 list,
                 block,
-                (list.width - block.width) / 2.0,
-                sing.line_y + top,
+                (x, y),
                 |syllable| {
                     if syllable < sung {
                         sung_color
@@ -1012,17 +1173,18 @@ impl SingScreen {
                         theme.ui.text
                     }
                 },
+                lifted,
             );
         }
         if let Some(shaped) = &self.next {
             let block = &shaped.block;
-            text.draw(
-                list,
-                block,
-                (list.width - block.width) / 2.0,
-                sing.next_y + top,
-                |_| theme.ui.text_soft,
-            );
+            let x = (list.width - block.width) / 2.0;
+            let y = sing.next_y + top;
+            if let Some(shadow) = sing.shadow.0 {
+                let offset = sing.shadow_offset * 0.75;
+                text.draw(list, block, x, y + offset, |_| shadow);
+            }
+            text.draw(list, block, x, y, |_| theme.ui.text_soft);
         }
     }
 
@@ -1177,14 +1339,20 @@ fn draw_singer(
     }
     let pitch = singer.sung.marker_at(tip_s)?;
     let y = lane_y(lane, g, pitch);
+    let shape = MarkerShape::for_slot(slot);
     list.marker(
         (g.now_x, y),
         notes.marker_size,
-        MarkerShape::for_slot(slot),
+        shape,
         notes.marker,
         notes.marker_glow,
         color,
     );
+    // Arcade: the player's colour inside a ring of the marker colour.
+    if notes.marker_ring > 0.0 {
+        let inner = (notes.marker_size - 2.0 * notes.marker_ring).max(0.0);
+        list.marker((g.now_x, y), inner, shape, color, 0.0, color);
+    }
     // A golden note being hit right now: the newest block reaches the tip.
     let hitting_gold = blocks
         .last()
@@ -1210,23 +1378,6 @@ fn finished_golden_note(
         .then(|| (index, g.now_x, lane_y(lane, g, f64::from(note.pitch))))
 }
 
-fn draw_sparkles(list: &mut DrawList, sparkles: &Sparkles, theme: &SparkleTheme) {
-    for spark in sparkles.iter() {
-        let opacity = spark.opacity();
-        let color = theme.colors[spark.color % theme.colors.len()].faded(opacity);
-        let size = spark.size;
-        let shape = Shape::rounded(color, size / 2.0)
-            .with_glow(theme.glow_radius, theme.glow.faded(opacity));
-        list.rect(
-            spark.x - size / 2.0,
-            spark.y - size / 2.0,
-            size,
-            size,
-            &shape,
-        );
-    }
-}
-
 /// A new singer in `slot`, scored against the first voice until the lanes
 /// say otherwise.
 fn new_singer(setup: SingerSetup, name: TextBlock, sheets: &[Sheet]) -> Singer {
@@ -1247,6 +1398,8 @@ fn new_singer(setup: SingerSetup, name: TextBlock, sheets: &[Sheet]) -> Singer {
         voice: 0,
         score: Score::new(&sheets[0], difficulty),
         shown: None,
+        perfect_lines: 0,
+        crowned: false,
         lag_s: START_LAG_S,
     }
 }

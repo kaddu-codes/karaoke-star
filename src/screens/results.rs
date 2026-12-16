@@ -150,6 +150,15 @@ pub struct ResultsScreen {
 }
 
 impl ResultsScreen {
+    /// The slots of everyone who won the crown.
+    pub fn winner_slots(&self) -> Vec<usize> {
+        self.cards
+            .iter()
+            .filter(|c| c.won)
+            .map(|c| c.result.slot)
+            .collect()
+    }
+
     pub fn new(
         theme: Theme,
         results: Results,

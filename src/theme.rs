@@ -108,6 +108,82 @@ pub struct Theme {
     pub songs: Songs,
     pub lineup: Lineup,
     pub pause: Pause,
+    pub start: Start,
+}
+
+/// The start screen, design `01`. Sizes in design units.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Start {
+    /// The picture behind everything, drawn in order. Shapes that touch an
+    /// edge of the 1280x720 design reach the edge of the screen.
+    pub scene: Vec<SceneShape>,
+    /// Over the scene, under the title.
+    pub veil: Rgba,
+    pub logo_size: f32,
+    /// Between the logo and the title.
+    pub logo_gap: f32,
+    pub title_y: f32,
+    pub title_size: f32,
+    pub title_weight: u16,
+    pub title: Rgba,
+    /// Hard shadows under the title, drawn first to last: how far down,
+    /// and their colours.
+    pub title_shadow_offsets: Vec<f32>,
+    pub title_shadows: Vec<Rgba>,
+    pub press_y: f32,
+    pub press_size: f32,
+    pub press_weight: u16,
+    pub press: Rgba,
+    /// A box behind "Press Start"; none if empty.
+    pub press_fill: OptionalRgba,
+    pub press_padding_x: f32,
+    pub press_padding_y: f32,
+    pub press_radius: f32,
+    /// The melody: its band's top, its speed and its step per pitch.
+    pub melody_top: f32,
+    pub melody_speed: f32,
+    pub melody_step: f32,
+    pub melody_bar: f32,
+    pub melody_radius: f32,
+    pub melody_outline: f32,
+    pub melody_track: Rgba,
+    /// The marker that sings it: circles from the outside in, each
+    /// `marker_sizes` across in `marker_colors`.
+    pub marker_sizes: Vec<f32>,
+    pub marker_colors: Vec<Rgba>,
+    pub marker_glow: f32,
+    pub marker_glow_color: Rgba,
+    pub quit_y: f32,
+    pub quit_size: f32,
+    pub quit_weight: u16,
+    pub quit: Rgba,
+}
+
+/// One shape of a start screen scene, in design units.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum SceneShape {
+    /// `at`: left, top, width, height.
+    Rect { at: [f32; 4], color: Rgba },
+    /// `at`: centre x, centre y, radius.
+    Circle { at: [f32; 3], color: Rgba },
+    /// A filled shape with straight sides that bulge outwards: rays, a
+    /// lamp post.
+    Polygon { points: Vec<[f32; 2]>, color: Rgba },
+    /// Mountains: the area from a line through `points`, left to right,
+    /// down to `bottom`.
+    Ridge {
+        points: Vec<[f32; 2]>,
+        bottom: f32,
+        color: Rgba,
+    },
+    /// Lines with round ends, each from `[x0, y0]` to `[x1, y1]`.
+    Lines {
+        lines: Vec<[f32; 4]>,
+        width: f32,
+        color: Rgba,
+    },
 }
 
 /// The pause menu over the singing screen, design `06`, and its "are you
@@ -171,6 +247,12 @@ pub struct Pause {
 pub struct Lineup {
     /// Left and right margin.
     pub padding: f32,
+    /// The crown of the last winner on their picture, from its top left;
+    /// its colours are the results'.
+    pub crown_width: f32,
+    pub crown_x: f32,
+    pub crown_y: f32,
+    pub crown_turn: f32,
     pub title_top: f32,
     pub title_size: f32,
     pub title_weight: u16,
@@ -310,6 +392,9 @@ pub struct Notes {
     pub marker_size: f32,
     /// The marker's own colour; its glow is the player's.
     pub marker: Rgba,
+    /// A ring of `marker` this wide around a marker in the player's
+    /// colour; 0 for a plain marker.
+    pub marker_ring: f32,
     pub marker_glow: f32,
     /// Sung blocks off the note are the player colour at this opacity.
     pub off_note_opacity: f32,
@@ -484,6 +569,30 @@ pub struct Sing {
     pub cover_blur: f32,
     pub notice_size: f32,
     pub notice: Rgba,
+    /// The song's title at the top right instead of the left.
+    pub title_right: bool,
+    /// A hard shadow under the title and lyrics, this far down; none if
+    /// empty.
+    pub shadow: OptionalRgba,
+    pub shadow_offset: f32,
+    /// A line in the lane's colour along each lane's top; 0 for none.
+    pub lane_rule: f32,
+    /// Names and scores on a tag in the player's colour sitting on the
+    /// lane, this tall; 0 for plain text in `players.label`.
+    pub tag_height: f32,
+    pub tag_padding: f32,
+    pub tag_radius: f32,
+    pub score_size: f32,
+    /// Who sings, on a tag in the part's colour; 0 for plain text.
+    pub who_tag_height: f32,
+    pub who_tag_padding: f32,
+    /// "Perfect!" after a perfect line, this big, at `perfect_x`; 0 for
+    /// none.
+    pub perfect_size: f32,
+    pub perfect_x: f32,
+    /// The last winner's crown before their name.
+    pub crown_width: f32,
+    pub crown_gap: f32,
 }
 
 /// Shared widgets (`ui/`): buttons, segmented controls, sliders, switches,
@@ -576,6 +685,8 @@ pub struct Widgets {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Songs {
+    /// The settings button at the top right: its side.
+    pub settings_button: f32,
     /// Left and right edge.
     pub padding: f32,
     pub header_top: f32,
@@ -743,6 +854,13 @@ impl Theme {
         sing.next_line_height *= k;
         sing.label_size *= k;
         sing.label_above *= k;
+        sing.score_size *= k;
+        sing.tag_height *= k;
+        sing.tag_padding *= k;
+        sing.who_tag_height *= k;
+        sing.perfect_size *= k;
+        sing.crown_width *= k;
+        self.notes.marker_ring *= k;
         self.notes.bar_height *= k;
         self.notes.bar_radius *= k;
         self.notes.marker_size *= k;

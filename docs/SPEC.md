@@ -69,6 +69,8 @@ src/
   results_demo.rs    the `results-demo` command: the results screen with made-up scores
   widgets_demo.rs    the `widgets` command: a test screen for controllers and the shared widgets
   app.rs             SDL, window and GPU start-up, shared by the game and `play`
+  crown.rs           who wears the travelling crown                  (pure)
+  devshot.rs         for development: KS_SHOT=file.ppm KS_KEYS=Confirm,wait:2,Down presses those actions 250 ms apart, then saves the window as a picture and quits
   song/              UltraStar parser, beat timing, voices            (pure)
   scoring/           hits, points, stars, highlights                  (pure)
   search/            normalising, romanising, matching, sorting       (pure)
@@ -247,7 +249,9 @@ Flow: **start → songs → players → singing → results → songs**. Setting
 
 ### Start (`01`)
 
-Title, pulsing "Press Start", "Hold B to quit". A melody of bars in the player colours scrolls behind, sung by a marker, with sparkles on golden notes. Any confirm or start button continues. The library loads meanwhile. After 5 idle minutes in the song list, return here.
+The logo mark (`assets/logo/`, made from `design/icon/`) and the title, pulsing "Press Start", "Hold B to quit". A melody of bars in the player colours scrolls behind, sung by a marker, with sparkles on golden notes. Confirm or Start continues. Holding Back for a second quits; a line under the hint fills while it is held, and a short press does nothing. The library loads meanwhile. After 5 idle minutes in the song list, return here. The `sing` command skips this screen.
+
+The scene behind (Clean: hills, moon and a lamp post; Arcade: rays, sun and skyline) is theme data: `[start]` lists rectangles, circles, polygons, ridges and lines in design units, stretched to fill wider or taller windows. The same icon is the window icon.
 
 ### Songs (`02`, `03`)
 
@@ -258,7 +262,7 @@ Title, pulsing "Press Start", "Hold B to quit". A melody of bars in the player c
 - The bottom bar shows the selected song, its best score with name and level, Surprise me and Sing.
 - After 0.6 s on a song, its preview fades in.
 - Only visible covers are in GPU memory (64 slots of 256 px). Thumbnails are cached on disk at 256 px. A song without a cover gets a coloured tile with its first letter, the colour picked by the song.
-- A plays the song, Y picks a random one (clearing the search), X opens the keyboard, Menu (F10) opens the settings. B clears the search first; with no search it leaves (until the start screen exists in milestone 11, it quits).
+- A plays the song, Y picks a random one (clearing the search), X opens the keyboard, Menu (F10) opens the settings. B clears the search first; with no search it goes back to the start screen. A settings button sits at the top right of the header, after the song count; moving right past the last filter reaches it.
 - Up from the top row goes to the header: search field, keyboard button, filter chips.
 
 **On-screen keyboard:** A to Z, 0 to 9, Space, Delete, on the left with live results on the right. Keys that lead to no result are dimmed and skipped. On the keyboard A types, B deletes (and closes it when the search is empty), X adds a space, Y closes it. A real keyboard can type at any time; `/` opens the search, Backspace deletes.
@@ -286,7 +290,8 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 - Lyrics stand still at the bottom: current line, next line below. Syllables light up when sung. A tag shows who sings: a name or "Together".
 - Duet lyrics share that one area, in time order. A line both parts sing with the same words at the same time is one line, "Together". When the parts sing different words at the same time, the later one shows as the next line while it is sung.
 - In breaks over 6 s the note area fades out. It returns 3 s before the next note.
-- Arcade lifts the active syllable and shows "Perfect!" after a perfect line.
+- Lyrics are shown without UltraStar's `~` (a held vowel).
+- Arcade puts the song title at the top right, gives the lyrics a drop shadow, lifts the active syllable, puts names and scores in tags of the player colour, rings the marker, shows "Perfect!" after a perfect line, and draws its sparkles as stars. All of it is theme data (`[sing]`), not a theme check.
 
 **Lanes:** never more than two.
 
@@ -320,7 +325,7 @@ Any controller can pause, with Pause or Back. Resume, Restart song, Change playe
 
 Cards show the singer's name and picture, and "New personal best" when it is one (the first time on a song isn't). The line under the title says when someone set a new record for the song. The `sing` command has no profiles: its cards show "Player 1" and the marker shape, and "Change players" is left out. A player alone gets "Well sung!", or "No singing was heard" at 0 points; alone, the crown comes with a personal best. `karaoke-star results-demo [1-4]` shows the screen with made-up scores, for trying it without singing.
 
-Confirm during the count skips to the crown. "Show note list" folds a panel down from all cards with notes, golden notes and perfect lines, each with hits and points. A guest's card says "Guest, not saved". Guests with points are offered "Save to a profile": the name dialog makes a new profile with that score, and it takes the guest's place for "Sing again". The winner wears the crown in Players and Singing until someone else wins or the app closes. With scoring off, "Thanks for singing!" and the names, without scores, stars or crown.
+Confirm during the count skips to the crown. "Show note list" folds a panel down from all cards with notes, golden notes and perfect lines, each with hits and points. A guest's card says "Guest, not saved". Guests with points are offered "Save to a profile": the name dialog makes a new profile with that score, and it takes the guest's place for "Sing again". The winner wears the crown in Players (on the picture) and Singing (before the name) until someone else wins or the app closes. A profile wears it in any slot. A guest has no identity, so it wears the crown only in the slot it won in, while that slot stays a guest; saving the guest to a profile carries the crown over. A song nobody wins leaves the crown where it is. The `sing` command doesn't carry it. With scoring off, "Thanks for singing!" and the names, without scores, stars or crown.
 
 ### Settings (`08`)
 

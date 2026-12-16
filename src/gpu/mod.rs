@@ -52,6 +52,13 @@ pub struct Gpu {
     device: Device,
 }
 
+/// What a frame's copies read from, kept until the frame is submitted.
+struct Staged {
+    _glyphs: Option<(TransferBuffer, Vec<u32>)>,
+    _covers: Option<TransferBuffer>,
+    _backdrop: Option<backdrop::Pending>,
+}
+
 struct InstanceBuffers {
     gpu: Buffer,
     transfer: TransferBuffer,
@@ -150,21 +157,202 @@ impl Gpu {
     /// Uploads new glyphs and the list, draws it and shows the result.
     /// Waits for the display when it is ahead, which paces the frames.
     pub fn render(&mut self, window: &Window, list: &DrawList, uploads: Vec<Upload>) -> Result<()> {
-        let count = list.instances.len();
-        if count > 0 {
-            self.ensure_capacity(count)?;
-        }
-        let glyph_transfer = self.glyph_transfer(&uploads)?;
-        let cover_transfer = self.cover_transfer(&list.cover_uploads)?;
-        let backdrop_upload = self
-            .backdrops
-            .prepare(&self.device, list.backdrop.as_ref())?;
-
         let command_buffer = self
             .device
             .acquire_command_buffer()
             .context("could not get a GPU command buffer")?;
+        // The transfer buffers must live until the work is submitted.
+        let _staged = self.copy_in(&command_buffer, list, &uploads)?;
+        match command_buffer.wait_and_acquire_swapchain_texture(window) {
+            Ok(Some(swapchain)) => self.draw_into(&command_buffer, &swapchain, list)?,
+            // No swapchain image, for example while the window is minimised.
+            // The copies above still have to happen, so submit anyway.
+            Ok(None) => {}
+            Err(err) => warn!("no swapchain image this frame: {err}"),
+        }
+        command_buffer
+            .submit()
+            .context("could not submit GPU work")?;
+        Ok(())
+    }
 
+    /// Draws `list` like `render`, but into a texture of the window's size
+    /// and format instead of the window, and hands back its pixels: RGB, 8
+    /// bits each, row by row. For screenshots while developing
+    /// (`KS_SHOT`); slow, as it waits for the GPU.
+    pub fn capture(
+        &mut self,
+        window: &Window,
+        list: &DrawList,
+        uploads: Vec<Upload>,
+    ) -> Result<(u32, u32, Vec<u8>)> {
+        let (width, height) = window.size_in_pixels();
+        let format = self.device.get_swapchain_texture_format(window);
+        let target = self
+            .device
+            .create_texture(
+                TextureCreateInfo::new()
+                    .with_type(TextureType::_2D)
+                    .with_format(format)
+                    .with_usage(TextureUsage::COLOR_TARGET)
+                    .with_width(width)
+                    .with_height(height)
+                    .with_layer_count_or_depth(1)
+                    .with_num_levels(1),
+            )
+            .context("could not create the screenshot texture")?;
+        let bytes = width * height * 4;
+        let download = self
+            .device
+            .create_transfer_buffer()
+            .with_usage(TransferBufferUsage::DOWNLOAD)
+            .with_size(bytes)
+            .build()
+            .context("could not create the screenshot buffer")?;
+        let command_buffer = self
+            .device
+            .acquire_command_buffer()
+            .context("could not get a GPU command buffer")?;
+        let _staged = self.copy_in(&command_buffer, list, &uploads)?;
+        self.draw_into(&command_buffer, &target, list)?;
+        let copy = self
+            .device
+            .begin_copy_pass(&command_buffer)
+            .context("could not start a GPU copy")?;
+        let region = sdl3::sys::gpu::SDL_GPUTextureRegion {
+            texture: target.raw(),
+            w: width,
+            h: height,
+            d: 1,
+            ..Default::default()
+        };
+        let destination = sdl3::sys::gpu::SDL_GPUTextureTransferInfo {
+            transfer_buffer: download.raw(),
+            offset: 0,
+            pixels_per_row: width,
+            rows_per_layer: height,
+        };
+        // SAFETY: the copy pass, texture and transfer buffer are valid for
+        // the call, the region lies inside the texture and the buffer holds
+        // its 4 bytes per pixel.
+        unsafe {
+            sdl3::sys::gpu::SDL_DownloadFromGPUTexture(copy.raw(), &region, &destination);
+        }
+        self.device.end_copy_pass(copy);
+        let fence = command_buffer
+            .submit_and_acquire_fence(&self.device)
+            .context("could not submit GPU work")?;
+        self.device
+            .wait_fences(true, &[fence])
+            .context("the GPU did not finish")?;
+        // SAFETY: the GPU has finished (the fence), so the buffer can be
+        // mapped; SDL returns null or a pointer to `bytes` bytes, read
+        // before unmapping.
+        let raw = unsafe {
+            let ptr =
+                sdl3::sys::gpu::SDL_MapGPUTransferBuffer(self.device.raw(), download.raw(), false)
+                    .cast::<u8>();
+            if ptr.is_null() {
+                return Err(anyhow!("could not read the screenshot"));
+            }
+            let copy = std::slice::from_raw_parts(ptr, bytes as usize).to_vec();
+            sdl3::sys::gpu::SDL_UnmapGPUTransferBuffer(self.device.raw(), download.raw());
+            copy
+        };
+        let bgra = matches!(
+            format,
+            TextureFormat::B8g8r8a8Unorm | TextureFormat::B8g8r8a8UnormSrgb
+        );
+        let rgb = raw
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|p| {
+                if bgra {
+                    [p[2], p[1], p[0]]
+                } else {
+                    [p[0], p[1], p[2]]
+                }
+            })
+            .collect();
+        Ok((width, height, rgb))
+    }
+
+    /// One render pass of `list` into `target`.
+    fn draw_into(
+        &self,
+        command_buffer: &sdl3::gpu::CommandBuffer,
+        target: &Texture<'_>,
+        list: &DrawList,
+    ) -> Result<()> {
+        let count = list.instances.len();
+        let screen = [target.width() as f32, target.height() as f32, 0.0, 0.0];
+        let targets = [ColorTargetInfo::default()
+            .with_texture(target)
+            .with_load_op(LoadOp::CLEAR)
+            .with_store_op(StoreOp::STORE)
+            .with_clear_color(to_sdl_color(list.clear))];
+        let pass = self
+            .device
+            .begin_render_pass(command_buffer, &targets, None)
+            .context("could not start a render pass")?;
+        if let Some(backdrop) = &list.backdrop
+            && self.backdrops.has(backdrop)
+        {
+            self.backdrops.draw(
+                &pass,
+                command_buffer,
+                &self.sampler,
+                backdrop,
+                (screen[0], screen[1]),
+            );
+        }
+        if let Some(buffers) = &self.instances
+            && count > 0
+        {
+            pass.bind_graphics_pipeline(&self.pipeline);
+            pass.bind_vertex_buffers(
+                0,
+                &[BufferBinding::new()
+                    .with_buffer(&buffers.gpu)
+                    .with_offset(0)],
+            );
+            pass.bind_fragment_samplers(
+                0,
+                &[
+                    TextureSamplerBinding::new()
+                        .with_texture(&self.atlas)
+                        .with_sampler(&self.sampler),
+                    TextureSamplerBinding::new()
+                        .with_texture(&self.covers)
+                        .with_sampler(&self.sampler),
+                ],
+            );
+            command_buffer.push_vertex_uniform_data(0, &screen);
+            pass.draw_primitives(6, count, 0, 0);
+        }
+        self.device.end_render_pass(pass);
+        Ok(())
+    }
+
+    /// Records the copies of a frame: the instances, glyph pixels into the
+    /// atlas, covers and the background. Returns the transfer buffers,
+    /// which must be kept until the command buffer is submitted.
+    fn copy_in(
+        &mut self,
+        command_buffer: &sdl3::gpu::CommandBuffer,
+        list: &DrawList,
+        uploads: &[Upload],
+    ) -> Result<Staged> {
+        let count = list.instances.len();
+        if count > 0 {
+            self.ensure_capacity(count)?;
+        }
+        let glyph_transfer = self.glyph_transfer(uploads)?;
+        let cover_transfer = self.cover_transfer(&list.cover_uploads)?;
+        let backdrop_upload = self
+            .backdrops
+            .prepare(&self.device, list.backdrop.as_ref())?;
         // Copy first: the instances, glyph pixels into the atlas, and the
         // background.
         if count > 0
@@ -174,7 +362,7 @@ impl Gpu {
         {
             let copy = self
                 .device
-                .begin_copy_pass(&command_buffer)
+                .begin_copy_pass(command_buffer)
                 .context("could not start a GPU copy")?;
             if let Some(buffers) = &self.instances
                 && count > 0
@@ -239,69 +427,11 @@ impl Gpu {
             self.device.end_copy_pass(copy);
         }
 
-        match command_buffer.wait_and_acquire_swapchain_texture(window) {
-            Ok(Some(swapchain)) => {
-                let screen = [
-                    swapchain.width() as f32,
-                    swapchain.height() as f32,
-                    0.0,
-                    0.0,
-                ];
-                let targets = [ColorTargetInfo::default()
-                    .with_texture(&swapchain)
-                    .with_load_op(LoadOp::CLEAR)
-                    .with_store_op(StoreOp::STORE)
-                    .with_clear_color(to_sdl_color(list.clear))];
-                let pass = self
-                    .device
-                    .begin_render_pass(&command_buffer, &targets, None)
-                    .context("could not start a render pass")?;
-                if let Some(backdrop) = &list.backdrop
-                    && self.backdrops.has(backdrop)
-                {
-                    self.backdrops.draw(
-                        &pass,
-                        &command_buffer,
-                        &self.sampler,
-                        backdrop,
-                        (screen[0], screen[1]),
-                    );
-                }
-                if let Some(buffers) = &self.instances
-                    && count > 0
-                {
-                    pass.bind_graphics_pipeline(&self.pipeline);
-                    pass.bind_vertex_buffers(
-                        0,
-                        &[BufferBinding::new()
-                            .with_buffer(&buffers.gpu)
-                            .with_offset(0)],
-                    );
-                    pass.bind_fragment_samplers(
-                        0,
-                        &[
-                            TextureSamplerBinding::new()
-                                .with_texture(&self.atlas)
-                                .with_sampler(&self.sampler),
-                            TextureSamplerBinding::new()
-                                .with_texture(&self.covers)
-                                .with_sampler(&self.sampler),
-                        ],
-                    );
-                    command_buffer.push_vertex_uniform_data(0, &screen);
-                    pass.draw_primitives(6, count, 0, 0);
-                }
-                self.device.end_render_pass(pass);
-            }
-            // No swapchain image, for example while the window is minimised.
-            // The copies above still have to happen, so submit anyway.
-            Ok(None) => {}
-            Err(err) => warn!("no swapchain image this frame: {err}"),
-        }
-        command_buffer
-            .submit()
-            .context("could not submit GPU work")?;
-        Ok(())
+        Ok(Staged {
+            _glyphs: glyph_transfer,
+            _covers: cover_transfer,
+            _backdrop: backdrop_upload,
+        })
     }
 
     fn ensure_capacity(&mut self, count: usize) -> Result<()> {

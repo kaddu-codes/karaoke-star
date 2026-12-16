@@ -36,8 +36,10 @@ void main() {
     bool glyph = a_params.w > 0.5 && a_params.w < 1.5;
     bool cover = a_params.w > 7.5 && a_params.w < 8.5;
     bool textured = glyph || cover;
-    // Shapes grow by their glow and one pixel of antialiasing.
-    float pad = textured ? 0.0 : a_params.z + 1.0;
+    // Shapes grow by their glow and one pixel of antialiasing. The glow
+    // fades as a Gaussian with sigma = radius / 2: at 1.5 radii (3 sigma)
+    // it is gone, so it isn't cut off square.
+    float pad = textured ? 0.0 : a_params.z * 1.5 + 1.0;
     vec2 pos = a_rect.xy - pad + corner * (a_rect.zw + 2.0 * pad);
 
     v_half = a_rect.zw * 0.5;

@@ -42,12 +42,13 @@ pub fn open(subtitle: Option<&str>) -> Result<App> {
         Some(subtitle) => format!("{APP_NAME} – {subtitle}"),
         None => APP_NAME.to_owned(),
     };
-    let window = video
+    let mut window = video
         .window(&title, DESIGN_WIDTH, DESIGN_HEIGHT)
         .resizable()
         .high_pixel_density()
         .build()
         .context("could not open the window")?;
+    set_icon(&mut window);
 
     let gpu = gpu::Gpu::new(&video, &window)?;
     info!("GPU driver: {}", gpu.driver_name());
@@ -84,4 +85,26 @@ pub fn init_logging() {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
+}
+
+/// The app's icon on the window, where the desktop shows one. A failure
+/// only costs the icon.
+fn set_icon(window: &mut sdl3::video::Window) {
+    use crate::library::thumbs::{ICON, THUMB_SIZE};
+    let mut pixels = ICON.to_vec();
+    let side = THUMB_SIZE;
+    match sdl3::surface::Surface::from_data(
+        &mut pixels,
+        side,
+        side,
+        side * 4,
+        sdl3::pixels::PixelFormat::RGBA32,
+    ) {
+        Ok(surface) => {
+            if !window.set_icon(&surface) {
+                tracing::debug!("the desktop took no window icon");
+            }
+        }
+        Err(error) => tracing::debug!("no window icon: {error}"),
+    }
 }

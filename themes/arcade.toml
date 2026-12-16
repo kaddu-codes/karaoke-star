@@ -43,6 +43,7 @@ now_line_width = 6
 marker_size = 32
 marker = "#ffffff"
 marker_glow = 0
+marker_ring = 5
 off_note_opacity = 0.5
 
 [lyrics]
@@ -75,45 +76,59 @@ syllable_weight = 400
 syllable_gap = 3
 syllable = "#ffffffcc"
 
-# The singing screen. Copied from Clean until milestone 11 styles Arcade.
+# The singing screen, design 05-singing-arcade.
 [sing]
 background = "#2a0f66"
-title = "#dccffa"
-title_x = 40
-title_y = 26
-title_size = 17
+title = "#ffffff"
+title_x = 24
+title_y = 24
+title_size = 24
 title_weight = 400
 label_x = 40
-label_above = 34
-label_size = 17
+label_above = 38
+label_size = 20
 label_weight = 400
 score_weight = 700
 label_gap = 12
-lane_top = 108
-lane_bottom = 486
-lane_gap = 42
+lane_top = 86
+lane_bottom = 494
+lane_gap = 44
 semitone = 12
 min_semitone = 5
 pitch_line_every = 2
 note_gap = 5
 hatch_spacing = 8
-who_y = 520
-who_size = 17
+who_y = 512
+who_size = 20
 who_weight = 400
-line_y = 548
-line_height = 64
-next_y = 628
+line_y = 556
+line_height = 68
+next_y = 636
 next_line_height = 38
 next_weight = 400
 lyrics_margin = 40
 countdown_size = 96
-progress_height = 4
-progress_track = "#ffffff33"
+progress_height = 10
+progress_track = "#43189c"
 progress_fill = "#ffd42e"
 dim = "#1a0738"
 cover_blur = 46
 notice_size = 15
 notice = "#dccffa"
+title_right = true
+shadow = "#1a0738"
+shadow_offset = 4
+lane_rule = 4
+tag_height = 38
+tag_padding = 16
+tag_radius = 10
+score_size = 24
+who_tag_height = 28
+who_tag_padding = 16
+perfect_size = 54
+perfect_x = 400
+crown_width = 24          # before the last winner's name
+crown_gap = 8
 
 [results]
 title_y = 20
@@ -257,6 +272,7 @@ hint_weight = 400
 key_weight = 400
 
 [songs]
+settings_button = 46      # at the top right
 padding = 28
 header_top = 20
 header_height = 46
@@ -366,6 +382,10 @@ icon_line = 2
 caret_width = 2
 
 [lineup]
+crown_width = 60          # the last winner's crown on their picture
+crown_x = 24
+crown_y = -30
+crown_turn = -9
 padding = 28
 title_top = 20
 title_size = 38
@@ -486,3 +506,63 @@ ask_buttons_gap = 12
 ask_button_height = 54
 ask_button_size = 18
 ask_button_weight = 400
+
+# The start screen, design 01-start-arcade.
+[start]
+scene = [
+  { kind = "rect", at = [0, 0, 1280, 720], color = "#43189c" },
+  { kind = "polygon", points = [[640, 430], [1740, 430], [1726, 258]], color = "#5a27c4" },
+  { kind = "polygon", points = [[640, 430], [1686, 90], [1620, -69]], color = "#5a27c4" },
+  { kind = "polygon", points = [[640, 430], [1530, -217], [1418, -348]], color = "#5a27c4" },
+  { kind = "polygon", points = [[640, 430], [1287, -460], [1139, -550]], color = "#5a27c4" },
+  { kind = "polygon", points = [[640, 430], [980, -616], [812, -656]], color = "#5a27c4" },
+  { kind = "polygon", points = [[640, 430], [640, -670], [468, -656]], color = "#5a27c4" },
+  { kind = "polygon", points = [[640, 430], [300, -616], [141, -550]], color = "#5a27c4" },
+  { kind = "polygon", points = [[640, 430], [-7, -460], [-138, -348]], color = "#5a27c4" },
+  { kind = "polygon", points = [[640, 430], [-250, -217], [-340, -69]], color = "#5a27c4" },
+  { kind = "polygon", points = [[640, 430], [-406, 90], [-446, 258]], color = "#5a27c4" },
+  { kind = "circle", at = [640, 430, 170], color = "#ff7a2f" },
+  { kind = "rect", at = [0, 420, 90, 300], color = "#250a5c" },
+  { kind = "rect", at = [90, 370, 70, 350], color = "#250a5c" },
+  { kind = "rect", at = [160, 450, 110, 270], color = "#250a5c" },
+  { kind = "rect", at = [270, 400, 60, 320], color = "#250a5c" },
+  { kind = "rect", at = [330, 460, 120, 260], color = "#250a5c" },
+  { kind = "rect", at = [830, 450, 100, 270], color = "#250a5c" },
+  { kind = "rect", at = [930, 390, 80, 330], color = "#250a5c" },
+  { kind = "rect", at = [1010, 440, 90, 280], color = "#250a5c" },
+  { kind = "rect", at = [1100, 360, 70, 360], color = "#250a5c" },
+  { kind = "rect", at = [1170, 430, 110, 290], color = "#250a5c" },
+  { kind = "rect", at = [0, 560, 1280, 160], color = "#1a0738" },
+]
+veil = "#1004261f"
+logo_size = 170
+logo_gap = 18
+title_y = 108
+title_size = 154
+title_weight = 400
+title = "#ffffff"
+title_shadow_offsets = [10, 5]
+title_shadows = ["#1a0738", "#ff5252"]
+press_y = 324
+press_size = 40
+press_weight = 400
+press = "#1a0738"
+press_fill = "#ffd42e"
+press_padding_x = 34
+press_padding_y = 10
+press_radius = 14
+melody_top = 461
+melody_speed = 120
+melody_step = 13
+melody_bar = 22
+melody_radius = 8
+melody_outline = 3
+melody_track = "#2c0d6b"
+marker_sizes = [42, 34, 22]
+marker_colors = ["#ffffff", "#1a0738", "#ffffff"]
+marker_glow = 0
+marker_glow_color = "#00000000"
+quit_y = 678
+quit_size = 15
+quit_weight = 400
+quit = "#ffffff"
