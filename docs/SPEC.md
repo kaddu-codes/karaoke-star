@@ -397,7 +397,7 @@ Screens receive actions. Symbols follow the controller used last, or show keyboa
 
 ## 12. Budgets
 
-Measure in a release build with 250 songs.
+Measure in a release build with 250 songs. Memory is the proportional set size (`Pss` in `/proc/<pid>/smaps_rollup`): shared libraries such as the GPU driver count only in part, since every program that loads them shares them.
 
 | What | Limit |
 |---|---|
