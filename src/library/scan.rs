@@ -65,7 +65,8 @@ pub fn scan(folders: &[PathBuf], cached: &[LibrarySong]) -> Scanned {
     Scanned { songs }
 }
 
-fn stamp(path: &Path) -> Option<(u64, i64)> {
+/// A file's size and change time (ms), to tell when it changed.
+pub fn stamp(path: &Path) -> Option<(u64, i64)> {
     let meta = std::fs::metadata(path).ok()?;
     let mtime = meta
         .modified()

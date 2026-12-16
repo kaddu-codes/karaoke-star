@@ -10,7 +10,9 @@
 pub mod focus;
 pub mod hints;
 pub mod key_caps;
+pub mod motion;
 pub mod name_dialog;
+pub mod neon;
 pub mod text_cache;
 pub mod widgets;
 

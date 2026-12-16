@@ -88,6 +88,7 @@ pub enum ThemeName {
     #[default]
     Clean,
     Arcade,
+    Jukebox,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -129,8 +130,12 @@ pub struct Sound {
     /// Percent.
     pub music: u8,
     pub original_singer: u8,
+    /// Every song played about as loud as the others (`audio::loudness`).
+    pub same_loudness: bool,
     pub preview: bool,
     pub preview_volume: u8,
+    /// Clicks, the record scratch, applause: percent, 0 is off.
+    pub effects: u8,
 }
 
 impl Default for Sound {
@@ -139,8 +144,10 @@ impl Default for Sound {
             output: None,
             music: 100,
             original_singer: 100,
+            same_loudness: true,
             preview: true,
             preview_volume: 60,
+            effects: 70,
         }
     }
 }

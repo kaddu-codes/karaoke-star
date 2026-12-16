@@ -43,9 +43,7 @@ impl HintBar {
         let w = &theme.widgets;
         let top = HintBar::top(theme, list);
         list.rect(0.0, top, list.width, w.bar_height, &Shape::filled(ui.bar));
-        if let Some(line) = ui.bar_top_line.0 {
-            list.rect(0.0, top, list.width, w.bar_line, &Shape::filled(line));
-        }
+        crate::ui::neon::bar_line(list, theme, (0.0, top, list.width, w.bar_line));
         self.draw_row(
             list,
             text,

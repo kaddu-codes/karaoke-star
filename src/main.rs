@@ -17,7 +17,7 @@ Usage:
                                         One difficulty for all, or one per player
   karaoke-star play <song.txt>          play a song's audio and log the clock (for testing)
   karaoke-star mics                     list the microphones and show what each one hears
-  karaoke-star results-demo [1-4]       the results screen with made-up scores
+  karaoke-star results-demo [1-4] [theme]  the results screen with made-up scores
   karaoke-star widgets                  a test screen for controllers and widgets
   karaoke-star make-test-song <folder>  write the generated test song and duet into a folder";
 
@@ -46,6 +46,10 @@ fn main() -> Result<ExitCode> {
             play::run(Path::new(song)).map(|()| ExitCode::SUCCESS)
         }
         ["results-demo", rest @ ..] => {
+            let (rest, theme) = match rest {
+                [n, theme] => (std::slice::from_ref(n), *theme),
+                _ => (rest, "clean"),
+            };
             let players = match rest {
                 [] => 2,
                 [n] => match n.parse::<usize>() {
@@ -61,7 +65,7 @@ fn main() -> Result<ExitCode> {
                 }
             };
             app::init_logging();
-            results_demo::run(players).map(|()| ExitCode::SUCCESS)
+            results_demo::run(players, theme).map(|()| ExitCode::SUCCESS)
         }
         ["add-folder", folder] => add_folder(folder).map(|()| ExitCode::SUCCESS),
         ["widgets"] => {

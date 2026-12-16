@@ -32,9 +32,11 @@ use crate::screens::sparkles::Sparkles;
 use crate::song::lyrics::{self, Phrase};
 use crate::song::timing::{last_note_end_s, video_time};
 use crate::song::{NoteKind, Song};
+use crate::sound::{self, Cue};
 use crate::store::settings::{SparkleLevel, volume};
 use crate::strings;
 use crate::theme::{Rgba, Theme};
+use crate::ui::neon;
 use crate::ui::text_cache::TextCache;
 use background::{Background, BackgroundFiles, Mode};
 use pause::{Choice, MenuOptions, Outcome as MenuOutcome, PauseMenu, Values};
@@ -300,6 +302,8 @@ pub struct SingScreen {
     values_when_paused: Values,
     /// Golden notes already given their burst, per singer slot.
     burst: [Option<usize>; 4],
+    /// Someone hit a golden note in the last frame drawn.
+    golden_hit: bool,
     start_s: f64,
     settings: SingSettings,
     /// Mics' own delays in ms, by name.
@@ -429,6 +433,7 @@ impl SingScreen {
                 lyric_offset_ms: settings.lyric_offset_ms,
             },
             burst: [None; 4],
+            golden_hit: false,
             blocks: Vec::new(),
             heard: Vec::new(),
             jumped_at_s: 0.0,
@@ -481,6 +486,11 @@ impl SingScreen {
     }
 
     /// True while something on screen moves, so every frame must be drawn.
+    /// Someone is hitting a golden note right now.
+    pub fn golden_hit(&self) -> bool {
+        self.golden_hit
+    }
+
     pub fn is_animating(&self) -> bool {
         let moving = match self.state {
             State::Playing => !self.playback.is_finished(),
@@ -502,8 +512,11 @@ impl SingScreen {
             }
         }
         // The song stays paused during the count, so it runs on frame time.
-        if let State::Countdown(left) = self.state {
-            let left = left - dt;
+        if let State::Countdown(before) = self.state {
+            let left = before - dt;
+            if beeps_between(before, left) {
+                sound::cue(Cue::Countdown);
+            }
             if left <= 0.0 {
                 self.playback.set_paused(false);
                 self.state = State::Playing;
@@ -589,6 +602,11 @@ impl SingScreen {
         None
     }
 
+    /// The pause menu shows: sounds may play.
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
     /// Stops the song and opens the menu. `lost`: what was unplugged.
     pub fn pause(&mut self, lost: Option<String>) {
         if let Some(menu) = &mut self.menu {
@@ -602,6 +620,7 @@ impl SingScreen {
         }
         self.playback.set_paused(true);
         self.state = State::Paused;
+        sound::cue(Cue::Pause);
         let end_s = self.end_s();
         let options = MenuOptions {
             can_change_players: self.settings.can_change_players,
@@ -624,6 +643,8 @@ impl SingScreen {
     fn resume(&mut self) {
         self.jumped(self.playback.now_s());
         self.state = State::Countdown(COUNTDOWN_S);
+        // The scratch backwards stands for the 3; 2 and 1 beep.
+        sound::cue(Cue::Resume);
     }
 
     /// What the pause menu shows and changes.
@@ -840,7 +861,16 @@ impl SingScreen {
                 list.height,
                 &Shape::filled(self.theme.sing.dim.faded(amount)),
             );
+        } else {
+            // A plain background: the theme's scene and cabinet, if any.
+            let area = (0.0, 0.0, list.width, list.height);
+            let left = (list.width - 1280.0) / 2.0;
+            neon::draw_scene(list, &self.theme.sing.scene, (left, list.top_offset()));
+            if let Some(cabinet) = &self.theme.cabinet {
+                neon::draw_cabinet(list, cabinet, area);
+            }
         }
+        self.golden_hit = false;
         // Next, while nothing else borrows `self`: it may shape new lines.
         self.draw_lyrics(list, text, t);
 
@@ -933,6 +963,7 @@ impl SingScreen {
                 // golden note is hit, and burst when it was hit as a whole.
                 let drift = (pps * SPARK_DRIFT) as f32;
                 if let Some((x, y)) = golden {
+                    self.golden_hit = true;
                     self.sparkles
                         .stream(singer.slot, x, y, t, drift, sparkle_theme);
                 }
@@ -1086,13 +1117,8 @@ impl SingScreen {
             sing.progress_height,
             &Shape::filled(sing.progress_track),
         );
-        list.rect(
-            0.0,
-            bar_y,
-            list.width * progress,
-            sing.progress_height,
-            &Shape::filled(sing.progress_fill),
-        );
+        let done = (0.0, bar_y, list.width * progress, sing.progress_height);
+        neon::progress(list, theme, done);
 
         // The menu while paused, or the count to resume over the notes.
         if let Some(menu) = &mut self.menu {
@@ -1400,6 +1426,12 @@ fn finished_golden_note(
         .then(|| (index, g.now_x, lane_y(lane, g, f64::from(note.pitch))))
 }
 
+/// Whether the count before resuming reaches a new number (2 or 1) as it
+/// goes from `before` to `after` seconds left.
+fn beeps_between(before: f64, after: f64) -> bool {
+    after > 0.0 && after.ceil() < before.ceil()
+}
+
 /// A new singer in `slot`, scored against the first voice until the lanes
 /// say otherwise.
 fn new_singer(setup: SingerSetup, name: TextBlock, sheets: &[Sheet], delay_s: f64) -> Singer {
@@ -1615,5 +1647,19 @@ mod tests {
                 view.low_at(t)
             );
         }
+    }
+
+    #[test]
+    fn the_count_beeps_on_two_and_one() {
+        let mut beeps = Vec::new();
+        let mut left = COUNTDOWN_S;
+        while left > 0.0 {
+            let after = left - 1.0 / 60.0;
+            if beeps_between(left, after) {
+                beeps.push(after.ceil() as u32);
+            }
+            left = after;
+        }
+        assert_eq!(beeps, [2, 1]);
     }
 }

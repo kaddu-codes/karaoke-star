@@ -26,6 +26,7 @@ const float MODE_CROWN = 7.0;
 const float MODE_COVER = 8.0;
 const float MODE_TRIANGLE3 = 9.0;
 const float MODE_RIDGE = 10.0;
+const float MODE_RING = 11.0;
 
 vec4 premultiply(vec4 c) {
     return vec4(c.rgb * c.a, c.a);
@@ -197,6 +198,13 @@ void main() {
     } else if (abs(mode - MODE_RIDGE) < 0.5) {
         // The line's height at the box's left and right: v_extra.x, .y.
         d = ridge(v_local, v_half, v_extra.x, v_extra.y);
+        outline = 0.0;
+    } else if (abs(mode - MODE_RING) < 0.5) {
+        // A rounded rectangle's outline (v_extra: its centre from ours, its
+        // half size), `outline` thick. The colour runs from v_fill on our
+        // left to v_edge on our right.
+        d = abs(rounded_box(v_local - v_extra.xy, v_extra.zw, radius)) - outline * 0.5;
+        fill = mix(v_fill, v_edge, clamp(v_local.x / (2.0 * v_half.x) + 0.5, 0.0, 1.0));
         outline = 0.0;
     } else if (abs(mode - MODE_DIAMOND) < 0.5) {
         d = diamond(v_local, min(v_half.x, v_half.y));

@@ -16,6 +16,7 @@ use crate::store::settings::SparkleLevel;
 use crate::strings;
 use crate::theme::Theme;
 use crate::ui::hints::HintBar;
+use crate::ui::motion::{self, Appear};
 use crate::ui::widgets;
 use crate::ui::{self as ui, Rect, focus};
 
@@ -88,6 +89,7 @@ enum Focus {
 struct Ask {
     choice: Choice,
     yes: bool,
+    appear: Appear,
 }
 
 /// The text, laid out for the current values.
@@ -119,6 +121,8 @@ pub struct PauseMenu {
     lost: Option<String>,
     focus: Focus,
     ask: Option<Ask>,
+    /// The menu coming in.
+    appear: Appear,
     hints: HintBar,
     laid: Option<Laid>,
     /// Values or focus changed since `laid` was made: laid out again
@@ -154,6 +158,7 @@ impl PauseMenu {
             lost: options.lost,
             focus: Focus::Button(Choice::Resume),
             ask: None,
+            appear: Appear::starting(),
             hints: HintBar::new(&[
                 (Glyph::Action(Action::Confirm), strings::HINT_SELECT),
                 (Glyph::LeftRight, strings::HINT_ADJUST),
@@ -205,7 +210,11 @@ impl PauseMenu {
             Action::Confirm => match self.focus {
                 Focus::Button(Choice::Resume) => Outcome::Chosen(Choice::Resume),
                 Focus::Button(choice) => {
-                    self.ask = Some(Ask { choice, yes: false });
+                    self.ask = Some(Ask {
+                        choice,
+                        yes: false,
+                        appear: Appear::starting(),
+                    });
                     Outcome::Stay
                 }
                 // Confirm steps a choice on, as in the settings.
@@ -473,7 +482,10 @@ impl PauseMenu {
         let ui = &theme.ui;
         let w = &theme.widgets;
 
-        list.rect(0.0, 0.0, list.width, list.height, &Shape::filled(p.veil));
+        // The veil fades up while the menu rises into place.
+        let veil = p.veil.faded(self.appear.amount(w.motion_in));
+        list.rect(0.0, 0.0, list.width, list.height, &Shape::filled(veil));
+        let mark = list.mark();
         let x = self.panel_x(list.width);
         let panel_top = top + p.top;
         let height = self.panel_height(laid, list.width, top);
@@ -583,16 +595,19 @@ impl PauseMenu {
             }
         }
 
+        let mid = list.height - p.hints_bottom - w.key_height / 2.0;
+        self.hints
+            .draw_centred(list, text, theme, symbols, (list.width / 2.0, mid));
+        motion::come_in(list, mark, &self.appear, theme);
         if let Some((title, said, cancel, yes)) = &laid.ask {
             let ask = self.ask.unwrap_or(Ask {
                 choice: Choice::Quit,
                 yes: false,
+                appear: Appear::default(),
             });
-            draw_ask(&self.theme, list, text, (title, said, cancel, yes), ask.yes);
+            let blocks = (title, said, cancel, yes);
+            draw_ask(&self.theme, list, text, blocks, (ask.yes, &ask.appear));
         }
-        let mid = list.height - p.hints_bottom - w.key_height / 2.0;
-        self.hints
-            .draw_centred(list, text, theme, symbols, (list.width / 2.0, mid));
     }
 
     /// Minus, the value, plus: Left and Right move it.
@@ -641,13 +656,16 @@ pub fn draw_ask(
     list: &mut DrawList,
     text: &mut Text,
     (title, said, cancel, yes): (&TextBlock, &TextBlock, &TextBlock, &TextBlock),
-    yes_focused: bool,
+    (yes_focused, appear): (bool, &Appear),
 ) {
     let p = &theme.pause;
     let ui = &theme.ui;
     let top = list.top_offset();
-    // A second veil: the menu steps back behind the question.
-    list.rect(0.0, 0.0, list.width, list.height, &Shape::filled(p.veil));
+    // A second veil: the menu steps back behind the question, which rises
+    // into place.
+    let veil = p.veil.faded(appear.amount(theme.widgets.motion_in));
+    list.rect(0.0, 0.0, list.width, list.height, &Shape::filled(veil));
+    let mark = list.mark();
     let x = (list.width - p.ask_width) / 2.0;
     let y = top + p.ask_top;
     let inner = p.ask_width - 2.0 * p.ask_padding;
@@ -696,6 +714,7 @@ pub fn draw_ask(
         );
         widgets::centred(list, text, label, rect, ink);
     }
+    motion::come_in(list, mark, appear, theme);
 }
 
 /// The options that decide which buttons and controls the menu has.

@@ -29,6 +29,8 @@ const CROWN_LIFE: (f32, f32) = (0.9, 0.9);
 const CROWN_GRAVITY: f32 = 120.0;
 /// Crown sparks don't all leave at once: spread over this long.
 const CROWN_SPREAD_S: f32 = 0.5;
+/// Bubbles rise this much as fast as sparks fall.
+const BUBBLE_LIFT: f32 = 0.6;
 /// Never more than this many at once.
 const MOST: usize = 400;
 /// "Subtle" keeps one spark in this many.
@@ -76,6 +78,10 @@ pub struct Sparkles {
 
 impl Sparkles {
     /// Off clears what is flying; Subtle and Off apply to new sparks.
+    pub fn level(&self) -> SparkleLevel {
+        self.level
+    }
+
     pub fn set_level(&mut self, level: SparkleLevel) {
         self.level = level;
         if level == SparkleLevel::Off {
@@ -227,6 +233,12 @@ impl Sparkles {
         let life = life.0 + self.random() * life.1;
         let size = theme.min_size + self.random() * (theme.max_size - theme.min_size).max(0.0);
         let color = self.next() as usize % theme.colors.len().max(1);
+        // Bubbles rise where sparks fall.
+        let gravity = if theme.shape == "bubble" {
+            -gravity * BUBBLE_LIFT
+        } else {
+            gravity
+        };
         self.sparks.push(Spark {
             x,
             y,
@@ -264,12 +276,18 @@ pub fn draw_at(
     (ox, oy): (f32, f32),
 ) {
     let stars = theme.shape == "star";
+    let bubbles = theme.shape == "bubble";
     for spark in sparkles.iter() {
         let opacity = spark.opacity();
         let color = theme.colors[spark.color % theme.colors.len().max(1)].faded(opacity);
         let (x, y, size) = (spark.x + ox, spark.y + oy, spark.size);
         if stars {
             list.sparkle_star((x, y), size, spark.angle(), color);
+            continue;
+        }
+        if bubbles {
+            let glow = (theme.glow_radius, theme.glow.faded(opacity * 0.5));
+            crate::ui::neon::bubble(list, (x, y), size / 2.0, color, glow);
             continue;
         }
         let shape = Shape::rounded(color, size / 2.0)

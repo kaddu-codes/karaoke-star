@@ -46,6 +46,8 @@ pub struct Shared {
     pub duration_ms: AtomicU64,
 
     volumes: [AtomicU32; 2],
+    /// The song's own gain, on every track: to make songs equally loud.
+    gain: AtomicU32,
 }
 
 impl Shared {
@@ -75,6 +77,7 @@ impl Shared {
                 AtomicU32::new(1.0f32.to_bits()),
                 AtomicU32::new(1.0f32.to_bits()),
             ],
+            gain: AtomicU32::new(1.0f32.to_bits()),
         }
     }
 
@@ -88,6 +91,16 @@ impl Shared {
 
     pub fn set_volume(&self, role: Role, volume: f32) {
         self.volumes[role as usize].store(volume.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn gain(&self) -> f32 {
+        f32::from_bits(self.gain.load(Ordering::Relaxed))
+    }
+
+    /// 0 to 4: up to 12 dB louder.
+    pub fn set_gain(&self, gain: f32) {
+        self.gain
+            .store(gain.clamp(0.0, 4.0).to_bits(), Ordering::Relaxed);
     }
 
     /// Called by the audio callback only: it is the single writer.

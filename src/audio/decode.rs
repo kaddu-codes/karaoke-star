@@ -4,12 +4,13 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::time::{Duration, Instant};
 
 use rtrb::Producer;
 use tracing::{debug, warn};
 
+use super::beats::{Beat, BeatFinder};
 use super::shared::Shared;
 use crate::media::audio::{AudioDecoder, OUTPUT_CHANNELS, OUTPUT_RATE};
 
@@ -42,11 +43,15 @@ struct Track {
     next_frame: u64,
     /// No more samples to decode: end of file, `#END` or an error.
     source_done: bool,
+    /// The first track's beat, found as it is decoded.
+    beats: Option<(BeatFinder, Sender<Beat>)>,
 }
 
 pub struct Settings {
     pub start_s: f64,
     pub end_s: Option<f64>,
+    /// Where the first track's beat goes, each time it is found again.
+    pub beats: Sender<Beat>,
 }
 
 /// The thread's body. Returns when told to stop or when the main thread
@@ -58,6 +63,7 @@ pub fn run(
     commands: Receiver<Command>,
 ) {
     let end_frame = settings.end_s.map(seconds_to_frame);
+    let mut beats = Some(settings.beats);
     let mut tracks: Vec<Track> = sources
         .into_iter()
         .map(|source| {
@@ -76,6 +82,7 @@ pub fn run(
                 pending_start: 0,
                 next_frame: 0,
                 source_done: false,
+                beats: beats.take().map(|send| (BeatFinder::new(0), send)),
             }
         })
         .collect();
@@ -132,6 +139,9 @@ fn start_at(track: &mut Track, seconds: f64) {
     track.pending_start = 0;
     track.next_frame = seconds_to_frame(seconds);
     track.source_done = track.decoder.is_none();
+    if let Some((finder, _)) = &mut track.beats {
+        *finder = BeatFinder::new(track.next_frame);
+    }
     if seconds > 0.0
         && let Some(decoder) = &mut track.decoder
         && let Err(error) = decoder.seek(seconds)
@@ -211,6 +221,11 @@ fn pump(track: &mut Track, end_frame: Option<u64>) -> bool {
             let keep = end.saturating_sub(track.next_frame) as usize;
             track.pending.truncate(keep * OUTPUT_CHANNELS);
             track.source_done = true;
+        }
+        if let Some((finder, send)) = &mut track.beats
+            && let Some(beat) = finder.push(&track.pending)
+        {
+            let _ = send.send(beat);
         }
         track.next_frame += frames;
     }

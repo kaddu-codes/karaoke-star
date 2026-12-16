@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use rusqlite::{Connection, params};
 
+use crate::audio::loudness::Loudness;
 use crate::library::LibrarySong;
+use crate::library::beats::Analysis;
 use crate::scoring::{Difficulty, Outcome};
 use crate::store::records::{Avatar, Performance, Profile, Records, Seat};
 
@@ -72,7 +74,23 @@ const MIGRATIONS: &[&str] = &[
         song_hash TEXT PRIMARY KEY,
         lyric_offset_ms INTEGER NOT NULL DEFAULT 0
     );",
+    // 4: each audio file's beats, found once (`audio::beats::track`), as
+    // little-endian f32 seconds; empty: no clear beat.
+    "CREATE TABLE beats (
+        audio TEXT PRIMARY KEY,
+        file_size INTEGER NOT NULL,
+        file_mtime INTEGER NOT NULL,
+        beats BLOB NOT NULL
+    );",
+    // 5: and its loudness (`audio::loudness`), LUFS, NULL when silent, and
+    // its loudest sample. Every file is analysed again for it.
+    "DELETE FROM beats;
+    ALTER TABLE beats ADD COLUMN loudness REAL;
+    ALTER TABLE beats ADD COLUMN peak REAL NOT NULL DEFAULT 0;",
 ];
+
+/// An audio file, its size and change time (ms), and what was found in it.
+pub type StoredAnalysis = (PathBuf, (u64, i64), Analysis);
 
 pub struct Database {
     connection: Connection,
@@ -133,6 +151,74 @@ impl Database {
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .context("the song cache has a broken row")
+    }
+
+    /// Every audio file analysed so far, with the file's size and change
+    /// time when it was.
+    pub fn analyses(&self) -> Result<Vec<StoredAnalysis>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT audio, file_size, file_mtime, beats, loudness, peak FROM beats")?;
+        let rows = statement.query_map([], |row| {
+            let path: String = row.get(0)?;
+            let size: i64 = row.get(1)?;
+            let mtime: i64 = row.get(2)?;
+            let blob: Vec<u8> = row.get(3)?;
+            let lufs: Option<f64> = row.get(4)?;
+            let peak: f64 = row.get(5)?;
+            Ok((
+                PathBuf::from(path),
+                (size.max(0) as u64, mtime),
+                blob,
+                lufs,
+                peak,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (path, stamp, blob, lufs, peak) = row?;
+            let beats: Vec<f32> = blob
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect();
+            let loudness = lufs.map(|lufs| Loudness {
+                lufs: lufs as f32,
+                peak: peak as f32,
+            });
+            let analysis = Analysis {
+                beats: beats.into(),
+                loudness,
+            };
+            out.push((path, stamp, analysis));
+        }
+        Ok(out)
+    }
+
+    /// Keeps what was found in the audio file at `audio`, as it is now
+    /// (`stamp`).
+    pub fn save_analysis(
+        &self,
+        audio: &Path,
+        (size, mtime): (u64, i64),
+        found: &Analysis,
+    ) -> Result<()> {
+        let blob: Vec<u8> = found.beats.iter().flat_map(|b| b.to_le_bytes()).collect();
+        self.connection
+            .execute(
+                "INSERT OR REPLACE INTO beats VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    audio.to_string_lossy(),
+                    size.min(i64::MAX as u64) as i64,
+                    mtime,
+                    blob,
+                    found.loudness.map(|l| f64::from(l.lufs)),
+                    found.loudness.map_or(0.0, |l| f64::from(l.peak)),
+                ],
+            )
+            .context("could not save the beats and loudness")?;
+        Ok(())
     }
 
     /// Replaces the cache with `songs`, all at once.
@@ -490,5 +576,30 @@ mod tests {
         let db = Database::open(&path).expect("opens again");
         assert_eq!(db.songs().expect("reads").len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn analyses_are_kept_by_file() {
+        let db = Database::in_memory().unwrap();
+        let path = Path::new("/songs/a.mp3");
+        let found = |beats: &[f32], loudness| Analysis {
+            beats: beats.into(),
+            loudness,
+        };
+        db.save_analysis(path, (10, 20), &found(&[0.5, 1.0, 1.5], None))
+            .unwrap();
+        db.save_analysis(Path::new("/songs/b.mp3"), (1, 2), &found(&[], None))
+            .unwrap();
+        let loud = Some(Loudness {
+            lufs: -9.5,
+            peak: 0.75,
+        });
+        db.save_analysis(path, (11, 21), &found(&[0.25], loud))
+            .unwrap();
+        let mut all = db.analyses().unwrap();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0], (path.to_path_buf(), (11, 21), found(&[0.25], loud)));
+        assert_eq!(all[1].2, Analysis::default());
     }
 }

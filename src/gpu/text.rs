@@ -24,12 +24,16 @@ use crate::theme::Rgba;
 /// Width and height of the glyph texture. One byte per pixel: 4 MB.
 pub const ATLAS_SIZE: u32 = 2048;
 
-const BUILT_IN_FONTS: [&[u8]; 4] = [
+const BUILT_IN_FONTS: [&[u8]; 6] = [
     include_bytes!("../../assets/fonts/Figtree-Medium.ttf"),
     include_bytes!("../../assets/fonts/Figtree-SemiBold.ttf"),
     include_bytes!("../../assets/fonts/Figtree-Bold.ttf"),
     // The Arcade theme's. One weight only: every Arcade weight is 400.
     include_bytes!("../../assets/fonts/LilitaOne-Regular.ttf"),
+    // The Jukebox theme's, each one weight: Righteous for the text,
+    // Monoton for the start screen's title.
+    include_bytes!("../../assets/fonts/Righteous-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Monoton-Regular.ttf"),
 ];
 
 /// Size, line height and weight, in design units.
@@ -63,6 +67,13 @@ pub struct TextBlock {
     pub width: f32,
     pub height: f32,
     pub style: TextStyle,
+}
+
+impl TextBlock {
+    /// The text it was laid out from (its first line).
+    pub fn text(&self) -> &str {
+        self.buffer.lines.first().map_or("", |line| line.text())
+    }
 }
 
 /// Where one glyph's pixels are in the atlas.
@@ -324,9 +335,9 @@ mod font_tests {
     use super::*;
 
     #[test]
-    fn both_theme_fonts_are_built_in() {
+    fn every_theme_font_is_built_in() {
         let text = Text::built_in_only();
-        for family in ["Figtree", "Lilita One"] {
+        for family in ["Figtree", "Lilita One", "Righteous", "Monoton"] {
             let found = text
                 .fonts
                 .db()

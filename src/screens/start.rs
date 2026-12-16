@@ -4,27 +4,30 @@
 //! sparkles on its golden notes. Any confirm or start button goes on;
 //! holding Back quits.
 //!
-//! Nothing here plays sound, so the animation runs on frame time: it is
-//! decoration (rule 1 is about song time).
+//! When a song plays behind it (picked at random by the game), the melody
+//! is that song's notes, timed by its audio clock, and the logo and "Press
+//! Start" pulse to its beat. Without one, the design's tune loops on frame
+//! time: decoration, with no sound to keep up with.
 
 use crate::gpu::draw::{DrawList, MarkerShape, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
-use crate::input::glyphs::{Glyph, Symbols};
+use crate::input::glyphs::{Glyph, Icon, Symbols};
 use crate::input::{Action, Press};
 use crate::library::thumbs::Picture;
 use crate::screens::covers::Covers;
 use crate::screens::sparkles::{self, Sparkles};
-use crate::store::settings::Language;
+use crate::store::settings::{Language, SparkleLevel};
 use crate::strings;
-use crate::theme::{SceneShape, Theme};
+use crate::theme::Theme;
+use crate::tune::{self, Tune, TuneNote};
 use crate::ui::key_caps::KeyCaps;
+use crate::ui::neon;
 use crate::ui::widgets::{self, KeyOn};
 
 /// Holding Back this long quits.
 pub const HOLD_TO_QUIT_S: f64 = 1.0;
-/// Back repeats every 90 ms after 350 ms (SPEC section 11): a gap longer
-/// than this means it was let go.
-const HELD_GAP_S: f64 = 0.4;
+/// How far the arch's bubbles rise, design units (the design's keyframes).
+const BUBBLE_RISE: f32 = 520.0;
 
 /// The melody's notes: start and length in seconds, height (0 to 10) and
 /// whether it is golden. It loops every `LOOP_S`. From the design.
@@ -71,59 +74,67 @@ pub struct Bar {
     pub golden: bool,
 }
 
-/// The bars around time `t` (0 to `LOOP_S`), the loop repeated on both
-/// sides. `speed` is design units per second; positions are relative to
-/// the marker. Pure.
-pub fn bars(t: f64, speed: f32) -> Vec<Bar> {
+/// The design's tune with a loop on each side, numbered by its notes.
+fn looped() -> Vec<(usize, TuneNote)> {
     let mut out = Vec::new();
-    for (index, &(start, length, height, golden)) in TUNE.iter().enumerate() {
-        for loop_start in [-LOOP_S, 0.0, LOOP_S] {
-            let s = start + loop_start;
-            let x = ((s - t) * f64::from(speed)) as f32;
-            let width = (length as f32 * speed - BAR_GAP).max(0.0);
-            let filled = ((t - s) / length).clamp(0.0, 1.0) as f32;
-            out.push(Bar {
-                x,
-                width,
+    for loop_start in [-LOOP_S, 0.0, LOOP_S] {
+        for (index, &(start, length, height, golden)) in TUNE.iter().enumerate() {
+            let note = TuneNote {
+                start_s: start + loop_start,
+                length_s: length,
                 height,
-                filled,
-                index,
                 golden,
-            });
+            };
+            out.push((index, note));
         }
     }
     out
 }
 
-/// The marker's height at `t`: on a note while it lasts, gliding to the
-/// next one between notes. Pure.
-pub fn marker_height(t: f64) -> f32 {
-    let t = t.rem_euclid(LOOP_S);
-    let next = TUNE.iter().position(|n| t < n.0 + n.1);
-    let (from_h, to_h, gap_from, gap_to) = match next {
-        Some(k) => {
-            let previous = TUNE[(k + TUNE.len() - 1) % TUNE.len()];
-            let gap_from = if k == 0 { 0.0 } else { previous.0 + previous.1 };
-            (previous.2, TUNE[k].2, gap_from, TUNE[k].0)
-        }
-        None => {
-            let last = TUNE[TUNE.len() - 1];
-            (last.2, TUNE[0].2, last.0 + last.1, LOOP_S)
-        }
-    };
-    let u = if gap_to > gap_from {
-        ((t - gap_from) / (gap_to - gap_from)).clamp(0.0, 1.0)
-    } else {
-        1.0
-    };
-    let eased = (u * u * (3.0 - 2.0 * u)) as f32;
-    from_h * (1.0 - eased) + to_h * eased
+/// The bars of `notes` at time `t`. `speed` is design units per second;
+/// positions are relative to the marker. Pure.
+pub fn bars_of(notes: &[(usize, TuneNote)], t: f64, speed: f32) -> Vec<Bar> {
+    notes
+        .iter()
+        .map(|&(index, n)| Bar {
+            x: ((n.start_s - t) * f64::from(speed)) as f32,
+            width: (n.length_s as f32 * speed - BAR_GAP).max(0.0),
+            height: n.height,
+            filled: ((t - n.start_s) / n.length_s).clamp(0.0, 1.0) as f32,
+            index,
+            golden: n.golden,
+        })
+        .collect()
 }
 
-/// The golden note being sung at `t`, if any: its index in the tune.
-fn golden_at(t: f64) -> Option<usize> {
-    TUNE.iter()
-        .position(|&(start, length, _, golden)| golden && t >= start && t < start + length)
+/// The design tune's bars at `t` (0 to `LOOP_S`). Pure.
+pub fn bars(t: f64, speed: f32) -> Vec<Bar> {
+    bars_of(&looped(), t, speed)
+}
+
+/// The marker's height in the design's tune at `t`. Pure.
+pub fn marker_height(t: f64) -> f32 {
+    let notes: Vec<TuneNote> = looped().into_iter().map(|(_, n)| n).collect();
+    tune::marker_height(&notes, t.rem_euclid(LOOP_S))
+}
+
+/// The golden note being sung at `t`, if any: its number.
+fn golden_of(notes: &[(usize, TuneNote)], t: f64) -> Option<usize> {
+    notes
+        .iter()
+        .find(|(_, n)| n.golden && t >= n.start_s && t < n.start_s + n.length_s)
+        .map(|(index, _)| *index)
+}
+
+/// The golden note just ended at `t` (in the last 0.2 s), if any.
+fn golden_ended(notes: &[(usize, TuneNote)], t: f64) -> Option<usize> {
+    notes
+        .iter()
+        .find(|(_, n)| {
+            let end = n.start_s + n.length_s;
+            n.golden && t >= end && t - end < 0.2
+        })
+        .map(|(index, _)| *index)
 }
 
 /// "Press Start": its opacity and size factor at `beat` seconds. Pure.
@@ -132,31 +143,33 @@ pub fn pulse(beat: f64) -> (f32, f32) {
     (0.78 + 0.22 * wave, 1.0 + 0.018 * wave)
 }
 
-/// Holding Back: when it started and when a press last came.
+/// "Press Start" on a song's beat, `hit` 1 on the beat to 0. Pure.
+pub fn beat_pulse(hit: f32) -> (f32, f32) {
+    (0.7 + 0.3 * hit, 1.0 + 0.04 * hit)
+}
+
+/// Holding Back: when the press came. Back doesn't repeat, so whether it
+/// is still down is asked each frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Hold {
-    since: Option<(f64, f64)>,
+    since: Option<f64>,
 }
 
 impl Hold {
-    /// A Back press (or its repeat) at `now`.
+    /// A Back press at `now`: the hold starts, unless one is going.
     pub fn press(&mut self, now: f64) {
-        self.since = match self.since {
-            Some((start, last)) if now - last <= HELD_GAP_S => Some((start, now)),
-            _ => Some((now, now)),
-        };
+        self.since.get_or_insert(now);
     }
 
-    /// How far to quitting, 0 to 1, at `now`; 0 once let go.
-    pub fn progress(&mut self, now: f64) -> f32 {
-        match self.since {
-            Some((_, last)) if now - last > HELD_GAP_S => {
-                self.since = None;
-                0.0
-            }
-            Some((start, _)) => ((now - start) / HOLD_TO_QUIT_S).clamp(0.0, 1.0) as f32,
-            None => 0.0,
+    /// How far to quitting, 0 to 1, at `now`, with Back `down` or not;
+    /// letting go starts over.
+    pub fn progress(&mut self, now: f64, down: bool) -> f32 {
+        if !down {
+            self.since = None;
         }
+        self.since.map_or(0.0, |start| {
+            ((now - start) / HOLD_TO_QUIT_S).clamp(0.0, 1.0) as f32
+        })
     }
 }
 
@@ -171,10 +184,22 @@ pub enum StartNext {
 struct Laid {
     theme: String,
     language: Language,
-    title: TextBlock,
+    /// One line, or two ("Karaoke" over "Star").
+    title: Vec<TextBlock>,
     press: TextBlock,
     hold: TextBlock,
     to_quit: TextBlock,
+    /// "Title – Artist" of the song playing.
+    song: Option<TextBlock>,
+}
+
+/// The song playing behind the screen.
+struct Playing {
+    tune: Option<Tune>,
+    words: String,
+    position_s: f64,
+    /// The music's beat now, 1 on it falling to 0; `None` until found.
+    beat: Option<f32>,
 }
 
 pub struct StartScreen {
@@ -189,6 +214,7 @@ pub struct StartScreen {
     burst: Option<usize>,
     laid: Option<Laid>,
     caps: KeyCaps,
+    playing: Option<Playing>,
 }
 
 impl StartScreen {
@@ -203,6 +229,7 @@ impl StartScreen {
             burst: None,
             laid: None,
             caps: KeyCaps::new(&[Glyph::Action(Action::Back)]),
+            playing: None,
         }
     }
 
@@ -212,12 +239,77 @@ impl StartScreen {
         self.sparkles.clear();
     }
 
+    /// The song now playing behind the screen ("Title – Artist"), or none.
+    pub fn set_song(&mut self, words: Option<String>) {
+        if self.playing.as_ref().map(|p| &p.words) != words.as_ref() {
+            self.playing = words.map(|words| Playing {
+                tune: None,
+                words,
+                position_s: 0.0,
+                beat: None,
+            });
+            self.burst = None;
+            self.laid = None;
+        }
+    }
+
+    /// A song plays whose notes haven't been given yet.
+    pub fn needs_tune(&self) -> bool {
+        self.playing.as_ref().is_some_and(|p| p.tune.is_none())
+    }
+
+    /// The playing song's notes, once read.
+    pub fn set_tune(&mut self, tune: Tune) {
+        if let Some(playing) = &mut self.playing {
+            playing.tune = Some(tune);
+        }
+    }
+
+    /// Where the playing song is (its audio clock, read once a frame),
+    /// and how hard its beat hits now (`audio::beats`), if it has one.
+    pub fn set_position(&mut self, position_s: f64, beat: Option<f32>) {
+        if let Some(playing) = &mut self.playing {
+            playing.position_s = position_s;
+            playing.beat = beat;
+        }
+    }
+
+    /// The notes to show and the time they are shown at: the song's, or
+    /// the design's tune.
+    fn melody(&self) -> (Vec<(usize, TuneNote)>, f64) {
+        match &self.playing {
+            Some(Playing {
+                tune: Some(tune),
+                position_s,
+                ..
+            }) => {
+                // Only what can be on screen, and a little more.
+                let near = |n: &TuneNote| (n.start_s - position_s).abs() < 20.0;
+                let notes = tune
+                    .notes
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter(|(_, n)| near(n))
+                    .collect();
+                (notes, *position_s)
+            }
+            _ => (looped(), self.t),
+        }
+    }
+
+    /// The song's beat, 1 on it falling to 0; `None` without a song.
+    fn beat_hit(&self) -> Option<f32> {
+        self.playing.as_ref()?.beat
+    }
+
     /// The sparkles setting.
     pub fn set_sparkles(&mut self, level: crate::store::settings::SparkleLevel) {
         self.sparkles.set_level(level);
     }
 
-    pub fn update(&mut self, presses: &[Press], dt: f64) -> StartNext {
+    /// `back_down`: a key or button for Back is held now.
+    pub fn update(&mut self, presses: &[Press], back_down: bool, dt: f64) -> StartNext {
         // Long frames (a stall, a hidden window) don't jump the melody.
         let dt = dt.min(0.1);
         self.beat += dt;
@@ -233,7 +325,7 @@ impl StartScreen {
                 _ => {}
             }
         }
-        self.quit_progress = self.hold.progress(self.beat);
+        self.quit_progress = self.hold.progress(self.beat, back_down);
         if self.quit_progress >= 1.0 {
             return StartNext::Quit;
         }
@@ -243,25 +335,42 @@ impl StartScreen {
 
     /// Sparkles from the marker on golden notes, and a burst at the end.
     fn sing_sparkles(&mut self, dt: f64) {
-        let st = &self.theme.start;
-        let y = self.melody_y(marker_height(self.t));
-        let drift = st.melody_speed * 0.5;
+        let (notes, t) = self.melody();
+        let y = self.melody_y(self.marker(&notes, t));
+        let drift = self.speed() * 0.5;
         let sparkle_theme = &self.theme.sparkles;
-        if golden_at(self.t).is_some() {
+        if golden_of(&notes, t).is_some() {
             self.sparkles
                 .stream(0, 0.0, y, self.beat, drift, sparkle_theme);
         }
-        let ended = TUNE
-            .iter()
-            .enumerate()
-            .find(|(_, n)| n.3 && self.t >= n.0 + n.1 && self.t - (n.0 + n.1) < 0.2);
-        if let Some((index, _)) = ended
+        if let Some(index) = golden_ended(&notes, t)
             && self.burst != Some(index)
         {
             self.burst = Some(index);
             self.sparkles.burst(0.0, y, drift, sparkle_theme);
         }
         self.sparkles.update(dt);
+    }
+
+    /// How fast the melody scrolls: a real song's short notes go faster,
+    /// so they show as bars rather than dots.
+    fn speed(&self) -> f32 {
+        let st = &self.theme.start;
+        if self.playing.as_ref().is_some_and(|p| p.tune.is_some()) {
+            st.melody_song_speed
+        } else {
+            st.melody_speed
+        }
+    }
+
+    /// The marker's height among `notes` at `t`.
+    fn marker(&self, notes: &[(usize, TuneNote)], t: f64) -> f32 {
+        if self.playing.as_ref().is_some_and(|p| p.tune.is_some()) {
+            let notes: Vec<TuneNote> = notes.iter().map(|(_, n)| *n).collect();
+            tune::marker_height(&notes, t)
+        } else {
+            marker_height(t)
+        }
     }
 
     /// The height of a tune height in the melody band, from the band's top.
@@ -278,22 +387,30 @@ impl StartScreen {
         if fresh {
             return;
         }
-        text.set_family(&self.theme.font);
         let st = &self.theme.start;
+        let title_style = TextStyle::new(st.title_size, st.title_weight);
+        text.set_family(self.theme.title_font.as_deref().unwrap_or(&self.theme.font));
+        let title = if st.title_two_lines {
+            crate::APP_NAME
+                .split(' ')
+                .map(|line| text.layout(line, title_style))
+                .collect()
+        } else {
+            vec![text.layout(crate::APP_NAME, title_style)]
+        };
+        text.set_family(&self.theme.font);
         let quit = TextStyle::new(st.quit_size, st.quit_weight);
         self.laid = Some(Laid {
             theme: self.theme.name.clone(),
             language: strings::language(),
-            title: text.layout(
-                crate::APP_NAME,
-                TextStyle::new(st.title_size, st.title_weight),
-            ),
+            title,
             press: text.layout(
                 strings::tr(strings::PRESS_START),
                 TextStyle::new(st.press_size, st.press_weight),
             ),
             hold: text.layout(strings::tr(strings::HOLD), quit),
             to_quit: text.layout(strings::tr(strings::TO_QUIT), quit),
+            song: self.playing.as_ref().map(|p| text.layout(&p.words, quit)),
         });
     }
 
@@ -312,7 +429,23 @@ impl StartScreen {
         let left = (list.width - 1280.0) / 2.0;
         let top = list.top_offset();
         list.clear = theme.ui.ground;
-        draw_scene(list, &st.scene, (left, top));
+        neon::draw_scene(list, &st.scene, (left, top));
+        // Bubbles rise in the arch, with full sparkles only.
+        if let Some(color) = st.bubble.0
+            && self.sparkles.level() == SparkleLevel::Full
+        {
+            for &[x, y, rise_s, delay_s, radius] in &st.bubbles {
+                let (up, opacity) = neon::bubble_at(self.beat, rise_s, delay_s, BUBBLE_RISE);
+                let none = (0.0, color);
+                neon::bubble(
+                    list,
+                    (x + left, y + top - up),
+                    radius,
+                    color.faded(opacity),
+                    none,
+                );
+            }
+        }
         list.rect(0.0, 0.0, list.width, list.height, &Shape::filled(st.veil));
 
         let Some(laid) = &self.laid else { return };
@@ -325,20 +458,44 @@ impl StartScreen {
         } else {
             0.0
         };
-        let x = (list.width - logo_w - laid.title.width) / 2.0;
+        let title_w = laid.title.iter().map(|l| l.width).fold(0.0, f32::max);
+        let title_h: f32 = laid.title.iter().map(|l| l.height).sum();
+        let x = (list.width - logo_w - title_w) / 2.0;
         let title_y = st.title_y + top;
+        let hit = self.beat_hit();
         if let Some(slot) = logo {
-            let y = title_y + (laid.title.height - st.logo_size) / 2.0;
-            list.cover((x, y, st.logo_size, st.logo_size), slot, 0.0, 1.0);
+            // It bounces a little on the song's beat.
+            let size = st.logo_size * (1.0 + st.logo_beat * hit.unwrap_or(0.0));
+            let lx = x + (st.logo_size - size) / 2.0;
+            let y = title_y + (title_h - size) / 2.0;
+            list.cover((lx, y, size, size), slot, 0.0, 1.0);
         }
         let title_x = x + logo_w;
-        for (offset, color) in st.title_shadow_offsets.iter().zip(&st.title_shadows) {
-            text.draw(list, &laid.title, title_x, title_y + offset, |_| *color);
+        // The title swells on the song's beat too, its glow with it.
+        let title_grow = 1.0 + st.title_beat * hit.unwrap_or(0.0);
+        let title_centre = (title_x + title_w / 2.0, title_y + title_h / 2.0);
+        if let Some(glow) = st.title_glow.0 {
+            let radii = (
+                (title_w / 2.0) * title_grow + st.title_glow_size,
+                (title_h / 2.0) * title_grow + st.title_glow_size,
+            );
+            neon::soft_glow(list, title_centre, radii, glow);
         }
-        text.draw(list, &laid.title, title_x, title_y, |_| st.title);
+        let title_mark = list.mark();
+        let mut line_y = title_y;
+        for line in &laid.title {
+            // Each line centred on the widest.
+            let lx = title_x + (title_w - line.width) / 2.0;
+            for (offset, color) in st.title_shadow_offsets.iter().zip(&st.title_shadows) {
+                text.draw(list, line, lx, line_y + offset, |_| *color);
+            }
+            text.draw(list, line, lx, line_y, |_| st.title);
+            line_y += line.height;
+        }
+        list.grow_text_since(title_mark, title_centre, title_grow);
 
         // "Press Start", pulsing.
-        let (alpha, grow) = pulse(self.beat);
+        let (alpha, grow) = hit.map_or_else(|| pulse(self.beat), beat_pulse);
         let press = &laid.press;
         let press_y = st.press_y + top;
         if let Some(fill) = st.press_fill.0 {
@@ -351,7 +508,12 @@ impl StartScreen {
                 by,
                 w,
                 h,
-                &Shape::rounded(fill.faded(alpha), st.press_radius),
+                &widgets::glowing(
+                    theme,
+                    Shape::rounded(fill.faded(alpha), st.press_radius),
+                    true,
+                    alpha,
+                ),
             );
         }
         let px = (list.width - press.width) / 2.0;
@@ -360,7 +522,8 @@ impl StartScreen {
         // The melody, and the marker singing it in the middle.
         let mid = list.width / 2.0;
         let band = st.melody_top + top;
-        for bar in bars(self.t, st.melody_speed) {
+        let (notes, t) = self.melody();
+        for bar in bars_of(&notes, t, self.speed()) {
             let x = mid + bar.x;
             if x > list.width || x + bar.width < 0.0 {
                 continue;
@@ -382,7 +545,7 @@ impl StartScreen {
         }
         let sparks_at = (mid, band);
         sparkles::draw_at(list, &self.sparkles, &theme.sparkles, sparks_at);
-        let marker_y = band + self.melody_y(marker_height(self.t));
+        let marker_y = band + self.melody_y(self.marker(&notes, t));
         for (i, (size, color)) in st.marker_sizes.iter().zip(&st.marker_colors).enumerate() {
             let glow = if i == 0 { st.marker_glow } else { 0.0 };
             list.marker(
@@ -393,6 +556,17 @@ impl StartScreen {
                 glow,
                 st.marker_glow_color,
             );
+        }
+
+        if let Some(song) = &laid.song {
+            // A note before the song's name, drawn: the fonts have no ♪.
+            let w = &theme.widgets;
+            let note_w = w.key_icon_size + w.hint_inner_gap;
+            let x = (list.width - song.width - note_w) / 2.0;
+            let y = st.song_y + top;
+            let centre = (x + w.key_icon_size / 2.0, y + song.height / 2.0);
+            widgets::draw_icon(list, theme, Icon::Note, centre, st.quit);
+            text.draw(list, song, x + note_w, y, |_| st.quit);
         }
 
         // "Hold (B) to quit", filling while held.
@@ -415,81 +589,6 @@ impl StartScreen {
             let line_y = quit_y + laid.hold.height + 4.0;
             let start = (list.width - width) / 2.0;
             list.rect(start, line_y, width * self.quit_progress, 2.0, &line);
-        }
-    }
-}
-
-/// The theme's scene, its 1280x720 placed at `origin`. Shapes reaching an
-/// edge of the design reach the edge of the screen.
-fn draw_scene(list: &mut DrawList, scene: &[SceneShape], (left, top): (f32, f32)) {
-    let (width, height) = (list.width, list.height);
-    // A coordinate at the design's edge moves out to the screen's.
-    let fx = |x: f32| {
-        let x = x + left;
-        match x - left {
-            d if d <= 0.0 => x.min(0.0),
-            d if d >= 1280.0 => x.max(width),
-            _ => x,
-        }
-    };
-    let fy = |y: f32| {
-        let y = y + top;
-        match y - top {
-            d if d <= 0.0 => y.min(0.0),
-            d if d >= 720.0 => y.max(height),
-            _ => y,
-        }
-    };
-    for shape in scene {
-        match shape {
-            SceneShape::Rect { at, color } => {
-                let [x, y, w, h] = *at;
-                let (x0, y0) = (fx(x), fy(y));
-                let (x1, y1) = (fx(x + w), fy(y + h));
-                list.rect(x0, y0, x1 - x0, y1 - y0, &Shape::filled(*color));
-            }
-            SceneShape::Circle { at, color } => {
-                let [cx, cy, r] = *at;
-                let shape = Shape::rounded(*color, r);
-                list.rect(cx + left - r, cy + top - r, 2.0 * r, 2.0 * r, &shape);
-            }
-            SceneShape::Polygon { points, color } => {
-                // A fan from the first point: right for shapes that bulge.
-                let p: Vec<(f32, f32)> = points.iter().map(|[x, y]| (x + left, y + top)).collect();
-                for pair in p.windows(2).skip(1) {
-                    list.triangle([p[0], pair[0], pair[1]], *color);
-                }
-            }
-            SceneShape::Ridge {
-                points,
-                bottom,
-                color,
-            } => {
-                let bottom = fy(*bottom);
-                let mut p: Vec<(f32, f32)> =
-                    points.iter().map(|[x, y]| (x + left, y + top)).collect();
-                // Level on past the design's edges.
-                if let (Some(&first), Some(&last)) = (p.first(), p.last()) {
-                    if first.0 > 0.0 {
-                        p.insert(0, (0.0, first.1));
-                    }
-                    if last.0 < width {
-                        p.push((width, last.1));
-                    }
-                }
-                for pair in p.windows(2) {
-                    list.ridge(pair[0], pair[1], bottom, *color);
-                }
-            }
-            SceneShape::Lines {
-                lines,
-                width: thick,
-                color,
-            } => {
-                for [x0, y0, x1, y1] in lines {
-                    list.segment((x0 + left, y0 + top), (x1 + left, y1 + top), *thick, *color);
-                }
-            }
         }
     }
 }
@@ -542,28 +641,37 @@ mod tests {
 
     #[test]
     fn holding_back_quits_and_letting_go_starts_over() {
+        // One press, then held: no repeats come.
         let mut hold = Hold::default();
         hold.press(0.0);
-        assert_eq!(hold.progress(0.2), 0.2);
-        // The first repeat comes after 350 ms, then every 90 ms.
-        hold.press(0.35);
-        let mut t = 0.35;
-        while t < 1.0 {
-            t += 0.09;
-            hold.press(t);
-        }
-        assert_eq!(hold.progress(t), 1.0);
+        assert_eq!(hold.progress(0.2, true), 0.2);
+        assert_eq!(hold.progress(0.6, true), 0.6);
+        assert_eq!(hold.progress(1.0, true), 1.0);
         // A short press, let go: nothing.
         let mut hold = Hold::default();
         hold.press(0.0);
-        assert_eq!(hold.progress(0.5), 0.0);
+        assert_eq!(hold.progress(0.1, false), 0.0);
+        assert_eq!(hold.progress(0.5, false), 0.0);
+        // Pressed again: it starts over from then.
         hold.press(0.6);
-        assert!(hold.progress(0.7) < 0.2);
+        assert!(hold.progress(0.7, true) < 0.2);
+        // Pressed and let go within one frame: nothing.
+        let mut hold = Hold::default();
+        hold.press(2.0);
+        assert_eq!(hold.progress(2.0, false), 0.0);
+        assert_eq!(hold.progress(3.5, true), 0.0);
     }
 
     #[test]
     fn golden_notes_are_found() {
-        assert_eq!(golden_at(2.5), Some(3));
-        assert_eq!(golden_at(0.5), None);
+        assert_eq!(golden_of(&looped(), 2.5), Some(3));
+        assert_eq!(golden_of(&looped(), 0.5), None);
+        assert_eq!(golden_ended(&looped(), 3.6), Some(3));
+    }
+
+    #[test]
+    fn the_beat_pulses_press_start() {
+        assert_eq!(beat_pulse(1.0), (1.0, 1.04));
+        assert_eq!(beat_pulse(0.0), (0.7, 1.0));
     }
 }

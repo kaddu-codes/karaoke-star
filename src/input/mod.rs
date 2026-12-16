@@ -106,6 +106,9 @@ pub struct Input {
     subsystem: Option<sdl3::GamepadSubsystem>,
     pads: Vec<Pad>,
     repeat: Repeat<Held>,
+    /// Keys and buttons down now, with their actions: for holds that
+    /// don't repeat, like Back to quit.
+    down: Vec<(Held, Action)>,
     echoes: Echoes,
     start: Instant,
     last: Device,
@@ -129,6 +132,7 @@ impl Input {
             subsystem,
             pads: Vec::new(),
             repeat: Repeat::default(),
+            down: Vec::new(),
             echoes: Echoes::default(),
             start: Instant::now(),
             last: Device::Keyboard,
@@ -152,6 +156,14 @@ impl Input {
     pub fn handle(&mut self, event: &Event) -> Option<Press> {
         let now = self.now_s();
         match *event {
+            // Keys let go in another window send no key-up here.
+            Event::Window {
+                win_event: sdl3::event::WindowEvent::FocusLost,
+                ..
+            } => {
+                self.down.clear();
+                None
+            }
             Event::GamepadAdded { which, .. } => {
                 self.open(which);
                 None
@@ -174,6 +186,8 @@ impl Input {
                 }
                 // Rule 5: whatever it held stops; nothing else happens.
                 self.repeat.stop();
+                self.down
+                    .retain(|(held, _)| !matches!(held, Held::Button(pad, _) if *pad == id));
                 info!("controller disconnected");
                 None
             }
@@ -192,12 +206,14 @@ impl Input {
                 if action.direction().is_some() {
                     self.repeat.press(Held::Key(key), action, now);
                 }
+                self.down.push((Held::Key(key), action));
                 Some(Press::new(action))
             }
             Event::KeyUp {
                 keycode: Some(key), ..
             } => {
                 self.repeat.release(Held::Key(key));
+                self.down.retain(|(held, _)| *held != Held::Key(key));
                 None
             }
             Event::GamepadButtonDown { which, button, .. } => {
@@ -215,10 +231,13 @@ impl Input {
                 if action.direction().is_some() {
                     self.repeat.press(Held::Button(id, button), action, now);
                 }
+                self.down.push((Held::Button(id, button), action));
                 Some(Press::new(action))
             }
             Event::GamepadButtonUp { which, button, .. } => {
-                self.repeat.release(Held::Button(which.raw(), button));
+                let held = Held::Button(which.raw(), button);
+                self.repeat.release(held);
+                self.down.retain(|(h, _)| *h != held);
                 None
             }
             Event::GamepadAxisMotion {
@@ -285,6 +304,11 @@ impl Input {
     /// arrive on time.
     pub fn is_holding(&self) -> bool {
         self.repeat.is_holding()
+    }
+
+    /// A key or button for `action` is down now.
+    pub fn is_down(&self, action: Action) -> bool {
+        self.down.iter().any(|(_, a)| *a == action)
     }
 
     pub fn last_device(&self) -> &Device {

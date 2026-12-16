@@ -1,0 +1,635 @@
+# Colours are #rrggbb or #rrggbbaa. Sizes are in px at 1280x720.
+# The Jukebox: a mahogany cabinet, rainbow neon and amber glow. Design
+# files in jukebox-theme/design/.
+name = "Jukebox"
+font = "Righteous"
+title_font = "Monoton"         # the start screen's title only
+
+[ui]
+ground = "#2a100d"
+card = "#3d1812"
+drawer = "#4c2018"
+bar = "#160706"
+well = "#160706"
+chip = "#74301f"
+text = "#ffffff"
+text_soft = "#f2d9b6"
+text_off = "#9a6a52"
+accent = "#ffe9c2"
+accent_text = "#160706"
+rule = "#7a4030"
+card_radius = 14
+button_radius = 10
+key_radius = 8
+avatar_shape = "rounded"
+bar_top_line = "#ff9a3c"
+
+[players]
+colors = ["#ff5f52", "#46b8ff", "#4fe08a", "#cda0ff"]
+label = ["#ff5f52", "#46b8ff", "#4fe08a", "#cda0ff"]
+on_color = "#160706"
+
+[notes]
+bar_height = 22
+bar_radius = 11
+outline = 3
+track = "#562619"
+edge = "#e6c08e"
+gold = "#ffcf4a"
+gold_track = "#7a5212"
+glow_radius = 20
+lane_background = "#160706cc"
+pitch_line = "#ffffff1f"
+phrase_line = "#ffffff4d"
+now_line = "#ffffff"
+now_line_width = 6
+marker_size = 32
+marker = "#ffffff"
+marker_glow = 0
+marker_ring = 5
+off_note_opacity = 0.5
+
+[lyrics]
+size = 56
+next_size = 30
+weight = 400
+active_lift = -7
+sung = "player"
+
+[stars]
+empty = "#6a3a2c"
+easy = "#e88a45"
+medium = "#dfe6f5"
+hard = "#ffcf4a"
+
+[sparkles]
+shape = "bubble"
+min_size = 10
+max_size = 26
+colors = ["#ffcf4a", "#ffffff", "#ff9a3c"]
+glow = "#ffb04a"
+glow_radius = 14
+
+[defaults]
+video_dim = 0
+syllables_on_notes = true
+large_scale = 1.25
+syllable_size = 11
+syllable_weight = 400
+syllable_gap = 3
+syllable = "#ffffffcc"
+
+# The singing screen, design 05-singing-arcade.
+[sing]
+scene = [
+  { kind = "window", centre = [640, 500], radius = 320, color = "#3a160f80" },
+  { kind = "arch", centre = [640, 500], radii = [336, 313, 290, 267, 244, 221], colors = ["#ff4d4d", "#ff9a3c", "#ffd84d", "#4fe08a", "#3fc3ff", "#8f7bff"], width = 14, glow = 12, core = "#ffffff26", core_width = 2, opacity = 0.3 },
+]
+background = "#2a100d"
+title = "#ffffff"
+title_x = 24
+title_y = 24
+title_size = 24
+title_weight = 400
+label_x = 40
+label_above = 38
+label_size = 20
+label_weight = 400
+score_weight = 700
+label_gap = 12
+lane_top = 86
+lane_bottom = 494
+lane_gap = 44
+semitone = 12
+min_semitone = 5
+pitch_line_every = 2
+note_gap = 5
+hatch_spacing = 8
+who_y = 512
+who_size = 20
+who_weight = 400
+line_y = 556
+line_height = 68
+next_y = 636
+next_line_height = 38
+next_weight = 400
+lyrics_margin = 40
+countdown_size = 96
+progress_height = 10
+progress_track = "#3d1812"
+progress_fill = "#ffcf4a"
+dim = "#160706"
+cover_blur = 46
+notice_size = 15
+notice = "#f2d9b6"
+title_right = true
+shadow = "#160706"
+shadow_offset = 4
+lane_rule = 4
+tag_height = 38
+tag_padding = 16
+tag_radius = 10
+score_size = 24
+who_tag_height = 28
+who_tag_padding = 16
+perfect_size = 54
+perfect_x = 400
+crown_width = 24          # before the last winner's name
+crown_gap = 8
+
+[results]
+scene = [
+  { kind = "arch", centre = [640, 552], radii = [506, 483, 460, 437, 414, 391], colors = ["#ff4d4d", "#ff9a3c", "#ffd84d", "#4fe08a", "#3fc3ff", "#8f7bff"], width = 14, glow = 12, core = "#ffffff26", core_width = 2, opacity = 0.32 },
+]
+title_y = 20
+title_size = 42
+title_small = 28
+title_weight = 400
+sub_size = 18
+sub_weight = 400
+cards_top = 121             # below the title and the line under it
+cards_top_small = 58
+card_width = 350
+card_gap = 20
+card_margin = 28
+head_height = 44
+head_size = 20
+head_weight = 400
+head_icon = 18
+head_padding = 16
+head_gap = 10
+level_size = 15
+level_weight = 400
+avatar_top = 42             # from the card's head
+avatar_size = 120
+avatar_ring = 4
+avatar_radius = 18
+avatar_mark = 56            # the player's marker shape, until avatars exist
+name_top = 14
+name_size = 22
+name_weight = 400
+score_size = 48
+score_weight = 400
+stars_top = 4
+star_flash = 22           # glow round a star as it fills
+star_size = 36
+star_gap = 6
+highlight_top = 12
+highlight_size = 17
+highlight_weight = 400
+card_bottom = 16
+row_height = 28
+row_size = 16
+row_hit_size = 14
+row_weight = 400
+list_padding = 18
+list_top = 11
+row_gap = 10
+footer_height = 108
+button_height = 50
+button_size = 17
+button_weight = 400
+button_padding = 22
+button_gap = 12
+primary_size = 20
+primary_weight = 400
+primary_padding = 34
+crown_width = 80
+crown_x = 20
+crown_y = -36
+crown_drop = 190
+crown_turn = -9
+crown = "#ffcf4a"
+crown_band = "#ff9a3c"
+crown_glow = 0
+crown_glow_color = "#ffd778bf"
+crown_spark_y = -6
+
+[widgets]
+screen_fade = 0.3         # seconds, a new screen sliding and fading in
+screen_slide = 36         # from this far to the side
+motion_glide = 0.12       # seconds for a focus ring to glide to its place
+motion_in = 0.26          # seconds for a panel, dialog or menu to come in
+motion_distance = 28      # from this far
+motion_small = 10         # a small change (a new song's details) rises this far
+preview_gap = 32
+preview_top = 76
+preview_width = 384
+preview_radius = 16
+preview_outline = 4
+preview_label_gap = 8
+meter_width = 300
+meter_height = 12
+meter_gap = 8
+meter_track = "#3d1812"
+meter_mark = "#ffffffcc"
+meter_mark_width = 3
+group_padding = 16         # a mic's card in Settings › Microphones
+group_margin = 8
+group_stripe = 4
+group_radius = 12
+portrait_size = 200
+portrait_radius = 20
+heading_size = 26
+nav_width = 230
+nav_padding = 18
+nav_top = 24
+nav_item_height = 48
+nav_item_gap = 6
+nav_inset = 14
+nav_size = 17
+content_padding = 32
+content_top = 24
+rows_top = 76
+row_width = 720
+row_height = 76
+row_gap = 20
+row_title_size = 18
+row_help_size = 14
+control_height = 44
+control_size = 16
+control_padding = 18
+segment_width = 330
+segment_padding = 4
+segment_gap = 4
+segment_radius = 7
+switch_width = 64
+switch_height = 38
+switch_knob = 28
+slider_track = 6
+slider_knob = 22
+value_width = 64
+value_gap = 14
+primary_height = 46
+primary_padding = 24
+primary_size = 17
+focus = "#ffffff"
+focus_width = 4
+focus_offset = 3
+bar_height = 66
+bar_padding = 28
+hint_gap = 24
+hint_inner_gap = 8
+hint_size = 14
+key = "#ffffff"
+key_text = "#0b1a28"
+key_height = 24
+key_padding = 7
+key_size = 13
+key_icon_size = 11        # PlayStation's ✕ ○ □ △, drawn as shapes
+key_icon_line = 1.8
+title_size = 38
+title_weight = 400
+heading_weight = 400
+nav_weight = 400
+nav_radius = 8
+row_title_weight = 400
+row_help_weight = 400
+control_radius = 8
+control_weight = 400
+switch_off = "#8a5038"
+switch_knob_off = "#ffffff"
+primary_weight = 400
+bar_line = 4
+hint_weight = 400
+key_weight = 400
+
+[songs]
+settings_button = 46      # at the top right
+beat_grow = 0.06          # Sing swells this much on the beat
+ring_beat_grow = 3        # the selection ring swells this far out on the beat
+ring_beat_glow = 22       # and glows this much more
+padding = 28
+header_top = 20
+header_height = 46
+header_gap = 20
+title_size = 36
+title_weight = 400
+search_width = 520
+search_size = 17
+search_fill = "#160706"
+search_ring = "#c98a4e"
+search_ring_width = 3
+pill_radius = 10
+small_size = 15
+keys_button_width = 44
+keys_button_height = 38
+keys_button_fill = "#74301f"
+chip_height = 44
+chip_padding = 15
+chip_gap = 8
+chip_size = 16
+chip_weight = 400
+chip_fill = "#4a1d15"
+chip_on = "#ffe9c2"
+chip_on_text = "#160706"
+count_size = 16
+grid_top = 90
+grid_right = 12
+letter_width = 60
+letter_gap = 16
+letter_size = 50
+group_size = 20
+letter_weight = 400
+letter = "#ffcf4a"
+min_cover = 128
+column_gap = 16
+row_gap = 20
+section_gap = 30
+cover_radius = 12
+cover_shadow = "#3d1812"
+cover_shadow_y = 5
+placeholders = ["#1f4e6b", "#7a2e4d", "#2f6b5a", "#4a3f8c", "#b5532f", "#24567a", "#5d6b2e", "#8c3f78", "#1d6f78"]
+placeholder_text = "#ffffff8c"
+placeholder_size = 56
+ring = "#ffe9c2"
+ring_gap = 4
+ring_width = 5
+ring_glow = 30
+ring_glow_color = "#ff8a3c99"
+item_top = 10
+item_title_size = 16
+item_title_height = 21
+item_title_weight = 400
+item_selected = "#ffe9c2"
+item_artist_size = 14
+item_artist_height = 19
+item_weight = 400
+duet_size = 13
+duet_weight = 400
+duet_fill = "#ffffff"
+duet_text = "#160706"
+duet_inset = 7
+duet_padding = 8
+duet_height = 22
+duet_radius = 6
+strip_width = 44
+strip_size = 13
+strip_weight = 400
+keyboard_width = 360
+keyboard_columns = 6
+key_height = 46
+key_gap = 7
+key_radius = 8
+key_size = 20
+key_wide_size = 17
+key_weight = 400
+key_fill = "#74301f"
+backdrop_opacity = 0
+backdrop_dim = "#00000000"
+footer = "#160706"
+footer_height = 84
+footer_cover = 64
+footer_cover_radius = 12
+footer_gap = 18
+footer_title_size = 22
+footer_title_weight = 400
+footer_artist_size = 15
+footer_meta_size = 14
+footer_score_size = 16
+hints_height = 38
+button_height = 50
+button_gap = 12
+surprise_padding = 20
+surprise_size = 17
+surprise_weight = 400
+sing_padding = 34
+sing_size = 20
+sing_weight = 400
+empty_size = 22
+scroll_speed = 14
+item_stars_height = 18
+item_star_size = 14
+item_star_gap = 2
+footer_star_size = 22
+footer_star_gap = 3
+icon_size = 20
+icon_line = 2
+caret_width = 2
+
+[lineup]
+crown_width = 60          # the last winner's crown on their picture
+crown_x = 24
+crown_y = -30
+crown_turn = -9
+padding = 28
+title_top = 20
+title_size = 38
+title_weight = 400
+song_size = 19
+song_weight = 400
+song_sub_size = 15
+song_cover = 56
+song_cover_radius = 8
+header_gap = 14
+cards_top = 96
+card_gap = 18
+card_height = 444
+head_height = 48
+head_size = 22
+head_weight = 400
+head_icon = 20
+head_gap = 10
+head_padding = 16
+mic_size = 15
+mic_weight = 400
+avatar_top = 18
+avatar_size = 132
+avatar_ring = 4
+avatar_radius = 18
+out_opacity = 0.45
+arrow_size = 44
+arrow_radius = 8
+arrow_line = 3
+fill = "#74301f"
+name_top = 14
+name_size = 25
+name_weight = 400
+note_size = 15
+note_weight = 400
+rows_top = 14
+row_height = 44
+row_gap = 8
+row_padding = 14
+row_size = 16
+row_weight = 400
+row_value_weight = 400
+level_top = 16
+level_height = 10
+level_track = "#3d1812"
+empty_border = "#9a6a52"
+empty_line = 2
+empty_dash = 8
+empty_icon = 26
+empty_tag_size = 22
+empty_size = 17
+empty_gap = 12
+footer_height = 108
+footer_top = 12
+button_height = 50
+back_size = 17
+back_weight = 400
+back_padding = 22
+start_size = 20
+start_weight = 400
+start_padding = 38
+start_beat_grow = 0.06    # Start swells this much on the beat
+count_size = 17
+count_weight = 400
+hints_mid = 22
+dim = "#0e0403cc"
+dialog_width = 560
+dialog_padding = 28
+dialog_title_size = 30
+dialog_help_size = 15
+field_height = 52
+field_size = 22
+field_gap = 18
+caret_width = 2
+keyboard_columns = 10
+problem = "#ff8a80"
+
+# The pause menu, design 06. Panel and button colours come from [ui].
+[pause]
+veil = "#0e040380"
+top = 84
+width = 900
+left_width = 330
+padding_x = 26
+padding_y = 28
+outline = 4
+outline_color = "#ffe9c2"
+title_size = 46
+title_weight = 400
+sub_size = 16
+sub_weight = 400
+sub_gap = 6
+sub_after = 22
+lost = "#ffcf4a"
+button_height = 60
+button_gap = 12
+button_inset = 22
+button_radius = 8
+button_size = 20
+button_weight = 400
+control_height = 52
+label_size = 16
+label_weight = 400
+label_gap = 7
+group_gap = 17
+slider_height = 30
+stepper_width = 60
+stepper_symbol = 12
+stepper_stroke = 3
+hints_bottom = 22
+ask_top = 244
+ask_width = 480
+ask_padding = 30
+ask_title_size = 28
+ask_title_weight = 400
+ask_text_size = 17
+ask_text_gap = 8
+ask_buttons_gap = 12
+ask_button_height = 54
+ask_button_size = 18
+ask_button_weight = 400
+
+# The start screen, design 01-start-arcade.
+[start]
+scene = [
+  { kind = "glow", at = [640, -86, 960, 432], color = "#8f3420" },
+  { kind = "glow", at = [640, 806, 896, 396], color = "#8a3d10" },
+  { kind = "window", centre = [640, 492], radius = 340, color = "#3a100b" },
+  { kind = "glow", at = [640, 700, 340, 520], color = "#a83a17" },
+  { kind = "glow", at = [640, 740, 200, 260], color = "#ffab45d9" },
+  { kind = "arch", centre = [640, 492], radii = [466, 443, 420, 397, 374, 351], colors = ["#ff4d4d", "#ff9a3c", "#ffd84d", "#4fe08a", "#3fc3ff", "#8f7bff"], width = 13, glow = 26, core = "#ffffffb3", core_width = 2.5 },
+]
+# Bubbles rising in the arch: x, y, seconds to rise, delay, radius.
+bubbles = [
+  [174, 700, 5, 0.0, 3],
+  [197, 647, 7, 5.7, 4],
+  [220, 684, 9, 4.4, 5],
+  [243, 631, 6, 3.1, 6],
+  [266, 668, 8, 1.8, 3],
+  [289, 615, 5, 0.5, 4],
+  [1106, 652, 7, 6.2, 5],
+  [1083, 689, 9, 4.9, 6],
+  [1060, 636, 6, 3.6, 3],
+  [1037, 673, 8, 2.3, 4],
+  [1014, 620, 5, 1.0, 5],
+  [991, 657, 7, 6.7, 6],
+]
+bubble = "#fff6dc"
+title_two_lines = true
+title_glow = "#ff5a2c80"
+title_glow_size = 40
+veil = "#0e04031f"
+logo_size = 170
+logo_gap = 18
+logo_beat = 0.05          # the logo grows this much on the beat
+title_beat = 0.04         # and the title this much
+title_y = 205
+title_size = 76
+title_weight = 400
+title = "#fff3d6"
+title_shadow_offsets = []
+title_shadows = []
+press_y = 410
+press_size = 32
+press_weight = 400
+press = "#160706"
+press_fill = "#ffe9c2"
+press_padding_x = 34
+press_padding_y = 10
+press_radius = 14
+melody_top = 526
+melody_speed = 120
+melody_song_speed = 260   # the same for a song playing behind
+melody_step = 13
+melody_bar = 22
+melody_radius = 8
+melody_outline = 3
+melody_track = "#4a1d15"
+marker_sizes = [42, 34, 22]
+marker_colors = ["#ffffff", "#160706", "#ffe9c2"]
+marker_glow = 60
+marker_glow_color = "#ff823c99"
+song_y = 632             # the song playing behind
+quit_y = 678
+quit_size = 15
+quit_weight = 400
+quit = "#ffffff"
+
+# ---- Optional sections: a theme without them looks exactly as before ----
+
+[rainbow]
+colors = ["#ff4d4d", "#ff9a3c", "#ffd84d", "#4fe08a", "#3fc3ff", "#8f7bff", "#ff6bd6"]
+seconds_per_loop = 14
+bar_top_line = true            # the line above bottom bars
+progress = true                # the song's progress while singing
+
+[frame]                        # a neon tube along the left, top and right edge
+inset = 7
+width = 8
+radius = 54
+core_width = 2
+core = "#ffffffbf"
+glow_inner = "#ffbe6e99"
+glow_inner_radius = 6
+glow_outer = "#ff6e3c4d"
+glow_outer_radius = 18
+content_padding = [12, 22, 0, 22]   # top, right, bottom, left in menus
+singing_idle = 0.62            # its opacity while singing
+singing_golden = 1.0           # while anyone hits a golden note
+singing_fade = 0.25
+
+[cabinet]                      # the menus' background on ui.ground
+glow_top = "#8f3420"
+glow_bottom = "#8a3d10"
+slat_width = 64
+slat = "#00000029"
+slat_line = 2
+
+[button_glow]                  # behind accent buttons
+color = "#ffaa5059"
+radius = 20

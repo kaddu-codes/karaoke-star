@@ -63,6 +63,56 @@ pub enum Glyph {
     UpDown,
 }
 
+/// Symbols drawn as shapes, not text: the fonts don't have them, and a
+/// system font's look wouldn't match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Icon {
+    /// PlayStation's face buttons.
+    Cross,
+    Circle,
+    Square,
+    Triangle,
+    /// The Xbox and Steam menu button: three lines.
+    Menu,
+    Up,
+    Down,
+    Left,
+    Right,
+    /// Two arrows side by side, for adjusting and for moving up and down.
+    LeftRight,
+    UpDown,
+    /// The keyboard's Delete: a key with a cross.
+    Erase,
+    /// A music note, before a song's name (not in a key cap).
+    Note,
+}
+
+impl Icon {
+    /// Two symbols wide, not one.
+    pub fn is_wide(self) -> bool {
+        matches!(self, Icon::LeftRight | Icon::UpDown | Icon::Erase)
+    }
+}
+
+/// The icon a key cap's text stands for, if it is one.
+pub fn icon(text: &str) -> Option<Icon> {
+    match text {
+        "✕" => Some(Icon::Cross),
+        "○" => Some(Icon::Circle),
+        "□" => Some(Icon::Square),
+        "△" => Some(Icon::Triangle),
+        "☰" => Some(Icon::Menu),
+        "↑" => Some(Icon::Up),
+        "↓" => Some(Icon::Down),
+        "←" => Some(Icon::Left),
+        "→" => Some(Icon::Right),
+        "← →" => Some(Icon::LeftRight),
+        "↑ ↓" => Some(Icon::UpDown),
+        "⌫" => Some(Icon::Erase),
+        _ => None,
+    }
+}
+
 /// The text inside a hint's key cap.
 pub fn glyph(glyph: Glyph, symbols: Symbols) -> &'static str {
     let Some(pad) = symbols.pad else {
@@ -113,7 +163,8 @@ pub fn glyph(glyph: Glyph, symbols: Symbols) -> &'static str {
         (Action::NextLetter, Nintendo) => "ZR",
         (Action::PreviousLetter, _) => "L2",
         (Action::NextLetter, _) => "R2",
-        (Action::Pause, Xbox) => "Menu",
+        // Three lines on the Menu button since the Xbox One.
+        (Action::Pause, Xbox) => "☰",
         (Action::Pause, PlayStation) => "Options",
         (Action::Pause, Nintendo) => "+",
         (Action::Pause, Steam) => "☰",
@@ -171,10 +222,7 @@ mod tests {
         let random = Glyph::Action(Action::Random);
         let pause = Glyph::Action(Action::Pause);
         let rows = [
-            (
-                PadKind::Xbox,
-                ["A", "B", "X", "Y", "LB RB", "LT RT", "Menu"],
-            ),
+            (PadKind::Xbox, ["A", "B", "X", "Y", "LB RB", "LT RT", "☰"]),
             (
                 PadKind::PlayStation,
                 ["✕", "○", "□", "△", "L1 R1", "L2 R2", "Options"],
@@ -201,6 +249,45 @@ mod tests {
         };
         assert_eq!(glyph(confirm, keys), "Enter");
         assert_eq!(glyph(Glyph::Tabs, keys), "PgUp PgDn");
+    }
+
+    #[test]
+    fn playstation_and_steam_symbols_are_drawn_as_icons() {
+        let face = [
+            (Action::Confirm, Icon::Cross),
+            (Action::Back, Icon::Circle),
+            (Action::Search, Icon::Square),
+            (Action::Random, Icon::Triangle),
+        ];
+        for (action, want) in face {
+            let text = glyph(Glyph::Action(action), pad(PadKind::PlayStation));
+            assert_eq!(icon(text), Some(want), "{action:?}");
+        }
+        for kind in [PadKind::Xbox, PadKind::Steam] {
+            let menu = glyph(Glyph::Action(Action::Pause), pad(kind));
+            assert_eq!(icon(menu), Some(Icon::Menu), "{kind:?}");
+        }
+        // Arrows and Delete, on the keyboard and on every controller.
+        let keys = Symbols {
+            pad: None,
+            swap: false,
+        };
+        for symbols in [keys, pad(PadKind::Xbox), pad(PadKind::Nintendo)] {
+            let shown = |g| icon(glyph(g, symbols));
+            assert_eq!(shown(Glyph::LeftRight), Some(Icon::LeftRight));
+            assert_eq!(shown(Glyph::UpDown), Some(Icon::UpDown));
+            assert_eq!(shown(Glyph::Action(Action::Up)), Some(Icon::Up));
+            assert_eq!(shown(Glyph::Action(Action::Down)), Some(Icon::Down));
+            assert_eq!(shown(Glyph::Action(Action::Left)), Some(Icon::Left));
+            assert_eq!(shown(Glyph::Action(Action::Right)), Some(Icon::Right));
+            assert_eq!(shown(Glyph::Action(Action::Erase)), Some(Icon::Erase));
+        }
+        // Letters stay text.
+        assert_eq!(
+            icon(glyph(Glyph::Action(Action::Confirm), pad(PadKind::Xbox))),
+            None
+        );
+        assert_eq!(icon("Options"), None);
     }
 
     #[test]

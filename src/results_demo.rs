@@ -104,8 +104,14 @@ fn info(players: usize) -> ResultsInfo {
     }
 }
 
-pub fn run(players: usize) -> Result<()> {
-    let theme = Theme::clean();
+/// `theme`: "clean" (the default), "arcade" or "jukebox".
+pub fn run(players: usize, theme: &str) -> Result<()> {
+    let make = match theme {
+        "arcade" => Theme::arcade,
+        "jukebox" => Theme::jukebox,
+        _ => Theme::clean,
+    };
+    let theme = make();
     let family = theme.font.clone();
     let fonts = std::thread::Builder::new()
         .name("font loader".into())
@@ -120,8 +126,12 @@ pub fn run(players: usize) -> Result<()> {
     let mut covers = Covers::new(Thumbs::new(None));
     let mut screen = ResultsScreen::new(theme, sample(players), info(players), &mut text);
     let mut last_frame = Instant::now();
+    let mut shot = crate::devshot::DevShot::from_env();
     loop {
         let mut presses = Vec::new();
+        if let Some(shot) = &mut shot {
+            presses.extend(shot.presses(Instant::now()));
+        }
         for event in app.events.poll_iter() {
             if matches!(event, Event::Quit { .. }) {
                 return Ok(());
@@ -141,8 +151,7 @@ pub fn run(players: usize) -> Result<()> {
             ResultsNext::NextSong | ResultsNext::ChangePlayers => return Ok(()),
             // Again from the start, to watch the count once more.
             ResultsNext::SingAgain => {
-                screen =
-                    ResultsScreen::new(Theme::clean(), sample(players), info(players), &mut text);
+                screen = ResultsScreen::new(make(), sample(players), info(players), &mut text);
             }
         }
         let (width, height) = app.window.size_in_pixels();
@@ -150,6 +159,12 @@ pub fn run(players: usize) -> Result<()> {
         text.begin_frame();
         covers.begin_frame();
         screen.draw(&mut list, &mut text, input.symbols(), &mut covers);
+        if let Some(shot) = &shot
+            && shot.ready(Instant::now())
+        {
+            let (w, h, rgb) = app.gpu.capture(&app.window, &list, text.take_uploads())?;
+            return shot.save(w, h, &rgb);
+        }
         app.gpu.render(&app.window, &list, text.take_uploads())?;
     }
 }

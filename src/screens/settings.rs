@@ -11,6 +11,9 @@
 //! sets each mic's delay from what it heard (`mictest`). Profiles changes the records and sends them to the store
 //! thread like the players screen does.
 
+use crate::sound::{self, Cue};
+use crate::ui::motion::{self, Appear};
+use crate::ui::neon;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
@@ -105,8 +108,10 @@ enum RowId {
     Output,
     Music,
     Singer,
+    SameLoudness,
     Preview,
     PreviewVolume,
+    Effects,
     Scoring,
     Speed,
     GuestLevel,
@@ -274,9 +279,10 @@ fn choice<T: PartialEq + Copy>(options: &[(T, &str)], value: T) -> Control {
     )
 }
 
-const THEMES: [(ThemeName, &str); 2] = [
+const THEMES: [(ThemeName, &str); 3] = [
     (ThemeName::Clean, strings::THEME_CLEAN),
     (ThemeName::Arcade, strings::THEME_ARCADE),
+    (ThemeName::Jukebox, strings::THEME_JUKEBOX),
 ];
 const SPARKLE_LEVELS: [(SparkleLevel, &str); 3] = [
     (SparkleLevel::Full, strings::SPARKLES_FULL),
@@ -413,6 +419,12 @@ fn rows(section: Section, s: &Settings, facts: &Facts) -> Vec<Row> {
                 Control::Percent(i32::from(s.sound.original_singer), 100),
             ),
             row(
+                RowId::SameLoudness,
+                SAME_LOUDNESS,
+                SAME_LOUDNESS_HELP,
+                Control::Switch(s.sound.same_loudness),
+            ),
+            row(
                 RowId::Preview,
                 PREVIEW,
                 PREVIEW_HELP,
@@ -423,6 +435,12 @@ fn rows(section: Section, s: &Settings, facts: &Facts) -> Vec<Row> {
                 PREVIEW_VOLUME,
                 "",
                 Control::Percent(i32::from(s.sound.preview_volume), 100),
+            ),
+            row(
+                RowId::Effects,
+                EFFECTS,
+                EFFECTS_HELP,
+                Control::Percent(i32::from(s.sound.effects), 100),
             ),
         ],
         Section::Singing => vec![
@@ -636,25 +654,37 @@ fn store(s: &mut Settings, facts: &Facts, id: RowId, control: &Control) {
         _ => None,
     };
     match id {
-        RowId::Theme => s.look.theme = THEMES[pick(control).min(1)].0,
-        RowId::Sparkles => s.look.sparkles = SPARKLE_LEVELS[pick(control).min(2)].0,
-        RowId::Large => s.look.large = SIZES[pick(control).min(1)].0,
+        RowId::Theme => s.look.theme = THEMES[pick(control).min(THEMES.len() - 1)].0,
+        RowId::Sparkles => {
+            s.look.sparkles = SPARKLE_LEVELS[pick(control).min(SPARKLE_LEVELS.len() - 1)].0
+        }
+        RowId::Large => s.look.large = SIZES[pick(control).min(SIZES.len() - 1)].0,
         RowId::Syllables => s.look.syllables_on_notes = Some(on),
-        RowId::Background => s.video.background = BACKGROUNDS[pick(control).min(2)].0,
+        RowId::Background => {
+            s.video.background = BACKGROUNDS[pick(control).min(BACKGROUNDS.len() - 1)].0
+        }
         RowId::Dimming => s.video.dimming = Some(percent),
         RowId::Fullscreen => s.video.fullscreen = on,
         RowId::Monitor => s.video.monitor = name(control),
         RowId::Output => s.sound.output = name(control),
         RowId::Music => s.sound.music = percent,
         RowId::Singer => s.sound.original_singer = percent,
+        RowId::SameLoudness => s.sound.same_loudness = on,
         RowId::Preview => s.sound.preview = on,
         RowId::PreviewVolume => s.sound.preview_volume = percent,
+        RowId::Effects => s.sound.effects = percent,
         RowId::Scoring => s.singing.scoring = on,
-        RowId::Speed => s.singing.scroll_speed = SPEEDS[pick(control).min(2)].0,
-        RowId::GuestLevel => s.singing.guest_difficulty = LEVELS[pick(control).min(2)].0,
-        RowId::Symbols => s.controls.symbols = SYMBOL_SETS[pick(control).min(4)].0,
+        RowId::Speed => s.singing.scroll_speed = SPEEDS[pick(control).min(SPEEDS.len() - 1)].0,
+        RowId::GuestLevel => {
+            s.singing.guest_difficulty = LEVELS[pick(control).min(LEVELS.len() - 1)].0
+        }
+        RowId::Symbols => {
+            s.controls.symbols = SYMBOL_SETS[pick(control).min(SYMBOL_SETS.len() - 1)].0
+        }
         RowId::Swap => s.controls.swap_ab = on,
-        RowId::Language => s.controls.language = LANGUAGES[pick(control).min(1)].0,
+        RowId::Language => {
+            s.controls.language = LANGUAGES[pick(control).min(LANGUAGES.len() - 1)].0
+        }
         RowId::Mic(k) => {
             if let Some(name) = facts.mics.get(k) {
                 s.mics.sensitivity.insert(name.clone(), percent);
@@ -800,6 +830,9 @@ pub struct SettingsScreen {
     from_keyboard: bool,
     /// "Delete this profile?": `true` when Delete is focused.
     ask: Option<bool>,
+    /// The question coming in, and the section's page.
+    ask_appear: Appear,
+    page_appear: Appear,
     mic_test: Option<MicTest>,
     /// The first row shown: a long section scrolls to keep focus in view.
     first_row: usize,
@@ -848,6 +881,8 @@ impl SettingsScreen {
             dialog: None,
             from_keyboard: false,
             ask: None,
+            ask_appear: Appear::default(),
+            page_appear: Appear::default(),
             mic_test: None,
             first_row: 0,
         };
@@ -928,6 +963,11 @@ impl SettingsScreen {
         !self.mics.is_empty() || self.listing.is_some() || self.mic_test.is_some()
     }
 
+    /// "Test mics" is under way: no other sounds, the mics would hear them.
+    pub fn is_testing(&self) -> bool {
+        self.mic_test.is_some() || self.facts.mic_testing.is_some()
+    }
+
     /// The file "Test mics" plays, once it is written.
     pub fn mic_test_file(&self) -> Option<&Path> {
         self.facts.mic_test_file.as_deref()
@@ -947,6 +987,7 @@ impl SettingsScreen {
 
     /// The beeps could not be played (rule 5: said, not a crash).
     pub fn mic_test_failed(&mut self) {
+        sound::cue(Cue::Cant);
         self.mic_test = None;
         self.facts.mic_testing = None;
         self.facts.mic_test_failed = true;
@@ -1216,7 +1257,7 @@ impl SettingsScreen {
                     profile.avatar = avatar.clone();
                 }
             }
-            RowId::ProfileLevel => profile.difficulty = LEVELS[pick.min(2)].0,
+            RowId::ProfileLevel => profile.difficulty = LEVELS[pick.min(LEVELS.len() - 1)].0,
             _ => return,
         }
         writer.send(Write::Profile(profile.clone()));
@@ -1364,7 +1405,10 @@ impl SettingsScreen {
                             );
                             self.dialog = Some((None, dialog));
                         }
-                        RowId::DeleteProfile => self.ask = Some(false),
+                        RowId::DeleteProfile => {
+                            self.ask = Some(false);
+                            self.ask_appear.restart();
+                        }
                         id => {
                             if let Some(control) = confirmed(&row.control) {
                                 self.apply(id, &control, records, writer);
@@ -1433,6 +1477,7 @@ impl SettingsScreen {
         }
         self.section = i;
         self.first_row = 0;
+        self.page_appear.restart();
         if let Target::Nav(_) = self.focus {
             self.focus = Target::Nav(i);
         }
@@ -1643,7 +1688,7 @@ impl SettingsScreen {
         let Some(laid) = &self.laid else { return };
         let bar = HintBar::top(theme, list);
 
-        list.rect(0.0, 0.0, list.width, list.height, &Shape::filled(ui.ground));
+        neon::ground(list, &self.theme);
         list.rect(0.0, 0.0, w.nav_width, bar, &Shape::filled(ui.card));
         text.draw(
             list,
@@ -1659,6 +1704,8 @@ impl SettingsScreen {
             }
         }
 
+        // A section's page slides in from the right when picked.
+        let page = list.mark();
         let content_x = w.nav_width + w.content_padding;
         let heading_y = w.content_top + (w.control_height - laid.heading.height) / 2.0;
         text.draw(list, &laid.heading, content_x, heading_y, |_| ui.text);
@@ -1840,6 +1887,8 @@ impl SettingsScreen {
             }
         }
 
+        let amount = self.page_appear.amount(w.motion_in);
+        motion::arrive(list, page, amount, (w.motion_distance, 0.0));
         self.hints.draw(list, text, theme, symbols);
         if let Some(rect) = rect_of(Target::Close) {
             let focused = self.focus == Target::Close;
@@ -1885,7 +1934,7 @@ impl SettingsScreen {
                 list,
                 text,
                 (&blocks.0, &blocks.1, &blocks.2, &blocks.3),
-                yes,
+                (yes, &self.ask_appear),
             );
         }
     }
@@ -2206,6 +2255,14 @@ mod tests {
             }
         }
         SettingsNext::Stay
+    }
+
+    #[test]
+    fn every_theme_can_be_picked() {
+        let mut text = Text::built_in_only();
+        let mut s = screen(&mut text);
+        send(&mut s, &mut text, &[press(Action::Right); 3]);
+        assert_eq!(s.settings().look.theme, ThemeName::Jukebox);
     }
 
     #[test]

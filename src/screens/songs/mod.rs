@@ -15,7 +15,7 @@
 pub mod list;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::gpu::draw::{DrawList, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
@@ -31,6 +31,8 @@ use crate::strings;
 use crate::theme::{Rgba, Theme};
 use crate::ui::hints::HintBar;
 use crate::ui::key_caps::KeyCaps;
+use crate::ui::motion::{self, Appear};
+use crate::ui::neon;
 use crate::ui::text_cache::TextCache;
 use crate::ui::widgets::{self, ButtonKind, KeyOn};
 use crate::ui::{Rect, focus};
@@ -123,6 +125,11 @@ pub struct SongsScreen {
     /// The last frame's size in design units.
     size: (f32, f32),
     seed: u64,
+    /// The preview's beat, 1 on it falling to 0.
+    beat: f32,
+    /// The keyboard sliding in, and the selected song's details.
+    keyboard_appear: Appear,
+    footer_appear: Appear,
 }
 
 impl SongsScreen {
@@ -159,6 +166,9 @@ impl SongsScreen {
             item_width: 0.0,
             size: (1280.0, 720.0),
             seed: 0x9e37_79b9_7f4a_7c15,
+            beat: 0.0,
+            keyboard_appear: Appear::default(),
+            footer_appear: Appear::default(),
         };
         screen.set_hints();
         screen
@@ -297,6 +307,45 @@ impl SongsScreen {
         Some((song.audio.clone()?, song.preview_s))
     }
 
+    /// How hard the preview's beat hits now, 1 to 0: Sing swells with it.
+    pub fn set_beat(&mut self, beat: f32) {
+        self.beat = beat;
+    }
+
+    /// A different random start each run (any value but 0).
+    pub fn set_seed(&mut self, seed: u64) {
+        self.seed = seed.max(1);
+    }
+
+    /// A song with sound at random, other than `not`: for the start screen.
+    pub fn random_song(&mut self, not: Option<&Path>) -> Option<LibrarySong> {
+        let random = self.next_random();
+        let pool: Vec<&LibrarySong> = self
+            .entries
+            .iter()
+            .map(|e| &e.song)
+            .filter(|s| s.audio.is_some() && Some(s.path.as_path()) != not)
+            .collect();
+        if pool.is_empty() {
+            return None;
+        }
+        Some(pool[(random % pool.len() as u64) as usize].clone())
+    }
+
+    /// Selects the song at `path`, already playing: its preview goes on
+    /// without the wait.
+    pub fn select_playing(&mut self, path: PathBuf) {
+        self.rebuild(Some(path));
+        self.since = PREVIEW_AFTER_S;
+    }
+
+    /// The selected song's preview at once, without the wait: for the
+    /// settings, which keep the music going.
+    pub fn selected_preview(&self) -> Option<(PathBuf, f64)> {
+        let song = self.selected_song()?;
+        Some((song.audio.clone()?, song.preview_s))
+    }
+
     pub fn is_animating(&self) -> bool {
         let target = self.scroll_target();
         (self.scroll - target).abs() > 0.5
@@ -388,20 +437,29 @@ impl SongsScreen {
         if at != self.selected && at < self.spots.len() {
             self.selected = at;
             self.since = 0.0;
+            self.footer_appear.restart();
             self.changing.footer = None;
         }
     }
 
     fn open_keyboard(&mut self) {
+        if !self.keyboard {
+            self.keyboard_appear.restart();
+        }
         self.keyboard = true;
         self.focus = self.first_key().map_or(Focus::Search, Focus::Key);
     }
 
-    fn surprise(&mut self) {
-        // xorshift: any song will do, it needn't be good randomness.
+    /// xorshift: any song will do, it needn't be good randomness.
+    fn next_random(&mut self) -> u64 {
         self.seed ^= self.seed << 13;
         self.seed ^= self.seed >> 7;
         self.seed ^= self.seed << 17;
+        self.seed
+    }
+
+    fn surprise(&mut self) {
+        self.next_random();
         let pool: Vec<usize> = list::groups(&self.entries, self.filter, "")
             .into_iter()
             .flat_map(|g| g.items)
@@ -886,13 +944,7 @@ impl SongsScreen {
     fn draw_backdrop(&mut self, list: &mut DrawList, covers: &mut Covers) {
         let theme = &self.theme;
         let s = &theme.songs;
-        list.rect(
-            0.0,
-            0.0,
-            list.width,
-            list.height,
-            &Shape::filled(theme.ui.ground),
-        );
+        neon::ground(list, theme);
         if s.backdrop_opacity > 0.0
             && let Some(cover) = self.selected_song().and_then(|song| song.cover.clone())
         {
@@ -928,6 +980,7 @@ impl SongsScreen {
         let left = self.grid_left();
         let row_h = self.row_height(grid);
         let selected_rect = self.selected_rect();
+        let beat = self.beat;
         let (scroll, selected_at, grid_focused) =
             (self.scroll, self.selected, self.focus == Focus::Grid);
         let Self {
@@ -1044,12 +1097,14 @@ impl SongsScreen {
         list.cover_uploads.extend(uploads);
 
         // The ring around the selected cover, when the grid has focus.
+        // It glides from cover to cover, and swells and glows on the
+        // preview's beat.
         if grid_focused && let Some(rect) = selected_rect {
-            let out = s.ring_gap + s.ring_width;
-            let ring = rect.grown(out);
+            let out = s.ring_gap + s.ring_width + s.ring_beat_grow * beat;
+            let ring = motion::glide(rect, theme.widgets.motion_glide).grown(out);
             let shape = Shape::rounded(Rgba::TRANSPARENT, s.cover_radius + out)
                 .with_outline(s.ring_width, s.ring)
-                .with_glow(s.ring_glow, s.ring_glow_color);
+                .with_glow(s.ring_glow + s.ring_beat_glow * beat, s.ring_glow_color);
             list.rect(ring.x, ring.y, ring.w, ring.h, &shape);
         }
 
@@ -1104,6 +1159,10 @@ impl SongsScreen {
         let s = &theme.songs;
         let ui = &theme.ui;
         let Some(laid) = &self.laid else { return };
+        // It slides in from the left, its side.
+        let mark = list.mark();
+        let w = &theme.widgets;
+        let amount = self.keyboard_appear.amount(w.motion_in);
         for (k, rect) in self.key_rects().into_iter().enumerate() {
             let ok = self.keys_ok[k];
             let focused = self.focus == Focus::Key(k);
@@ -1138,6 +1197,7 @@ impl SongsScreen {
                 _ => widgets::centred(list, text, label, rect, ink),
             }
         }
+        motion::arrive(list, mark, amount, (-w.motion_distance, 0.0));
     }
 
     fn draw_header(&self, list: &mut DrawList, text: &mut Text) {
@@ -1314,18 +1374,12 @@ impl SongsScreen {
             list.height - top,
             &Shape::filled(s.footer),
         );
-        if let Some(line) = ui.bar_top_line.0 {
-            list.rect(
-                0.0,
-                top,
-                list.width,
-                theme.widgets.bar_line,
-                &Shape::filled(line),
-            );
-        }
+        neon::bar_line(list, theme, (0.0, top, list.width, theme.widgets.bar_line));
         let mid = top + s.footer_height / 2.0 + (s.footer_height - s.footer_cover) / 4.0;
         let cover_y = mid - s.footer_cover / 2.0;
         let mut uploads = Vec::new();
+        // A newly selected song's details rise a little into place.
+        let details = list.mark();
         if let Some(e) = self.selected_entry() {
             let song = &self.entries[e].song;
             let rect = Rect::new(s.padding, cover_y, s.footer_cover, s.footer_cover);
@@ -1354,6 +1408,9 @@ impl SongsScreen {
             }
         }
         list.cover_uploads.extend(uploads);
+        let w = &theme.widgets;
+        let amount = self.footer_appear.amount(w.motion_in);
+        motion::arrive(list, details, amount, (0.0, w.motion_small));
         if let Some(laid) = &self.laid {
             let confirm = self.caps.get(Glyph::Action(Action::Confirm));
             let random = self.caps.get(Glyph::Action(Action::Random));
@@ -1362,6 +1419,15 @@ impl SongsScreen {
                 laid.surprise.width + 2.0 * s.surprise_padding + widgets::key_room(theme, random);
             let by = mid - s.button_height / 2.0;
             let sing = Rect::new(list.width - s.padding - sing_w, by, sing_w, s.button_height);
+            // Sing swells on the preview's beat.
+            let grow = s.beat_grow * self.beat;
+            let (gw, gh) = (sing.w * grow, sing.h * grow);
+            let sing_drawn = Rect::new(
+                sing.x - gw / 2.0,
+                sing.y - gh / 2.0,
+                sing.w + gw,
+                sing.h + gh,
+            );
             let surprise = Rect::new(
                 sing.x - s.button_gap - surprise_w,
                 by,
@@ -1383,7 +1449,7 @@ impl SongsScreen {
                 list,
                 text,
                 theme,
-                sing,
+                sing_drawn,
                 (&laid.sing, confirm),
                 ButtonKind::Primary,
                 false,

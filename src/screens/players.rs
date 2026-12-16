@@ -31,7 +31,9 @@ use crate::strings;
 use crate::theme::{Rgba, Theme};
 use crate::ui::hints::HintBar;
 use crate::ui::key_caps::KeyCaps;
+use crate::ui::motion::{self, Appear};
 use crate::ui::name_dialog::{DialogEvent, NameDialog};
+use crate::ui::neon;
 use crate::ui::text_cache::TextCache;
 use crate::ui::widgets::{self, ButtonKind};
 use crate::ui::{Rect, focus};
@@ -62,6 +64,9 @@ enum Focus {
 }
 
 /// A connected mic's card.
+/// Cards come in one after another, this far apart.
+const CARD_STAGGER_S: f32 = 0.06;
+
 #[derive(Debug, Clone, PartialEq)]
 struct Card {
     slot: usize,
@@ -71,6 +76,8 @@ struct Card {
     /// A guest's difficulty on this card.
     guest_difficulty: Difficulty,
     level: f32,
+    /// The card coming in, after the ones before it.
+    appear: Appear,
 }
 
 /// The name dialog for a new singer on card `slot`.
@@ -105,9 +112,13 @@ pub struct PlayersScreen {
     /// The buttons shown on Back to songs and Start.
     caps: KeyCaps,
     crown: Crown,
+    /// The parts' singers from the file, by part.
+    part_names: Vec<Option<String>>,
     heard: Vec<Heard>,
     /// The last frame's size in design units.
     size: (f32, f32),
+    /// The preview's beat, 1 on it falling to 0.
+    beat: f32,
 }
 
 impl PlayersScreen {
@@ -115,6 +126,24 @@ impl PlayersScreen {
     /// Who wears the crown from the last song.
     pub fn set_crown(&mut self, crown: Crown) {
         self.crown = crown;
+    }
+
+    /// How hard the preview's beat hits now, 1 to 0: Start swells with it.
+    pub fn set_beat(&mut self, beat: f32) {
+        self.beat = beat;
+    }
+
+    /// The duet's parts by the singers the file names (`#P1`, `#P2`).
+    pub fn set_part_names(&mut self, names: Vec<Option<String>>) {
+        self.part_names = names;
+    }
+
+    /// "Elton John", or "Part 1" when the file names nobody.
+    fn part_name(&self, part: usize) -> String {
+        match self.part_names.get(part) {
+            Some(Some(name)) if !name.trim().is_empty() => name.trim().to_owned(),
+            _ => strings::part(part as u8 + 1),
+        }
     }
 
     pub fn new(
@@ -168,8 +197,10 @@ impl PlayersScreen {
             cache: TextCache::default(),
             caps: KeyCaps::new(&[Glyph::Action(Action::Back), Glyph::Action(Action::Pause)]),
             crown: Crown::default(),
+            part_names: Vec::new(),
             heard: Vec::new(),
             size: (1280.0, 720.0),
+            beat: 0.0,
         };
         for &slot in slots.iter().take(4) {
             screen.add_card(slot, records, guest);
@@ -197,6 +228,7 @@ impl PlayersScreen {
             part: None,
             guest_difficulty: guest,
             level: 0.0,
+            appear: Appear::after(CARD_STAGGER_S * slot as f32),
         });
         self.cards.sort_by_key(|c| c.slot);
     }
@@ -670,8 +702,7 @@ impl PlayersScreen {
     ) {
         self.size = (list.width, list.height);
         text.set_family(&self.theme.font);
-        let ui = &self.theme.ui;
-        list.rect(0.0, 0.0, list.width, list.height, &Shape::filled(ui.ground));
+        neon::ground(list, &self.theme);
         let mut uploads = Vec::new();
         self.draw_header(list, text, covers, &mut uploads);
         for slot in 0..4 {
@@ -766,6 +797,7 @@ impl PlayersScreen {
         card: &Card,
         records: &Records,
     ) {
+        let mark = list.mark();
         let r = self.card_rect(card.slot);
         let (name_y, note_y, rows_y) = self.card_rows(r);
         let part = self.part_of(card.slot);
@@ -942,7 +974,7 @@ impl PlayersScreen {
                 rows.push((
                     Spot::Part,
                     strings::tr(strings::SINGS),
-                    strings::part(part as u8 + 1),
+                    self.part_name(part),
                 ));
             }
             rows.push((
@@ -973,9 +1005,14 @@ impl PlayersScreen {
                     row_mid - block.height / 2.0,
                     |_| ui.text_soft,
                 );
-                let block =
-                    self.cache
-                        .get(text, &value, TextStyle::new(l.row_size, l.row_value_weight));
+                // A long part name ("Elton John") is cut to fit beside it.
+                let room = rect.w - 3.0 * l.row_padding - block.width;
+                let block = self.cache.fitted(
+                    text,
+                    &value,
+                    TextStyle::new(l.row_size, l.row_value_weight),
+                    room,
+                );
                 text.draw(
                     list,
                     block,
@@ -1007,6 +1044,7 @@ impl PlayersScreen {
             let w = (inner_w * level).max(h);
             list.rect(inner, bar_y, w, h, &Shape::rounded(color, h / 2.0));
         }
+        motion::come_in(list, mark, &card.appear, &self.theme);
     }
 
     fn draw_empty(&mut self, list: &mut DrawList, text: &mut Text, slot: usize) {
@@ -1067,15 +1105,7 @@ impl PlayersScreen {
             l.footer_height,
             &Shape::filled(ui.bar),
         );
-        if let Some(line) = ui.bar_top_line.0 {
-            list.rect(
-                0.0,
-                top,
-                list.width,
-                theme.widgets.bar_line,
-                &Shape::filled(line),
-            );
-        }
+        neon::bar_line(list, theme, (0.0, top, list.width, theme.widgets.bar_line));
         let (back, start) = self.footer_buttons();
         let dialog_open = self.dialog.is_some();
         self.caps.prepare(text, theme, symbols);
@@ -1105,11 +1135,20 @@ impl PlayersScreen {
         );
         let w = label.width + 2.0 * l.start_padding + widgets::key_room(theme, start_cap);
         let start = Rect::new(start.x + start.w - w, start.y, w, start.h);
+        // Start swells on the preview's beat.
+        let grow = l.start_beat_grow * self.beat;
+        let (gw, gh) = (start.w * grow, start.h * grow);
+        let start_drawn = Rect::new(
+            start.x - gw / 2.0,
+            start.y - gh / 2.0,
+            start.w + gw,
+            start.h + gh,
+        );
         widgets::keyed_button(
             list,
             text,
             theme,
-            start,
+            start_drawn,
             (label, start_cap),
             ButtonKind::Primary,
             !dialog_open && self.focus == Focus::Start,
@@ -1353,6 +1392,16 @@ mod tests {
         press(&mut s, Action::Confirm, &mut r);
         assert_eq!(s.focus, Focus::Start);
         assert_eq!(press(&mut s, Action::Confirm, &mut r), PlayersNext::Start);
+    }
+
+    #[test]
+    fn parts_are_named_after_their_singers() {
+        let r = records();
+        let mut s = screen(&[0, 1], true, &r);
+        assert_eq!(s.part_name(0), "Part 1");
+        s.set_part_names(vec![Some("Elton John".to_owned()), Some(" ".to_owned())]);
+        assert_eq!(s.part_name(0), "Elton John");
+        assert_eq!(s.part_name(1), "Part 2");
     }
 
     #[test]

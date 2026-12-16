@@ -26,11 +26,13 @@ use crate::scoring::{self, Difficulty, POINTS_PER_STAR};
 use crate::screens::covers::Covers;
 use crate::screens::sing::{PlayerResult, Results};
 use crate::screens::sparkles::Sparkles;
+use crate::sound::{self, Cue};
 use crate::store::records::NameProblem;
 use crate::strings;
 use crate::theme::{Results as ResultsTheme, Rgba, Theme};
 use crate::ui::Rect;
 use crate::ui::name_dialog::{DialogEvent, NameDialog};
+use crate::ui::neon;
 use crate::ui::widgets::{self, ButtonKind};
 
 /// The design's timeline, in seconds from the screen appearing.
@@ -134,6 +136,14 @@ pub struct ResultsScreen {
     sparkles: Sparkles,
     crown_sparked: bool,
     scoring_off: bool,
+    /// Stars filled so far, to sound each new one.
+    stars_heard: u32,
+    /// The applause has played.
+    cheered: bool,
+    /// Someone set a personal best or the song's record.
+    record: bool,
+    /// Stars that have burst into sparkles, by card.
+    stars_sparked: Vec<usize>,
     waiting: TextBlock,
     title: TextBlock,
     title_small: TextBlock,
@@ -272,6 +282,11 @@ impl ResultsScreen {
             list_amount: 0.0,
             sparkles: Sparkles::default(),
             crown_sparked: false,
+            stars_heard: 0,
+            stars_sparked: Vec::new(),
+            cheered: false,
+            record: !info.scoring_off
+                && (info.song_record || info.players.iter().any(|p| p.personal_best)),
             theme,
             dialog: None,
             from_keyboard: false,
@@ -334,6 +349,7 @@ impl ResultsScreen {
         // A long frame (the window was moved) shouldn't skip the show.
         self.t += dt.min(0.1);
         self.from_keyboard = from_keyboard;
+        self.cue_sounds();
         if let Some((_, dialog)) = &mut self.dialog {
             dialog.typed(typed);
         }
@@ -356,6 +372,26 @@ impl ResultsScreen {
         self.list_amount += (target - self.list_amount).clamp(-step, step);
         self.sparkles.update(dt);
         ResultsNext::Stay
+    }
+
+    /// A sound for each star as it fills, and applause when the crown
+    /// lands (with a fanfare for a personal best or record).
+    fn cue_sounds(&mut self) {
+        if !self.scoring_off {
+            let totals: Vec<u32> = self.cards.iter().map(|c| c.result.outcome.total).collect();
+            let stars = stars_filled(&totals, pace(self.top, self.t));
+            if stars > self.stars_heard {
+                self.stars_heard = stars;
+                sound::cue(Cue::Star);
+            }
+        }
+        if !self.cheered && self.t >= LAND {
+            self.cheered = true;
+            sound::cue(Cue::Applause);
+            if self.record {
+                sound::cue(Cue::Best);
+            }
+        }
     }
 
     fn on_dialog(&mut self, action: Action) {
@@ -430,7 +466,12 @@ impl ResultsScreen {
         let top = list.top_offset();
         let t = self.t;
         let open = self.list_amount as f32;
-        list.rect(0.0, 0.0, list.width, list.height, &Shape::filled(ui.ground));
+        neon::ground(list, &self.theme);
+        let left = (list.width - 1280.0) / 2.0;
+        neon::draw_scene(list, &r.scene, (left, top));
+        // Something behind the cards would shine through a faded one: a
+        // theme with a scene darkens them instead.
+        let darken = !r.scene.is_empty();
 
         // The title, and the margin under it while the list is closed.
         let landed = t >= LAND;
@@ -460,16 +501,19 @@ impl ResultsScreen {
         let total = width * n + r.card_gap * (n - 1.0);
         let cards_top = r.cards_top + (r.cards_top_small - r.cards_top) * open + top;
         let run = progress(t, COUNT, STOP);
-        let pace = f64::from(self.top) * (1.0 - (1.0 - run) * (1.0 - run));
+        let pace = pace(self.top, t);
         let crown_p = progress(t, CROWN, LAND);
         let someone_won = self.cards.iter().any(|c| c.won);
+        let mut filled_stars = Vec::new();
         for (i, card) in self.cards.iter_mut().enumerate() {
             let x = (list.width - total) / 2.0 + i as f32 * (width + r.card_gap);
-            let alpha = if card.won || !someone_won {
+            let dim = if card.won || !someone_won {
                 1.0
             } else {
                 1.0 - (1.0 - LOSER_DIM) * crown_p as f32
             };
+            let (alpha, shade) = if darken { (1.0, dim) } else { (dim, 1.0) };
+            let card_mark = list.mark();
             let shown = (f64::from(card.result.outcome.total)).min(pace).round() as u32;
             if !self.scoring_off && card.shown.as_ref().is_none_or(|(s, _)| *s != shown) {
                 let style = TextStyle::new(r.score_size, r.score_weight);
@@ -481,7 +525,7 @@ impl ResultsScreen {
                 list.cover_uploads.extend(uploads);
                 slot
             });
-            draw_card(
+            let stars = draw_card(
                 list,
                 text,
                 theme,
@@ -491,6 +535,21 @@ impl ResultsScreen {
                 open,
                 (t, run),
             );
+            if shade < 1.0 {
+                list.darken_since(card_mark, shade);
+            }
+            filled_stars.push(stars);
+        }
+        // Each star bursts into sparkles as it fills.
+        self.stars_sparked.resize(self.cards.len(), 0);
+        for (card, (centres, filled)) in filled_stars.into_iter().enumerate() {
+            let Some(heard) = self.stars_sparked.get_mut(card) else {
+                continue;
+            };
+            for &(cx, cy) in centres.iter().take(filled).skip(*heard) {
+                self.sparkles.burst(cx, cy, 0.0, &theme.sparkles);
+            }
+            *heard = (*heard).max(filled);
         }
 
         // The crown falls onto the winner (each winner, if they share).
@@ -601,7 +660,8 @@ fn draw_card(
     alpha: f32,
     open: f32,
     (t, run): (f64, f64),
-) {
+) -> (Vec<(f32, f32)>, usize) {
+    let mut stars = (Vec::new(), 0);
     let r = &theme.results;
     let ui = &theme.ui;
     // Losers fade towards the background, staying solid so overlapping
@@ -745,17 +805,25 @@ fn draw_card(
         for k in 0..5 {
             let over = f64::from(*shown) / POINTS_PER_STAR - f64::from(k);
             let fill = over.clamp(0.0, 1.0) as f32;
-            let size = r.star_size * star_pop(over, run) as f32;
+            let pop = star_pop(over, run) as f32;
+            let size = r.star_size * pop;
             let cx =
                 x + (width - row) / 2.0 + r.star_size / 2.0 + k as f32 * (r.star_size + r.star_gap);
+            let cy = stars_y + r.star_size / 2.0;
+            // A full star flashes as it pops.
+            let flash = ((pop - 1.0) / STAR_POP as f32).clamp(0.0, 1.0);
             list.star(
-                (cx, stars_y + r.star_size / 2.0),
+                (cx, cy),
                 size,
                 fill,
                 dim(metal),
                 dim(theme.stars.empty),
-                (0.0, Rgba::TRANSPARENT),
+                (r.star_flash * flash, metal.faded(flash)),
             );
+            stars.0.push((cx, cy));
+            if over >= 1.0 {
+                stars.1 += 1;
+            }
         }
     }
     if landed && let Some(high) = &card.highlight {
@@ -794,6 +862,7 @@ fn draw_card(
             text.draw(list, hit, hit_x, mid - hit.height / 2.0, |_| soft);
         }
     }
+    stars
 }
 
 fn infos_can_save(info: &ResultsInfo) -> bool {
@@ -909,6 +978,21 @@ fn highlight_text(highlight: Highlight) -> String {
 }
 
 /// How far `t` is from `from` to `to`, 0 to 1.
+/// The points every count has reached at `t`: all rise at one pace,
+/// slowing towards the top score.
+fn pace(top: u32, t: f64) -> f64 {
+    let run = progress(t, COUNT, STOP);
+    f64::from(top) * (1.0 - (1.0 - run) * (1.0 - run))
+}
+
+/// Full stars on all cards together, with the counts at `pace`.
+fn stars_filled(totals: &[u32], pace: f64) -> u32 {
+    totals
+        .iter()
+        .map(|&total| ((f64::from(total).min(pace) / POINTS_PER_STAR).floor() as u32).min(5))
+        .sum()
+}
+
 fn progress(t: f64, from: f64, to: f64) -> f64 {
     ((t - from) / (to - from)).clamp(0.0, 1.0)
 }
@@ -1014,6 +1098,27 @@ mod tests {
         assert!(!s.buttons_shown.contains(&Button::SaveGuest));
         // Focus moves to the button that took its place.
         assert_eq!(s.buttons_shown[s.focus], Button::SingAgain);
+    }
+
+    #[test]
+    fn stars_sound_as_they_fill() {
+        let per = POINTS_PER_STAR as u32;
+        // Two cards: 2.5 and 4 stars' worth.
+        let totals = [per * 5 / 2, per * 4];
+        let top = per * 4;
+        let mut heard = Vec::new();
+        let mut last = 0;
+        let mut t = 0.0;
+        while t < SETTLED {
+            let now = stars_filled(&totals, pace(top, t));
+            if now > last {
+                heard.push(now);
+                last = now;
+            }
+            t += 1.0 / 60.0;
+        }
+        assert_eq!(heard.last(), Some(&6));
+        assert!(heard.len() >= 3, "{heard:?}");
     }
 
     #[test]

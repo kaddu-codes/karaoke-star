@@ -32,6 +32,11 @@ const WANTED_DECODERS: &[(Id, &str)] = &[
 /// Starts FFmpeg and reports what it can decode. A missing codec only warns.
 pub fn init() -> Result<()> {
     ffmpeg::init()?;
+    // FFmpeg's own warnings, such as "Could not update timestamps for
+    // skipped samples" at the start of many MP3s, are harmless and flood
+    // the console when the library is analysed. Its errors still show;
+    // ours are reported through `Result`.
+    ffmpeg::util::log::set_level(ffmpeg::util::log::Level::Error);
     info!(
         "FFmpeg linked: libavcodec {}, libavformat {}, libavutil {}",
         format_av_version(ffmpeg::codec::version()),

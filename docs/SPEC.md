@@ -77,7 +77,9 @@ src/
   search/            normalising, romanising, matching, sorting       (pure)
   clock.rs           song position derived from the audio device
   media/             FFmpeg: audio decoder, video decoder
-  audio/             output mixer, microphone capture, pitch workers
+  audio/             output mixer, sound effects player, beat finder, microphone capture, pitch workers
+  sound.rs           which sound effect goes with what, and the built-in sounds (pure)
+  tune.rs            a song's notes in seconds, for the start screen (pure)
   gpu/               device, pipelines, texture atlas, text, particles
   input/             actions, hold to repeat, the stick, controller glyphs
   ui/                focus navigation; shared widgets: button, segmented control, slider, switch, side navigation, settings row, hint bar, the name dialog
@@ -85,6 +87,8 @@ src/
   library/           folder scan, cache, cover thumbnails
   store/             database, settings file, profiles and scores in memory, the store thread
   theme.rs           loads themes/*.toml
+  ui/neon.rs         rainbow, frame, cabinet, glows, bubbles, scene shapes
+  ui/motion.rs       easing, things coming in, focus rings gliding
 shaders/  themes/  assets/fonts/  tests/fixtures/
 ```
 
@@ -172,6 +176,8 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 
 **Mixer:** 48 kHz stereo float. Music, vocals and the preview have their own volume. "Original singer" controls the `#VOCALS` track and is greyed out for songs without separate tracks.
 
+**Same loudness** (on by default): every song, its preview too, plays at about -14 LUFS. Each song's integrated loudness (ITU-R BS.1770: K-weighted, 400 ms blocks, gated at -70 LUFS and 10 LU below the mean) and its loudest sample are measured when the library is scanned, with the beats (section 8, "Songs"). A song's gain scales all its tracks: down as far as needed, up at most 12 dB and never past its loudest sample reaching full scale. Songs with separate tracks are measured by their instrumental. A song not measured yet, and the `sing` command, play as they are.
+
 **Video** is decoded on its own thread into a small queue of frames. The main thread shows the newest frame whose time is at or before the video position.
 
 - Start simple: decode, copy planes to GPU textures, convert YUV to RGB in a shader. Respect the colour matrix and range.
@@ -254,13 +260,29 @@ All of this lives in `scoring/` as pure functions with tests: perfect singer, si
 
 Design size is 1280x720. Scale everything by `min(width / 1280, height / 720)` and extend backgrounds and the note area to fill other shapes. Check 1280x800 (Steam Deck), 1920x1080 and 3840x2160.
 
-Flow: **start → songs → players → singing → results → songs**. Settings open from songs, pause from singing.
+Flow: **start → songs → players → singing → results → songs**. Settings open from songs, pause from singing. A new screen slides in from the side it comes from (a step on in the flow from the right) and fades up out of the ground colour (the theme's `screen_fade`, 0.3 s, and `screen_slide`).
+
+**Nothing just appears.** Dialogs, the pause menu and its "are you sure" come in (`motion_in`, 0.26 s) and their dim fades. Settings pages slide in from the right, the on-screen keyboard from the left, the players' cards one after another, and a newly selected song's details rise a little (`motion_small`). Focus rings glide to their new place (`motion_glide`, 0.12 s). All of it eases out and comes from `ui/motion.rs`; the times and distances are theme data.
 
 ### Start (`01`)
 
-The logo mark (`assets/logo/`, made from `design/icon/`) and the title, pulsing "Press Start", "Hold B to quit". A melody of bars in the player colours scrolls behind, sung by a marker, with sparkles on golden notes. Confirm or Start continues. Holding Back for a second quits; a line under the hint fills while it is held, and a short press does nothing. The library loads meanwhile. After 5 idle minutes in the song list, return here. The `sing` command skips this screen.
+The logo mark (`assets/logo/`, made from `design/icon/`) and the title, pulsing "Press Start", "Hold B to quit". A melody of bars in the player colours scrolls behind, sung by a marker, with sparkles on golden notes. With the preview on, a random song from the library plays from its preview point (at the preview volume, another when it ends), its name shows under the melody, and the melody is that song's notes, timed by its audio clock; the logo, the title and "Press Start" pulse to its beat. Until it has been read (or with the preview off) the design's tune loops. Confirm or Start continues, and the song list opens on the song playing, which plays on. Holding Back for a second quits; a line under the hint fills while it is held, and a short press does nothing. The library loads meanwhile. After 5 idle minutes in the song list, return here. The `sing` command skips this screen.
 
-The scene behind (Clean: hills, moon and a lamp post; Arcade: rays, sun and skyline) is theme data: `[start]` lists rectangles, circles, polygons, ridges and lines in design units, stretched to fill wider or taller windows. The same icon is the window icon.
+The scene behind (Clean: hills, moon and a lamp post; Arcade: rays, sun and skyline) is theme data: `[start]` lists rectangles, circles, polygons, ridges and lines in design units, stretched to fill wider or taller windows. The same icon is the window icon. Jukebox adds arches of neon tubes, an arch window and soft glows as scene shapes, bubbles rising in the arch (with full sparkles only), and its title in Monoton on two lines.
+
+### Themes
+
+Three are built in: Clean, Arcade and Jukebox (`themes/*.toml`, chosen under Look). Every key of `clean.toml` is required. Jukebox's extras are optional, so a theme without them looks as before, and a section that won't read is left out with one log line:
+
+- `title_font`: the start title's font, if not `font`.
+- `[rainbow]`: colours flowing slowly along the frame, the line above bottom bars (`bar_top_line = true`) and the song's progress (`progress = true`). Never on notes, trails or lyrics.
+- `[frame]`: a neon tube along the left, top and right edges, over everything but the start screen: glow, rainbow tube, white core. Menus move in by `content_padding`. It is drawn as a rounded-rectangle outline in the shader, in strips that don't overlap.
+- `[cabinet]`: the menus' background: faint slats and a warm glow from top and bottom.
+- `[button_glow]`: a glow behind accent buttons.
+- Sparkle shape `bubble`: a ring with a highlight that rises.
+- `[sing] scene` and `[results] scene`: shapes behind a plain song and the result cards. With a results scene, losing cards darken instead of fading.
+
+Sparkles "subtle" make the rainbow flow at half speed; "off" stops everything in the theme moving, while the colours stay. Brightness changes always fade.
 
 ### Songs (`02`, `03`)
 
@@ -269,7 +291,10 @@ The scene behind (Clean: hills, moon and a lamp post; Arcade: rays, sun and skyl
 - Filters: All, Duets, With video, Not sung yet. LB and RB switch them.
 - Each cover shows title, artist, a Duet label and the stars of the best result by anyone.
 - The bottom bar shows the selected song, its best score with name and level, Surprise me and Sing.
-- After 0.6 s on a song, its preview fades in.
+- After 0.6 s on a song, its preview fades in. Sing swells a little on its beat, coming in with the sound.
+- The preview plays on in the settings (except during "Test mics") and on the players screen, until the song starts.
+- **Beats are found when the library is scanned.** After the scan, the library thread reads each song's audio (about 0.2 s a song, resting while a song is sung), measures its loudness (section 5) and tracks its beats over the whole song (dynamic programming over the rises below, at the tempo found; a song whose tempo isn't steady has none). They are kept in the database by audio file, size and time, so only new or changed files are read again. The selection ring swells and glows on these beats, and so do Sing, Start on the player screen, the start screen and everything else that pulses. A song not analysed yet falls back to the live estimate below.
+- **The beat** comes from the music, not the song file: the files' BPM is usually twice the tempo, and GAP marks the first sung note, not a downbeat. The decoder thread measures how sharply the sound rises every 10 ms (bass and overall) and, once a second, finds in the last 8 seconds the repeat that fits best (70 to 180 BPM, leaning towards 120; a slow result is checked against twice and one and a half times its tempo) and where that grid lands. A new estimate close to the last moves the grid only part of the way. Music without a clear beat doesn't pulse. Beats are in song time, so they are shown by the audio clock like everything else.
 - Only visible covers are in GPU memory (64 slots of 256 px). Thumbnails are cached on disk at 256 px. A song without a cover gets a coloured tile with its first letter, the colour picked by the song.
 - A plays the song, Y picks a random one (clearing the search), X opens the keyboard, Menu (F10) opens the settings. B clears the search first; with no search it goes back to the start screen. A settings button sits at the top right of the header, after the song count; moving right past the last filter reaches it.
 - Up from the top row goes to the header: search field, keyboard button, filter chips.
@@ -283,7 +308,7 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 - Controls: P1's name is focused at first. ←→ change the focused row: the singer, the duet part, the difficulty (stopping at Easy and Hard). A moves on: name, part, difficulty, then the next player's name, and after the last player to Start. ↑↓ move between rows, LB RB to the same row on the next card.
 - A profile can be used once, Guest any number of times. "Sitting out" ignores a mic.
 - The last line-up is preselected. Difficulty comes from the profile.
-- Default duet parts: two players take parts 1 and 2. With three or four, P1 and P2 take part 1, the others part 2. Hide the part row for normal songs. In a duet, each part that someone sings gets a lane.
+- Default duet parts: two players take parts 1 and 2. With three or four, P1 and P2 take part 1, the others part 2. The part row shows the parts by their singers' names (`#P1`, `#P2` or `#DUETSINGERP1`, cut to fit), "Part 1" when the file names none. Hide the part row for normal songs. In a duet, each part that someone sings gets a lane.
 - Mics open when a song is picked, so the level bars move here. A mic sitting out stays open for the next song, ignored.
 - Y names a new singer for the focused card: a dialog with an on-screen keyboard (A to Z, Ä, Ö, Ü, ß, 0 to 9, dash, dot; Done stands out in the accent colour; A types, B deletes or closes, X space, Menu done; on a real keyboard Enter is done and Esc cancels). Names are unique, ignoring case. A new profile gets the next built-in picture (eight animals) and Medium. Changing a profile's difficulty here keeps it. Renaming, own pictures and deleting are in Settings › Profiles.
 
@@ -301,6 +326,7 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 - Duet lyrics share that one area, in time order. A line both parts sing with the same words at the same time is one line, "Together". When the parts sing different words at the same time, the later one shows as the next line while it is sung.
 - In breaks over 6 s the note area fades out. It returns 3 s before the next note.
 - Lyrics are shown without UltraStar's `~` (a held vowel).
+- Jukebox draws the cabinet and faint arches (`[sing] scene`) behind a plain background. Its neon frame stays at 62% and brightens to full while anyone hits a golden note, fading over 0.25 s.
 - Arcade puts the song title at the top right, gives the lyrics a drop shadow, lifts the active syllable, puts names and scores in tags of the player colour, rings the marker, shows "Perfect!" after a perfect line, and draws its sparkles as stars. All of it is theme data (`[sing]`), not a theme check.
 
 **Lanes:** never more than two.
@@ -333,9 +359,28 @@ Any controller can pause, with Pause or Back. Resume, Restart song, Change playe
 | 4.65 s | "Mika wins!", "Won by 120", highlights, personal best and song record |
 | 5.1 s | Buttons work: Next song (selected), Sing again, Change players, Show note list |
 
-Cards show the singer's name and picture, and "New personal best" when it is one (the first time on a song isn't). The line under the title says when someone set a new record for the song. The `sing` command has no profiles: its cards show "Player 1" and the marker shape, and "Change players" is left out. A player alone gets "Well sung!", or "No singing was heard" at 0 points; alone, the crown comes with a personal best. `karaoke-star results-demo [1-4]` shows the screen with made-up scores, for trying it without singing.
+Cards show the singer's name and picture, and "New personal best" when it is one (the first time on a song isn't). The line under the title says when someone set a new record for the song. The `sing` command has no profiles: its cards show "Player 1" and the marker shape, and "Change players" is left out. A player alone gets "Well sung!", or "No singing was heard" at 0 points; alone, the crown comes with a personal best. `karaoke-star results-demo [1-4] [clean|arcade|jukebox]` shows the screen with made-up scores, for trying it without singing.
+
+The sung song's preview plays from its preview point (at the preview volume) while the results show; Sing again stops it. Each star flashes, glows and bursts into sparkles as it fills, with the star sound.
 
 Confirm during the count skips to the crown. "Show note list" folds a panel down from all cards with notes, golden notes and perfect lines, each with hits and points. A guest's card says "Guest, not saved". Guests with points are offered "Save to a profile": the name dialog makes a new profile with that score, and it takes the guest's place for "Sing again". The winner wears the crown in Players (on the picture) and Singing (before the name) until someone else wins or the app closes. A profile wears it in any slot. A guest has no identity, so it wears the crown only in the slot it won in, while that slot stays a guest; saving the guest to a profile carries the crown over. A song nobody wins leaves the crown where it is. The `sing` command doesn't carry it. With scoring off, "Thanks for singing!" and the names, without scores, stars or crown.
+
+### Sound effects
+
+Short sounds in the feel of a soft UI click, all CC0 from the Kaino library (`assets/sounds/README.md`), trimmed and levelled, and built into the program. They play on a stream of their own beside the song, on the "Output" device.
+
+| When | Sound |
+|---|---|
+| Focus moves, a slider steps, a key is typed | soft tap, the quietest |
+| Confirm, and X, Y and Menu where they do something, including Press Start and starting a song | button click |
+| Back | menu back |
+| A name that is taken, a mic test that can't run | not allowed |
+| The song pauses (any reason) | record scratch |
+| Resume | the scratch backwards, then a beep on 2 and on 1 |
+| A star fills on the results | star collect, once per frame with a new star |
+| The crown lands (or the results with scoring off) | applause, and a short fanfare with a personal best or song record |
+
+A screen asks for its own sounds; otherwise presses get theirs (Confirm, Back, movement). Nothing plays while a song runs, as the mics would hear it: only the pause menu has sounds. Nor during "Test mics". The same sound again within 40 ms is left out, and up to eight play at once.
 
 ### Settings (`08`)
 
@@ -344,7 +389,7 @@ Changes apply at once. Each section has its own reset. Look and Video show a liv
 - A section with more rows than fit scrolls to keep the focused row in view.
 - **Look:** theme, sparkles (full, subtle: a third of them, off), text and bar size (Large: lyrics, names and note bars 1.25 times, the theme's `large_scale`), syllables on notes
 - **Video:** background, dimming, fullscreen (F11 anywhere), monitor. The monitor applies to fullscreen; a window is placed on it only where the desktop allows (X11, not Wayland)
-- **Sound:** output (System, or a named one; an unplugged one stays on the list and plays on the system's), music, original singer, preview on/off and volume
+- **Sound:** output (System, or a named one; an unplugged one stays on the list and plays on the system's), music, original singer, same loudness (on/off), preview on/off and volume, sound effects volume (default 70%, 0 is off)
 - **Microphones:** the mics are open while this section shows. First what is for all mics: "Test mics" (section 6) and "Swap P1 and P2", which swaps the first two mics everywhere. Then a card per mic, P1 first, with a stripe of its player colour: its name, a level meter in the player's colour (-60 dB to 0 dB) with a mark for how loud a voice must be, and a sensitivity slider (60% is the pitch detector's -40 dB; each 20% more hears 10 dB quieter). Sensitivity is kept by mic name. Under it, the mic's delay, 0–500 ms in 5 ms steps, default 120, with what the last "Test mics" found for it in place of the help ("Not tested yet" before).
 - **Singing:** scoring, scroll speed, difficulty for guests. Scoring off: no live scores, nothing saved, and the results show "Thanks for singing!" with names only
 - **Library and controls:** song folders (each with its song count and Remove), "Add a song folder" (opens the system's folder window, used with the mouse; SDL's folder dialog), "Look for new songs", controller symbols, swap A and B, language (English, Deutsch: applies at once; its reset keeps the language). Changed folders are scanned again when the screen closes
@@ -375,6 +420,8 @@ performances(id, profile_id, song_hash, score, difficulty, voice, players,
              lines_perfect, lines_total, sung_at)
 songs(hash, path, title, artist, ..., file_size, file_mtime)
 song_overrides(song_hash, lyric_offset_ms)
+beats(audio, file_size, file_mtime, beats, loudness, peak)
+                       -- seconds, as f32, and LUFS (NULL: silent), found on scanning
 ```
 
 Use `PRAGMA user_version` for migrations. Deleting a profile deletes its performances. Write a score before the results screen appears, so it can't get lost. Aborted songs are not saved, and neither are guests' scores or 0 points (a silent mic). `lineup(slot, seat)` keeps the last line-up; a built-in picture is stored as `builtin:<n>`, an own picture as `file:<path>`.
@@ -395,13 +442,14 @@ Screens receive actions. Symbols follow the controller used last, or show keyboa
 | Random | F5 | Y | △ | X (top) | Y |
 | Previous, next tab | Page Up, Down | LB RB | L1 R1 | L R | L1 R1 |
 | Previous, next letter | Ctrl + Page Up, Down | LT RT | L2 R2 | ZL ZR | L2 R2 |
-| Pause, settings | F10 | Menu | Options | + | ☰ |
+| Pause, settings | F10 | ☰ | Options | + | ☰ |
 
 - Confirm and Back follow the **printed** letter, the other two follow the **position**. "Swap A and B" swaps Confirm and Back again, on every controller (not the keyboard).
 - D-pad, arrow keys and left stick move. Holding repeats after 350 ms, then every 90 ms, on our own timing (the system's key repeat is ignored). A repeat is marked as one: a held move adjusts a control to its end and stops there; only a new press moves focus out of it.
 - The stick and the triggers count as pressed past halfway and released below 35%, so one resting near the line doesn't press over and over. The longer stick axis wins.
 - Focus moves to the nearest element in that direction: centre to centre, sideways distance costing 2.5 times as much as distance ahead, and only elements whose centre lies past the current one's edge. A settings row counts as one element, its whole width, so rows form a straight column. Each screen remembers its focus.
 - Elements with a button of their own show it, as a key cap like the hint bar's: X on the search field while the keyboard is closed, B before "Clear", A on Sing, Y on Surprise me, B and Menu on the players screen's footer buttons, and X, B and Menu on the keyboards' Space, Delete and Done.
+- PlayStation's ✕ ○ □ △, the Xbox and Steam ☰, the arrows and ⌫ are drawn as shapes in the cap's ink (sizes from the theme), as the fonts don't all have them; a cap with one symbol is round. So is the ♪ before the start screen's song.
 - Every menu screen shows the available buttons in a hint bar. Symbols follow the controller used last, or keys after the keyboard; the "controller symbols" setting (Auto, Xbox, PlayStation, Nintendo, Steam) can fix them. Steam Deck and Steam Controller are known by name; other types come from SDL.
 - If Steam runs in the background, one controller may appear twice, or with the wrong type. The same action from another controller within 40 ms is ignored as a duplicate, and the symbol setting fixes a wrong type.
 - `karaoke-star widgets` is a test screen laid out like the settings: every shared widget, a "Last button" line that names each press and its controller, and working Controls rows (symbols, swap A and B).
@@ -456,4 +504,5 @@ Keep the design open for these, but don't build them: phone queue by QR code, vo
 - `themes/*.toml`: the colours and sizes as a starting point for the real theme files.
 - The mockups show placeholders for music videos, covers and avatars. Songs and names are invented.
 - Where a mockup and this document differ, this document wins.
-- Fonts: Figtree and Lilita One, both under the SIL Open Font License. Download the originals, put them in `assets/fonts/` and include their licence texts.
+- The Jukebox theme's designs are in `jukebox-theme/` (brief: `jukebox-theme/docs/JUKEBOX.md`).
+- Fonts: Figtree, Lilita One, Righteous and Monoton, all under the SIL Open Font License. Download the originals, put them in `assets/fonts/` and include their licence texts.

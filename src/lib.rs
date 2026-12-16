@@ -24,10 +24,12 @@ pub mod screens;
 pub mod search;
 pub mod sing;
 pub mod song;
+pub mod sound;
 pub mod store;
 pub mod strings;
 pub mod testsong;
 pub mod theme;
+pub mod tune;
 pub mod ui;
 pub mod widgets_demo;
 

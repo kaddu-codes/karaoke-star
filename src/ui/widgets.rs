@@ -5,6 +5,7 @@
 use super::Rect;
 use crate::gpu::draw::{DrawList, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
+use crate::input::glyphs::{self, Icon};
 use crate::theme::{Rgba, Theme};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +22,8 @@ pub enum ButtonKind {
 pub fn focus_ring(list: &mut DrawList, theme: &Theme, rect: Rect, radius: f32, alpha: f32) {
     let w = &theme.widgets;
     let out = w.focus_offset + w.focus_width;
-    let ring = rect.grown(out);
+    // It glides from where focus was (`motion`).
+    let ring = super::motion::glide(rect, w.motion_glide).grown(out);
     let shape = Shape::rounded(Rgba::TRANSPARENT, radius + out)
         .with_outline(w.focus_width, w.focus.faded(alpha));
     list.rect(ring.x, ring.y, ring.w, ring.h, &shape);
@@ -73,10 +75,128 @@ pub fn key_style(theme: &Theme) -> TextStyle {
     TextStyle::new(w.key_size, w.key_weight).with_line_height(w.key_height)
 }
 
-/// How wide a key cap is around its text.
+/// How wide a key cap is around its text. One with an icon is round.
 pub fn key_cap_width(theme: &Theme, key: &TextBlock) -> f32 {
     let w = &theme.widgets;
+    if let Some(icon) = glyphs::icon(key.text()) {
+        return if icon.is_wide() {
+            w.key_height + w.key_icon_size
+        } else {
+            w.key_height
+        };
+    }
     (key.width + 2.0 * w.key_padding).max(w.key_height)
+}
+
+/// An arrow `length` long centred on `centre`, pointing along `(dx, dy)`
+/// (one of them 1 or -1, the other 0).
+fn arrow(
+    list: &mut DrawList,
+    centre: (f32, f32),
+    (dx, dy): (f32, f32),
+    length: f32,
+    line: f32,
+    ink: Rgba,
+) {
+    let (cx, cy) = centre;
+    let half = length / 2.0;
+    let tip = (cx + dx * half, cy + dy * half);
+    list.segment((cx - dx * half, cy - dy * half), tip, line, ink);
+    // The head: two strokes back from the tip at 45 degrees.
+    let head = length * 0.42;
+    for side in [-1.0, 1.0] {
+        let back = (
+            tip.0 - (dx - dy * side) * head * std::f32::consts::FRAC_1_SQRT_2,
+            tip.1 - (dy + dx * side) * head * std::f32::consts::FRAC_1_SQRT_2,
+        );
+        list.segment(tip, back, line, ink);
+    }
+}
+
+/// Draws `icon` centred on `centre`, in `ink`, sized by the theme's
+/// `key_icon_size`.
+pub fn draw_icon(list: &mut DrawList, theme: &Theme, icon: Icon, (cx, cy): (f32, f32), ink: Rgba) {
+    let w = &theme.widgets;
+    let (size, line) = (w.key_icon_size, w.key_icon_line);
+    let r = size / 2.0;
+    match icon {
+        Icon::Up => arrow(list, (cx, cy), (0.0, -1.0), size, line, ink),
+        Icon::Down => arrow(list, (cx, cy), (0.0, 1.0), size, line, ink),
+        Icon::Left => arrow(list, (cx, cy), (-1.0, 0.0), size, line, ink),
+        Icon::Right => arrow(list, (cx, cy), (1.0, 0.0), size, line, ink),
+        Icon::LeftRight | Icon::UpDown => {
+            // Shorter, with a gap between, so they don't read as one
+            // arrow with two heads.
+            let ((a, b), off, length) = if icon == Icon::LeftRight {
+                (((-1.0, 0.0), (1.0, 0.0)), size * 0.58, size * 0.8)
+            } else {
+                (((0.0, -1.0), (0.0, 1.0)), size * 0.45, size)
+            };
+            arrow(list, (cx - off, cy), a, length, line, ink);
+            arrow(list, (cx + off, cy), b, length, line, ink);
+        }
+        Icon::Erase => {
+            // A key pointing left, with a cross in it.
+            let (h, right, shoulder, tip) = (r * 0.8, cx + r * 1.05, cx - r * 0.35, cx - r * 1.2);
+            let corners = [
+                (tip, cy),
+                (shoulder, cy - h),
+                (right, cy - h),
+                (right, cy + h),
+                (shoulder, cy + h),
+            ];
+            for (k, &from) in corners.iter().enumerate() {
+                list.segment(from, corners[(k + 1) % corners.len()], line, ink);
+            }
+            let (xc, a) = (cx + r * 0.38, r * 0.36);
+            list.segment((xc - a, cy - a), (xc + a, cy + a), line, ink);
+            list.segment((xc - a, cy + a), (xc + a, cy - a), line, ink);
+        }
+        Icon::Note => {
+            // A filled head at the bottom left, its stem and a flag.
+            let head = r * 0.42;
+            let (hx, hy) = (cx - r * 0.3, cy + r * 0.55);
+            let shape = Shape::rounded(ink, head);
+            list.rect(hx - head, hy - head, 2.0 * head, 2.0 * head, &shape);
+            let stem_x = hx + head - line / 2.0;
+            let top = cy - r;
+            list.segment((stem_x, hy), (stem_x, top), line, ink);
+            list.segment((stem_x, top), (stem_x + r * 0.6, top + r * 0.55), line, ink);
+        }
+        Icon::Cross => {
+            // The arms reach a little less far: a cross looks bigger than
+            // a circle of the same size.
+            let a = r * 0.8;
+            list.segment((cx - a, cy - a), (cx + a, cy + a), line, ink);
+            list.segment((cx - a, cy + a), (cx + a, cy - a), line, ink);
+        }
+        Icon::Circle => {
+            let shape = Shape::rounded(Rgba::TRANSPARENT, r).with_outline(line, ink);
+            list.rect(cx - r, cy - r, size, size, &shape);
+        }
+        Icon::Square => {
+            let a = r * 0.85;
+            let shape = Shape::rounded(Rgba::TRANSPARENT, line / 2.0).with_outline(line, ink);
+            list.rect(cx - a, cy - a, 2.0 * a, 2.0 * a, &shape);
+        }
+        Icon::Triangle => {
+            // Equilateral, centred on its middle rather than its box, and
+            // a little larger: its corners leave empty room.
+            let big = r * 1.15;
+            let top = (cx, cy - big);
+            let left = (cx - big * 0.866, cy + big * 0.5);
+            let right = (cx + big * 0.866, cy + big * 0.5);
+            list.segment(top, left, line, ink);
+            list.segment(left, right, line, ink);
+            list.segment(right, top, line, ink);
+        }
+        Icon::Menu => {
+            let a = r * 0.85;
+            for dy in [-r * 0.65, 0.0, r * 0.65] {
+                list.segment((cx - a, cy + dy), (cx + a, cy + dy), line, ink);
+            }
+        }
+    }
 }
 
 /// Where a key cap sits, for its colours.
@@ -109,6 +229,10 @@ pub fn key_cap(
     let shape = Shape::rounded(fill.faded(alpha), w.key_height / 2.0);
     list.rect(x, mid - w.key_height / 2.0, cap, w.key_height, &shape);
     let ink = ink.faded(alpha);
+    if let Some(icon) = glyphs::icon(key.text()) {
+        draw_icon(list, theme, icon, (x + cap / 2.0, mid), ink);
+        return cap;
+    }
     text.draw(
         list,
         key,
@@ -140,6 +264,15 @@ pub fn button_width(theme: &Theme, label: &TextBlock, kind: ButtonKind) -> f32 {
     label.width + 2.0 * padding
 }
 
+/// An accent button's shape, with the theme's glow behind it if `glow`
+/// and the theme has one.
+pub fn glowing(theme: &Theme, shape: Shape, glow: bool, alpha: f32) -> Shape {
+    match &theme.button_glow {
+        Some(g) if glow => shape.with_glow(g.radius, g.color.faded(alpha)),
+        _ => shape,
+    }
+}
+
 /// `alpha` fades a button that doesn't work yet.
 #[allow(clippy::too_many_arguments)]
 pub fn button(
@@ -162,13 +295,14 @@ pub fn button(
     if focused {
         focus_ring(list, theme, rect, radius, alpha);
     }
-    list.rect(
-        rect.x,
-        rect.y,
-        rect.w,
-        rect.h,
-        &Shape::rounded(fill.faded(alpha), radius),
+    let glow = kind == ButtonKind::Primary;
+    let shape = glowing(
+        theme,
+        Shape::rounded(fill.faded(alpha), radius),
+        glow,
+        alpha,
     );
+    list.rect(rect.x, rect.y, rect.w, rect.h, &shape);
     centred(list, text, label, rect, ink.faded(alpha));
 }
 
@@ -206,13 +340,14 @@ pub fn keyed_button(
     if focused {
         focus_ring(list, theme, rect, radius, alpha);
     }
-    list.rect(
-        rect.x,
-        rect.y,
-        rect.w,
-        rect.h,
-        &Shape::rounded(fill.faded(alpha), radius),
+    let glow = kind == ButtonKind::Primary;
+    let shape = glowing(
+        theme,
+        Shape::rounded(fill.faded(alpha), radius),
+        glow,
+        alpha,
     );
+    list.rect(rect.x, rect.y, rect.w, rect.h, &shape);
     let room = key_room(theme, Some(key));
     let x = rect.x + (rect.w - room - label.width) / 2.0;
     let mid = rect.y + rect.h / 2.0;

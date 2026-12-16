@@ -16,13 +16,14 @@ use sdl3::keyboard::Keycode;
 use tracing::{info, warn};
 
 use crate::app;
+use crate::audio::effects::Effects;
 use crate::audio::mic::{self, Mic, MicInfo};
 use crate::audio::{self, Playback, Role, TrackFile};
 use crate::crown::Crown;
 use crate::devshot::DevShot;
 use crate::gpu::draw::DrawList;
 use crate::gpu::text::Text;
-use crate::input::{Device, Input, Press};
+use crate::input::{Action, Device, Input, Press};
 use crate::library::files::{Lookup, find_file};
 use crate::library::thumbs::{Picture, Thumbs};
 use crate::library::{self, LibraryEvent, LibrarySong};
@@ -40,12 +41,15 @@ use crate::screens::start::{StartNext, StartScreen};
 use crate::sing::{MicChoice, SingOptions, chosen};
 use crate::song::identity::identity;
 use crate::song::{self, Song};
+use crate::sound;
 use crate::store::Paths;
 use crate::store::records::{self, Performance, Records, Seat};
-use crate::store::settings::{self, Settings, ThemeName, volume};
+use crate::store::settings::{self, Settings, SparkleLevel, ThemeName, volume};
 use crate::store::writer::{self, Write, Writer};
 use crate::strings;
 use crate::theme::{Rgba, Theme};
+use crate::tune::Tune;
+use crate::ui::{motion, neon};
 
 /// While nothing moves, wake up this often anyway.
 const IDLE_WAIT: Duration = Duration::from_millis(250);
@@ -154,9 +158,21 @@ struct Session {
     saved: Settings,
     /// `None`: nothing is saved (no home folder, or the `sing` command).
     settings_path: Option<PathBuf>,
+    /// Each audio file's beats and loudness, found when the library was
+    /// scanned.
+    analyses: HashMap<PathBuf, library::beats::Analysis>,
 }
 
 impl Session {
+    /// How much to scale the song whose music is `audio`, so it plays as
+    /// loud as the others: 1 with "Same loudness" off, or not measured yet.
+    fn gain_for(&self, audio: &Path) -> f32 {
+        if !self.settings.sound.same_loudness {
+            return 1.0;
+        }
+        audio::loudness::gain(self.analyses.get(audio).and_then(|a| a.loudness))
+    }
+
     fn guest_difficulty(&self) -> Difficulty {
         self.settings.singing.guest_difficulty
     }
@@ -235,6 +251,7 @@ fn theme_for(settings: &Settings) -> Theme {
     match settings.look.theme {
         ThemeName::Clean => Theme::clean(),
         ThemeName::Arcade => Theme::arcade(),
+        ThemeName::Jukebox => Theme::jukebox(),
     }
 }
 
@@ -284,6 +301,11 @@ pub fn run(start: Start) -> Result<()> {
     let thumbs = Thumbs::new(paths.as_ref().map(|p| p.cache.clone()));
     let mut covers = Covers::new(thumbs);
     let mut songs = SongsScreen::new(theme.clone(), folder_names(&settings));
+    // A different song on the start screen each time the game opens.
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| d.as_nanos() as u64);
+    songs.set_seed(nanos);
     let mut library = match &paths {
         Some(paths) if one_song.is_none() => Some(library::start(
             settings.song_folders.clone(),
@@ -323,6 +345,7 @@ pub fn run(start: Start) -> Result<()> {
             .as_ref()
             .filter(|_| one_song.is_none())
             .map(|p| p.settings.clone()),
+        analyses: HashMap::new(),
     };
     // The library loads behind the start screen.
     let mut screen = start_screen(&session);
@@ -351,26 +374,44 @@ pub fn run(start: Start) -> Result<()> {
     // The settings screen's folders when it opened: changed ones rescan.
     let mut folders_when_opened: Vec<PathBuf> = Vec::new();
     let mut preview: Option<Preview> = None;
+    let mut effects = EffectsOutput::default();
+    // The song read for its notes and beat, and the start screen's song.
+    let mut tunes = Tunes::default();
+    let mut start_song = StartSong::default();
+    // Seconds since the screen changed, for the slide between screens, and
+    // which way it slides (1: in from the right, a step on in the flow).
+    let mut since_change = f64::MAX;
+    let mut slide_from = 1.0f32;
+    // The theme's neon frame (if it has one): how far its rainbow has
+    // flowed, in seconds, and how bright it is now.
+    let mut flow_s = 0.0f64;
+    let mut frame_alpha = 0.0f32;
     let mut last_frame = Instant::now();
     let mut redraw = true;
     let mut shot = DevShot::from_env();
     // The last press, for going back to the start screen when idle.
     let mut last_press = Instant::now();
     loop {
-        let animating = match &screen {
-            Showing::Start(_) => true,
-            Showing::Songs => {
-                songs.is_animating()
-                    || covers.is_loading()
-                    || preview
-                        .as_ref()
-                        .is_some_and(|p| p.volume < preview_volume(&session))
-            }
-            Showing::Settings(s) => s.is_animating() || covers.is_loading(),
-            Showing::Players(p) => p.is_animating() || covers.is_loading(),
-            Showing::Singing(s) => s.is_animating(),
-            Showing::Results(r, _) => r.is_animating() || covers.is_loading(),
-        };
+        let fading = since_change < f64::from(session.theme.widgets.screen_fade);
+        let animating = fading
+            || motion::is_gliding()
+            || match &screen {
+                Showing::Start(_) => true,
+                Showing::Songs => {
+                    songs.is_animating()
+                        || covers.is_loading()
+                        || preview
+                            .as_ref()
+                            .is_some_and(|p| p.volume < preview_volume(&session))
+                        // Pulsing to the beat.
+                        || preview.is_some()
+                }
+                Showing::Settings(s) => s.is_animating() || covers.is_loading(),
+                // The level bars move, and Start pulses to the beat.
+                Showing::Players(p) => p.is_animating() || covers.is_loading() || preview.is_some(),
+                Showing::Singing(s) => s.is_animating(),
+                Showing::Results(r, _) => r.is_animating() || covers.is_loading(),
+            };
         let mut events: Vec<Event> = Vec::new();
         if !animating && !redraw && !input.is_holding() && shot.is_none() {
             events.extend(app.events.wait_event_timeout(IDLE_WAIT));
@@ -449,6 +490,7 @@ pub fn run(start: Start) -> Result<()> {
                     }
                     LibraryEvent::Records(_) => {}
                     LibraryEvent::Cached(list) => songs.set_songs(list, false),
+                    LibraryEvent::Analysed(found) => session.analyses.extend(found),
                     LibraryEvent::Scanned(list) => {
                         songs.set_songs(list, true);
                         if let Showing::Settings(screen) = &mut screen {
@@ -466,18 +508,49 @@ pub fn run(start: Start) -> Result<()> {
         let dt = (now - last_frame).as_secs_f64();
         last_frame = now;
         let changed_from = std::mem::discriminant(&screen);
+        let step_from = flow_step(&screen);
         if !presses.is_empty() {
             last_press = now;
         }
         screen = match screen {
-            Showing::Start(mut start) => match start.update(&presses, dt) {
-                StartNext::Stay => Showing::Start(start),
-                StartNext::Continue => {
-                    last_press = now;
-                    Showing::Songs
+            Showing::Start(mut start) => {
+                // A song from the library plays behind it, with its notes.
+                let allowed = session.settings.sound.preview && !session.one_song;
+                let finished = preview.as_ref().is_some_and(|p| p.playback.is_finished());
+                start_song.pick(allowed, finished, &mut songs);
+                let wanted =
+                    (start_song.song.as_ref()).and_then(|s| Some((s.audio.clone()?, s.preview_s)));
+                let asked = wanted.is_some();
+                update_preview(&mut preview, wanted, &audio, &session, dt as f32);
+                if asked && preview.is_none() {
+                    start_song.failed();
                 }
-                StartNext::Quit => break,
-            },
+                let song = start_song.song.as_ref();
+                start.set_song(song.map(|s| format!("{} – {}", s.title, s.artist)));
+                if let Some(tune) = tunes.want(song.map(|s| s.path.as_path()))
+                    && start.needs_tune()
+                {
+                    start.set_tune(tune.clone());
+                }
+                if let Some(p) = &mut preview {
+                    let position = p.playback.position_s();
+                    let beat = beat_now(p, position, &session.analyses);
+                    start.set_position(position, beat);
+                }
+                match start.update(&presses, input.is_down(Action::Back), dt) {
+                    StartNext::Stay => Showing::Start(start),
+                    StartNext::Continue => {
+                        last_press = now;
+                        // The song list opens on the song playing, which
+                        // plays on.
+                        if let Some(song) = start_song.take() {
+                            songs.select_playing(song.path);
+                        }
+                        Showing::Songs
+                    }
+                    StartNext::Quit => break,
+                }
+            }
             // SPEC section 8: after 5 idle minutes, back to the start.
             Showing::Songs if now - last_press >= BACK_TO_START_AFTER => {
                 preview = None;
@@ -487,6 +560,8 @@ pub fn run(start: Start) -> Result<()> {
                 SongsNext::Stay => {
                     let wanted = songs.preview().filter(|_| session.settings.sound.preview);
                     update_preview(&mut preview, wanted, &audio, &session, dt as f32);
+                    // Sing swells on the preview's beat.
+                    songs.set_beat(preview_beat(&mut preview, &session));
                     Showing::Songs
                 }
                 SongsNext::Quit if session.one_song => break,
@@ -494,8 +569,8 @@ pub fn run(start: Start) -> Result<()> {
                     preview = None;
                     start_screen(&session)
                 }
+                // The music plays on in the settings.
                 SongsNext::Settings => {
-                    preview = None;
                     folders_when_opened = session.settings.song_folders.clone();
                     Showing::Settings(Box::new(SettingsScreen::new(
                         session.theme.clone(),
@@ -504,8 +579,8 @@ pub fn run(start: Start) -> Result<()> {
                         (songs.selected_cover(), session.pictures.clone()),
                     )))
                 }
+                // The preview plays on while the singers are picked.
                 SongsNext::Sing(song) => {
-                    preview = None;
                     let path = song.path.clone();
                     match prepare(&path, Some(*song)) {
                         Ok(prepared) => {
@@ -529,6 +604,12 @@ pub fn run(start: Start) -> Result<()> {
                     &mut session.records,
                     &session.writer,
                 );
+                // The selected song plays on, except while the mics are
+                // tested: they would hear it.
+                let music = songs
+                    .selected_preview()
+                    .filter(|_| session.settings.sound.preview && !settings.is_testing());
+                update_preview(&mut preview, music, &audio, &session, dt as f32);
                 let wanted = settings.settings().clone();
                 apply_settings(
                     &mut session,
@@ -608,6 +689,12 @@ pub fn run(start: Start) -> Result<()> {
                 }
             }
             Showing::Players(mut players) => {
+                let music = songs
+                    .selected_preview()
+                    .filter(|_| session.settings.sound.preview);
+                update_preview(&mut preview, music, &audio, &session, dt as f32);
+                // Start swells on the preview's beat.
+                players.set_beat(preview_beat(&mut preview, &session));
                 let from_keyboard = matches!(input.last_device(), Device::Keyboard);
                 match players.update(
                     &presses,
@@ -620,6 +707,7 @@ pub fn run(start: Start) -> Result<()> {
                     // The mics close with the screen.
                     PlayersNext::Back => Showing::Songs,
                     PlayersNext::Start => {
+                        preview = None;
                         let lineup = players.into_lineup(&mut session.records, &session.writer);
                         session.seats = lineup.seats;
                         session.benched = lineup.benched;
@@ -670,6 +758,12 @@ pub fn run(start: Start) -> Result<()> {
                 }
             }
             Showing::Results(mut results, mics) => {
+                // The song just sung plays on, from its preview.
+                let music = (session.current.as_ref())
+                    .and_then(|p| p.listed.as_ref())
+                    .and_then(|song| Some((song.audio.clone()?, song.preview_s)))
+                    .filter(|_| session.settings.sound.preview);
+                update_preview(&mut preview, music, &audio, &session, dt as f32);
                 let from_keyboard = matches!(input.last_device(), Device::Keyboard);
                 let next = results.update(&presses, (&typed, from_keyboard), dt);
                 if let Some(save) = results.take_save() {
@@ -683,6 +777,7 @@ pub fn run(start: Start) -> Result<()> {
                     ResultsNext::NextSong => Showing::Songs,
                     ResultsNext::ChangePlayers => players_screen(&session, mics),
                     ResultsNext::SingAgain => {
+                        preview = None;
                         let (setups, benched) = sing_again(&session.singers, mics);
                         session.benched = benched;
                         start_singing(&audio, &mut session, setups, &mut text)?
@@ -690,22 +785,98 @@ pub fn run(start: Start) -> Result<()> {
                 }
             }
         };
-        redraw |= std::mem::discriminant(&screen) != changed_from;
-
-        let animating = match &screen {
-            Showing::Start(_) => true,
-            Showing::Songs => songs.is_animating() || covers.is_loading(),
-            Showing::Settings(s) => s.is_animating() || covers.is_loading(),
-            Showing::Players(p) => p.is_animating() || covers.is_loading(),
-            Showing::Singing(s) => s.is_animating(),
-            Showing::Results(r, _) => r.is_animating() || covers.is_loading(),
+        // The beat analysis rests while a song is sung.
+        let singing = matches!(screen, Showing::Singing(_));
+        library::beats::RESTING.store(singing, std::sync::atomic::Ordering::Relaxed);
+        if std::mem::discriminant(&screen) != changed_from {
+            redraw = true;
+            since_change = 0.0;
+            slide_from = if flow_step(&screen) >= step_from {
+                1.0
+            } else {
+                -1.0
+            };
+        } else {
+            since_change += dt.min(0.1);
+        }
+        // The rainbow flows, at half speed for "subtle" sparkles and not at
+        // all for "off". The frame fades to how bright this screen wants it.
+        let still = session.settings.look.sparkles == SparkleLevel::Off;
+        flow_s += dt.min(0.1)
+            * match session.settings.look.sparkles {
+                SparkleLevel::Full => 1.0,
+                SparkleLevel::Subtle => 0.5,
+                SparkleLevel::Off => 0.0,
+            };
+        let frame_target = match (&screen, &session.theme.frame) {
+            (_, None) | (Showing::Start(_), _) => 0.0,
+            (Showing::Singing(s), Some(f)) if s.golden_hit() => f.singing_golden,
+            (Showing::Singing(_), Some(f)) => f.singing_idle,
+            _ => 1.0,
         };
+        let frame_fading = (frame_alpha - frame_target).abs() > 1e-3;
+        if frame_fading {
+            let fade_s = session
+                .theme
+                .frame
+                .as_ref()
+                .map_or(0.25, |f| f.singing_fade);
+            let step =
+                (dt.min(0.1) as f32 / fade_s.max(0.01)) * (frame_target - frame_alpha).signum();
+            frame_alpha = if (frame_target - frame_alpha).abs() <= step.abs() {
+                frame_target
+            } else {
+                frame_alpha + step
+            };
+        }
+
+        // Sound effects: the screen's own, else the presses'. None while a
+        // song plays (the mics would hear them) or the mics are tested.
+        let quiet = match &screen {
+            Showing::Singing(s) => !s.menu_open(),
+            Showing::Settings(s) => s.is_testing(),
+            _ => false,
+        };
+        let mut cues = sound::take();
+        if cues.is_empty() && !quiet {
+            cues.extend(sound::for_presses(&presses));
+        }
+        effects.play(&audio, &session.settings, &cues);
+
+        let fade = f64::from(session.theme.widgets.screen_fade);
+        let animating = since_change < fade
+            || motion::is_gliding()
+            || frame_fading
+            || (frame_alpha > 0.0 && !still)
+            || match &screen {
+                Showing::Start(_) => true,
+                Showing::Songs => songs.is_animating() || covers.is_loading() || preview.is_some(),
+                Showing::Settings(s) => s.is_animating() || covers.is_loading(),
+                // The level bars move, and Start pulses to the beat.
+                Showing::Players(p) => p.is_animating() || covers.is_loading() || preview.is_some(),
+                Showing::Singing(s) => s.is_animating(),
+                Showing::Results(r, _) => r.is_animating() || covers.is_loading(),
+            };
         if redraw || animating {
             let (width, height) = app.window.size_in_pixels();
             let mut list = DrawList::new(width, height, Rgba::TRANSPARENT);
             text.begin_frame();
             covers.begin_frame();
             let symbols = input.symbols();
+            motion::begin_frame(dt, since_change == 0.0);
+            neon::set_flow(neon::flow(&session.theme, flow_s));
+            // Menus sit inside the neon frame: drawn smaller, then moved in.
+            let padding = match &screen {
+                Showing::Songs
+                | Showing::Settings(_)
+                | Showing::Players(_)
+                | Showing::Results(..) => neon::menu_padding(&session.theme),
+                Showing::Start(_) | Showing::Singing(_) => [0.0; 4],
+            };
+            let [pad_top, pad_right, pad_bottom, pad_left] = padding;
+            let full = (list.width, list.height);
+            list.width -= pad_left + pad_right;
+            list.height -= pad_top + pad_bottom;
             match &mut screen {
                 Showing::Start(s) => s.draw(&mut list, &mut text, symbols, &mut covers),
                 Showing::Songs => songs.draw(&mut list, &mut text, symbols, &mut covers),
@@ -715,6 +886,25 @@ pub fn run(start: Start) -> Result<()> {
                 }
                 Showing::Singing(s) => s.draw(&mut list, &mut text, symbols),
                 Showing::Results(r, _) => r.draw(&mut list, &mut text, symbols, &mut covers),
+            }
+            (list.width, list.height) = full;
+            if padding != [0.0; 4] {
+                list.shift_since(0, (pad_left, pad_top), 1.0);
+            }
+            // A new screen slides in from the side and fades up out of the
+            // ground colour.
+            if since_change < fade {
+                let amount = motion::ease_out((since_change / fade) as f32);
+                list.clear = session.theme.ui.ground;
+                let slide = slide_from * session.theme.widgets.screen_slide;
+                motion::arrive(&mut list, 0, amount, (slide, 0.0));
+            }
+            // Over everything, and still while screens slide.
+            if let Some(frame) = &session.theme.frame
+                && frame_alpha > 0.0
+            {
+                let flow = neon::flow(&session.theme, flow_s);
+                neon::draw_frame(&mut list, &session.theme, frame, flow, frame_alpha);
             }
             if let Some(shot) = &shot
                 && shot.ready(Instant::now())
@@ -912,6 +1102,15 @@ fn players_screen(session: &Session, mics: Vec<(usize, Mic)>) -> Showing {
                 session.guest_difficulty(),
             );
             screen.set_crown(session.crown.clone());
+            if let Some(prepared) = &session.current {
+                let names = prepared
+                    .song
+                    .voices
+                    .iter()
+                    .map(|v| v.name.clone())
+                    .collect();
+                screen.set_part_names(names);
+            }
             Showing::Players(Box::new(screen))
         }
         None => Showing::Songs,
@@ -993,6 +1192,10 @@ fn start_singing(
         session.origin,
         session.settings.sound.output.as_deref(),
     )?;
+    // The analysis is of the music track: the instrumental, if separate.
+    if let Some(music) = prepared.tracks.iter().find(|t| t.role == Role::Music) {
+        playback.set_gain(session.gain_for(&music.path));
+    }
     session.singers = setups
         .iter()
         .map(|s| Singer {
@@ -1342,6 +1545,10 @@ fn update_preview(
         p.volume = (p.volume + dt.min(0.1) * most / PREVIEW_FADE_S).min(most);
         p.playback.set_volume(Role::Music, p.volume);
     }
+    // Every frame, so turning "Same loudness" on or off is heard at once.
+    if let Some(p) = preview {
+        p.playback.set_gain(session.gain_for(&p.audio));
+    }
 }
 
 #[cfg(test)]
@@ -1402,5 +1609,165 @@ mod tests {
         // `sing`: no seats, nothing saved.
         let judged = judge(&records, &results, &[None; 4], "song", 99);
         assert!(judged.performances.is_empty() && !judged.song_record);
+    }
+}
+
+/// The sound effects' stream, opened on the "Output" setting's device and
+/// again when that changes. One that won't open is reported once and the
+/// game goes on without (rule 5).
+#[derive(Default)]
+struct EffectsOutput {
+    effects: Option<Effects>,
+    /// The output last tried, opened or not.
+    tried: Option<Option<String>>,
+}
+
+impl EffectsOutput {
+    fn play(&mut self, audio: &sdl3::AudioSubsystem, settings: &Settings, cues: &[sound::Cue]) {
+        if cues.is_empty() {
+            return;
+        }
+        let wanted = settings.sound.output.clone();
+        if self.tried.as_ref() != Some(&wanted) {
+            self.effects = None;
+            self.effects = match Effects::open(audio, wanted.as_deref()) {
+                Ok(effects) => Some(effects),
+                Err(error) => {
+                    warn!("no sound effects: {error:#}");
+                    None
+                }
+            };
+            self.tried = Some(wanted);
+        }
+        let gain = crate::store::settings::volume(settings.sound.effects);
+        if let Some(effects) = &mut self.effects {
+            for cue in cues {
+                effects.play(*cue, gain);
+            }
+        }
+    }
+}
+
+/// How long a beat's pulse lasts, in seconds.
+const BEAT_FADE_S: f64 = 0.22;
+
+/// How hard the music's beat hits at `position` (1 on it, falling to 0):
+/// from the beats found when scanning, else as the decoder finds them.
+fn beat_now(
+    preview: &mut Preview,
+    position: f64,
+    maps: &HashMap<PathBuf, library::beats::Analysis>,
+) -> Option<f32> {
+    let beat = match maps.get(&preview.audio) {
+        Some(found) => audio::beats::last_of(&found.beats, position)?,
+        None => preview.playback.beat_before(position)?,
+    };
+    Some(audio::beats::felt(beat, position, BEAT_FADE_S))
+}
+
+/// How hard the preview's beat hits now, 1 to 0, coming in with its
+/// sound as it fades in; 0 with no preview or no beat.
+fn preview_beat(preview: &mut Option<Preview>, session: &Session) -> f32 {
+    let most = preview_volume(session);
+    match preview {
+        Some(p) if most > 0.0 => {
+            let position = p.playback.position_s();
+            let hit = beat_now(p, position, &session.analyses).unwrap_or(0.0);
+            hit * (p.volume / most).min(1.0)
+        }
+        _ => 0.0,
+    }
+}
+
+/// Reads a song file's notes on a worker thread (rule 4): the song playing
+/// behind a menu, for its notes and beat. One at a time; asking for another
+/// leaves the last to finish unheard.
+#[derive(Default)]
+struct Tunes {
+    /// The song file asked for last.
+    path: Option<PathBuf>,
+    pending: Option<Receiver<Option<Tune>>>,
+    tune: Option<Tune>,
+}
+
+impl Tunes {
+    /// The tune of the song at `path`, once read; `None` until then, or if
+    /// it can't be read.
+    fn want(&mut self, path: Option<&Path>) -> Option<&Tune> {
+        if self.path.as_deref() != path {
+            self.path = path.map(Path::to_path_buf);
+            self.tune = None;
+            self.pending = path.and_then(|path| {
+                let (send, receive) = channel();
+                let path = path.to_path_buf();
+                let read = move || {
+                    let tune = std::fs::read(&path)
+                        .ok()
+                        .and_then(|bytes| song::parse(&bytes).ok())
+                        .map(|parsed| Tune::of(&parsed.song));
+                    let _ = send.send(tune);
+                };
+                match std::thread::Builder::new().name("tune".into()).spawn(read) {
+                    Ok(_) => Some(receive),
+                    Err(error) => {
+                        warn!("could not read the notes: {error}");
+                        None
+                    }
+                }
+            });
+        }
+        if let Some(pending) = &self.pending
+            && let Ok(tune) = pending.try_recv()
+        {
+            self.tune = tune;
+            self.pending = None;
+        }
+        self.tune.as_ref()
+    }
+}
+
+/// The song playing behind the start screen: one at random, then another
+/// when it ends.
+#[derive(Default)]
+struct StartSong {
+    song: Option<LibrarySong>,
+    /// Songs that wouldn't play; after a few it stops trying.
+    failures: u32,
+}
+
+impl StartSong {
+    const MOST_FAILURES: u32 = 5;
+
+    /// Picks the song to play now. `finished`: the one playing has ended.
+    fn pick(&mut self, allowed: bool, finished: bool, songs: &mut SongsScreen) {
+        if !allowed {
+            self.song = None;
+        } else if (self.song.is_none() || finished) && self.failures < Self::MOST_FAILURES {
+            let last = self.song.take().map(|s| s.path);
+            self.song = songs.random_song(last.as_deref());
+        }
+    }
+
+    /// The song picked wouldn't play: another next time.
+    fn failed(&mut self) {
+        self.song = None;
+        self.failures += 1;
+    }
+
+    fn take(&mut self) -> Option<LibrarySong> {
+        self.failures = 0;
+        self.song.take()
+    }
+}
+
+/// How far along the flow a screen is (start, songs, players, singing,
+/// results): a step on slides in from the right, a step back from the left.
+fn flow_step(screen: &Showing) -> u8 {
+    match screen {
+        Showing::Start(_) => 0,
+        Showing::Songs => 1,
+        Showing::Settings(_) | Showing::Players(_) => 2,
+        Showing::Singing(_) => 3,
+        Showing::Results(_, _) => 4,
     }
 }

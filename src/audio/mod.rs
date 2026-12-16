@@ -6,7 +6,10 @@
 //! - SDL's audio callback runs the mixer (`mixer.rs`) and counts frames,
 //! - the main thread holds a `Playback` and reads the position.
 
+pub mod beats;
 mod decode;
+pub mod effects;
+pub mod loudness;
 pub mod mic;
 pub mod mic_clock;
 mod mixer;
@@ -16,7 +19,7 @@ mod shared;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
 use anyhow::{Context, Result, anyhow};
@@ -65,6 +68,9 @@ pub struct Playback {
     latency_frames: u32,
     clock: SmoothClock,
     has_vocals: bool,
+    /// The music's beat, found by the decoder as it goes.
+    beats: Receiver<beats::Beat>,
+    beat: Option<beats::Beat>,
 }
 
 impl Playback {
@@ -159,7 +165,12 @@ impl Playback {
             .map_err(|e| anyhow!("could not start the sound output: {e}"))?;
 
         let (commands, receiver) = mpsc::channel();
-        let settings = Settings { start_s, end_s };
+        let (beat_sender, beats) = mpsc::channel();
+        let settings = Settings {
+            start_s,
+            end_s,
+            beats: beat_sender,
+        };
         let thread_shared = Arc::clone(&shared);
         let decoder_thread = std::thread::Builder::new()
             .name("audio decoder".into())
@@ -179,6 +190,8 @@ impl Playback {
             _device: device,
             latency_frames,
             clock: SmoothClock::new(),
+            beats,
+            beat: None,
         })
     }
 
@@ -217,6 +230,16 @@ impl Playback {
         self.clock.update(raw, now, running)
     }
 
+    /// The last beat of the music at or before song time `t`, once the
+    /// decoder has found one (`audio::beats`); `None` in music without a
+    /// clear beat.
+    pub fn beat_before(&mut self, t: f64) -> Option<f64> {
+        while let Ok(beat) = self.beats.try_recv() {
+            self.beat = Some(beat);
+        }
+        self.beat.map(|beat| beat.last_before(t))
+    }
+
     /// True once every track has played to its end (or to `#END`).
     pub fn is_finished(&self) -> bool {
         self.shared.finished.load(Ordering::Acquire)
@@ -246,6 +269,12 @@ impl Playback {
 
     pub fn set_volume(&self, role: Role, volume: f32) {
         self.shared.set_volume(role, volume);
+    }
+
+    /// Scales every track: the song's gain to play as loud as the others
+    /// (`loudness::gain`), 1 to leave it.
+    pub fn set_gain(&self, gain: f32) {
+        self.shared.set_gain(gain);
     }
 }
 

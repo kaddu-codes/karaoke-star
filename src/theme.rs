@@ -73,7 +73,7 @@ impl TryFrom<String> for Rgba {
 }
 
 /// A colour that may be left empty (`""`) to mean "none".
-#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Deserialize)]
 #[serde(try_from = "String")]
 pub struct OptionalRgba(pub Option<Rgba>);
 
@@ -109,6 +109,95 @@ pub struct Theme {
     pub lineup: Lineup,
     pub pause: Pause,
     pub start: Start,
+    // New and optional (the Jukebox theme's): a theme without them looks as
+    // before, and a broken one is left out with a log line.
+    /// The start screen's title only, if not `font`.
+    #[serde(default)]
+    pub title_font: Option<String>,
+    #[serde(default, deserialize_with = "optional_section")]
+    pub rainbow: Option<Rainbow>,
+    #[serde(default, deserialize_with = "optional_section")]
+    pub frame: Option<Frame>,
+    #[serde(default, deserialize_with = "optional_section")]
+    pub cabinet: Option<Cabinet>,
+    #[serde(default, deserialize_with = "optional_section")]
+    pub button_glow: Option<ButtonGlow>,
+}
+
+/// An optional section: one that won't read is left out, with a log line,
+/// rather than failing the whole theme.
+fn optional_section<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = Option::<toml::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| match value.try_into::<T>() {
+        Ok(section) => Some(section),
+        Err(error) => {
+            tracing::warn!("a theme section is broken and left out: {error}");
+            None
+        }
+    }))
+}
+
+/// A gradient through these colours flowing slowly along a shape: the
+/// neon frame, the line above bottom bars, the song's progress. Never on
+/// notes, trails or lyrics: those colours mean players.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Rainbow {
+    pub colors: Vec<Rgba>,
+    /// Seconds for the colours to flow once round.
+    pub seconds_per_loop: f32,
+    /// The line above bottom bars and the song's progress are rainbows
+    /// too (in place of `ui.bar_top_line` and `sing.progress_fill`).
+    #[serde(default)]
+    pub bar_top_line: bool,
+    #[serde(default)]
+    pub progress: bool,
+}
+
+/// A neon tube along the left, top and right edges, over everything.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Frame {
+    pub inset: f32,
+    pub width: f32,
+    pub radius: f32,
+    pub core_width: f32,
+    pub core: Rgba,
+    pub glow_inner: Rgba,
+    pub glow_inner_radius: f32,
+    pub glow_outer: Rgba,
+    pub glow_outer_radius: f32,
+    /// Menus move in by this much: top, right, bottom, left.
+    pub content_padding: [f32; 4],
+    /// Its opacity while singing, and while anyone hits a golden note.
+    pub singing_idle: f32,
+    pub singing_golden: f32,
+    /// Seconds to fade between the two.
+    pub singing_fade: f32,
+}
+
+/// The menus' background on `ui.ground`: faint slats and a warm glow from
+/// the top and the bottom edge.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Cabinet {
+    pub glow_top: Rgba,
+    pub glow_bottom: Rgba,
+    pub slat_width: f32,
+    pub slat: Rgba,
+    pub slat_line: f32,
+}
+
+/// A glow behind accent buttons.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ButtonGlow {
+    pub color: Rgba,
+    pub radius: f32,
 }
 
 /// The start screen, design `01`. Sizes in design units.
@@ -123,6 +212,10 @@ pub struct Start {
     pub logo_size: f32,
     /// Between the logo and the title.
     pub logo_gap: f32,
+    /// How much the logo grows on a song's beat (0.05 is 5%).
+    pub logo_beat: f32,
+    /// How much the title grows on a song's beat, its glow with it.
+    pub title_beat: f32,
     pub title_y: f32,
     pub title_size: f32,
     pub title_weight: u16,
@@ -131,6 +224,20 @@ pub struct Start {
     /// and their colours.
     pub title_shadow_offsets: Vec<f32>,
     pub title_shadows: Vec<Rgba>,
+    /// The title on two lines ("Karaoke" over "Star"), and a glow round
+    /// it (optional).
+    #[serde(default)]
+    pub title_two_lines: bool,
+    #[serde(default)]
+    pub title_glow: OptionalRgba,
+    #[serde(default)]
+    pub title_glow_size: f32,
+    /// Bubbles rising, from these points (optional): each `[x, y,
+    /// seconds to rise, seconds of delay, radius]`.
+    #[serde(default)]
+    pub bubbles: Vec<[f32; 5]>,
+    #[serde(default)]
+    pub bubble: OptionalRgba,
     pub press_y: f32,
     pub press_size: f32,
     pub press_weight: u16,
@@ -143,6 +250,8 @@ pub struct Start {
     /// The melody: its band's top, its speed and its step per pitch.
     pub melody_top: f32,
     pub melody_speed: f32,
+    /// The same for a song playing behind.
+    pub melody_song_speed: f32,
     pub melody_step: f32,
     pub melody_bar: f32,
     pub melody_radius: f32,
@@ -154,6 +263,8 @@ pub struct Start {
     pub marker_colors: Vec<Rgba>,
     pub marker_glow: f32,
     pub marker_glow_color: Rgba,
+    /// "Title – Artist" of the song playing behind, in the quit style.
+    pub song_y: f32,
     pub quit_y: f32,
     pub quit_size: f32,
     pub quit_weight: u16,
@@ -184,6 +295,35 @@ pub enum SceneShape {
         width: f32,
         color: Rgba,
     },
+    /// Neon tubes in an arch: a half circle round `centre`, one tube per
+    /// radius and colour, with legs down past the bottom edge. Each has a
+    /// glow `glow` wider and a thin `core` down its middle. `opacity`
+    /// fades it all.
+    Arch {
+        centre: [f32; 2],
+        radii: Vec<f32>,
+        colors: Vec<Rgba>,
+        width: f32,
+        glow: f32,
+        core: Rgba,
+        core_width: f32,
+        #[serde(default = "one")]
+        opacity: f32,
+    },
+    /// The inside of an arch of `radius` round `centre`, filled down past
+    /// the bottom edge.
+    Window {
+        centre: [f32; 2],
+        radius: f32,
+        color: Rgba,
+    },
+    /// A soft glow: an ellipse round `[x, y]` with radii `[rx, ry]`, its
+    /// colour at the middle fading out to nothing at the edge.
+    Glow { at: [f32; 4], color: Rgba },
+}
+
+fn one() -> f32 {
+    1.0
 }
 
 /// The pause menu over the singing screen, design `06`, and its "are you
@@ -321,6 +461,8 @@ pub struct Lineup {
     pub start_size: f32,
     pub start_weight: u16,
     pub start_padding: f32,
+    /// Start swells this much on the preview's beat.
+    pub start_beat_grow: f32,
     pub count_size: f32,
     pub count_weight: u16,
     /// The hint row's middle, from the bottom.
@@ -435,6 +577,9 @@ pub struct Sparkles {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Results {
+    /// Behind the cards (optional).
+    #[serde(default)]
+    pub scene: Vec<SceneShape>,
     pub title_y: f32,
     pub title_size: f32,
     /// The title while the note list is open.
@@ -467,6 +612,8 @@ pub struct Results {
     pub score_size: f32,
     pub score_weight: u16,
     pub stars_top: f32,
+    /// The glow round a star as it fills and pops.
+    pub star_flash: f32,
     pub star_size: f32,
     pub star_gap: f32,
     pub highlight_top: f32,
@@ -525,6 +672,10 @@ pub struct Defaults {
 #[serde(deny_unknown_fields)]
 pub struct Sing {
     pub background: Rgba,
+    /// Drawn on the plain background, without a video or picture
+    /// (optional).
+    #[serde(default)]
+    pub scene: Vec<SceneShape>,
     pub title: Rgba,
     pub title_x: f32,
     pub title_y: f32,
@@ -600,6 +751,18 @@ pub struct Sing {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Widgets {
+    /// Seconds a new screen takes to slide and fade in.
+    pub screen_fade: f32,
+    /// How far a new screen slides in from, in design units.
+    pub screen_slide: f32,
+    /// Seconds a focus ring takes to glide to its new place (most of it).
+    pub motion_glide: f32,
+    /// Seconds a panel, dialog or menu takes to come in.
+    pub motion_in: f32,
+    /// How far it comes in from, in design units.
+    pub motion_distance: f32,
+    /// How far a small change (a new song's details) rises from.
+    pub motion_small: f32,
     /// The settings' live preview, right of the rows.
     pub preview_gap: f32,
     pub preview_top: f32,
@@ -686,6 +849,10 @@ pub struct Widgets {
     pub key_padding: f32,
     pub key_size: f32,
     pub key_weight: u16,
+    /// Symbols drawn as shapes in a key cap (PlayStation's ✕ ○ □ △):
+    /// how big, and their lines.
+    pub key_icon_size: f32,
+    pub key_icon_line: f32,
 }
 
 /// The song list. Designs `02` and `03`.
@@ -694,6 +861,12 @@ pub struct Widgets {
 pub struct Songs {
     /// The settings button at the top right: its side.
     pub settings_button: f32,
+    /// How much Sing grows on the beat (0.06 is 6%).
+    pub beat_grow: f32,
+    /// How much further out the selection ring goes on the beat, and how
+    /// much more it glows.
+    pub ring_beat_grow: f32,
+    pub ring_beat_glow: f32,
     /// Left and right edge.
     pub padding: f32,
     pub header_top: f32,
@@ -835,6 +1008,7 @@ pub struct Songs {
 
 const CLEAN: &str = include_str!("../themes/clean.toml");
 const ARCADE: &str = include_str!("../themes/arcade.toml");
+const JUKEBOX: &str = include_str!("../themes/jukebox.toml");
 
 impl Theme {
     pub fn parse(text: &str) -> Result<Theme, toml::de::Error> {
@@ -880,6 +1054,12 @@ impl Theme {
         // Checked by the tests below, as for `clean`.
         Theme::parse(ARCADE).unwrap_or_else(|e| panic!("built-in Arcade theme is broken: {e}"))
     }
+
+    /// The Jukebox theme, built into the program.
+    pub fn jukebox() -> Theme {
+        // Checked by the tests below, as for `clean`.
+        Theme::parse(JUKEBOX).unwrap_or_else(|e| panic!("built-in Jukebox theme is broken: {e}"))
+    }
 }
 
 #[cfg(test)]
@@ -906,6 +1086,24 @@ mod tests {
         let arcade = Theme::parse(ARCADE).expect("arcade.toml");
         assert_eq!(arcade.name, "Arcade");
         assert!(arcade.ui.bar_top_line.0.is_some());
+        assert!(clean.frame.is_none() && arcade.frame.is_none() && arcade.rainbow.is_none());
+        let jukebox = Theme::parse(JUKEBOX).expect("jukebox.toml");
+        assert_eq!(jukebox.name, "Jukebox");
+        assert!(jukebox.frame.is_some() && jukebox.cabinet.is_some());
+        assert!(
+            jukebox
+                .rainbow
+                .as_ref()
+                .is_some_and(|r| r.colors.len() == 7)
+        );
+    }
+
+    #[test]
+    fn a_broken_optional_section_is_left_out() {
+        let broken = JUKEBOX.replace("slat_width = 64", "slat_width = \"wide\"");
+        let theme = Theme::parse(&broken).expect("the rest still loads");
+        assert!(theme.cabinet.is_none());
+        assert!(theme.frame.is_some());
     }
 
     #[test]

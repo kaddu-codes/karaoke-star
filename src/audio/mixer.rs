@@ -93,8 +93,9 @@ impl Mixer {
         }
 
         let frames = ready;
+        let gain = shared.gain();
         for track in &mut self.tracks {
-            let volume = shared.volume(track.role);
+            let volume = shared.volume(track.role) * gain;
             let take = (frames * OUTPUT_CHANNELS).min(track.samples.slots());
             let Ok(chunk) = track.samples.read_chunk(take) else {
                 continue;
@@ -198,6 +199,18 @@ mod tests {
         let mut out = [0.0; 4];
         mixer.fill(&mut out);
         assert!(out.iter().all(|&s| (s - 0.7).abs() < 1e-6), "{out:?}");
+    }
+
+    #[test]
+    fn the_songs_gain_scales_every_track() {
+        let (mut mixer, mut producers, shared) = setup(&[Role::Music, Role::Vocals]);
+        push(&mut producers[0], 0.5, 10);
+        push(&mut producers[1], 0.4, 10);
+        shared.set_volume(Role::Vocals, 0.5);
+        shared.set_gain(2.0);
+        let mut out = [0.0; 4];
+        mixer.fill(&mut out);
+        assert!(out.iter().all(|&s| (s - 1.4).abs() < 1e-6), "{out:?}");
     }
 
     #[test]

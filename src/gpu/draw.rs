@@ -25,6 +25,7 @@ enum Mode {
     Cover = 8,
     Triangle3 = 9,
     Ridge = 10,
+    Ring = 11,
 }
 
 /// The cover texture holds this many thumbnails across and down.
@@ -235,7 +236,20 @@ impl DrawList {
 
     /// A line from one point to another with round ends, `width` thick.
     pub fn segment(&mut self, from: (f32, f32), to: (f32, f32), width: f32, color: Rgba) {
-        if color.a <= 0.0 || width <= 0.0 {
+        self.glowing_segment(from, to, width, color, (0.0, Rgba::TRANSPARENT));
+    }
+
+    /// A line as `segment`, with a soft glow of `glow` (radius, colour)
+    /// round it: a neon tube.
+    pub fn glowing_segment(
+        &mut self,
+        from: (f32, f32),
+        to: (f32, f32),
+        width: f32,
+        color: Rgba,
+        (glow, glow_color): (f32, Rgba),
+    ) {
+        if (color.a <= 0.0 && glow_color.a <= 0.0) || width <= 0.0 {
             return;
         }
         let s = self.scale;
@@ -252,8 +266,43 @@ impl DrawList {
             uv: [x0 - cx, y0 - cy, x1 - cx, y1 - cy],
             fill: rgba(color),
             edge: [0.0; 4],
-            glow: [0.0; 4],
-            params: [half, 0.0, 0.0, Mode::Segment as u8 as f32],
+            glow: rgba(glow_color),
+            params: [half, 0.0, glow * s, Mode::Segment as u8 as f32],
+        });
+    }
+
+    /// A piece of a rounded rectangle's outline, as a neon tube: the
+    /// outline of `ring` (centre x, centre y, half width, half height) with
+    /// round corners of `radius`, `width` thick, glowing. Only the part in
+    /// `area` (x, y, w, h) is drawn, and of its glow only what is inside
+    /// `keep` (left, top, right, bottom): pieces that meet don't overlap.
+    /// The colour runs from `colors.0` at the area's left to `colors.1` at
+    /// its right. All in design units.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ring_piece(
+        &mut self,
+        (x, y, w, h): (f32, f32, f32, f32),
+        keep: (f32, f32, f32, f32),
+        (rx, ry, rw, rh): (f32, f32, f32, f32),
+        radius: f32,
+        width: f32,
+        colors: (Rgba, Rgba),
+        (glow, glow_color): (f32, Rgba),
+    ) {
+        let seen = colors.0.a > 0.0 || colors.1.a > 0.0 || glow_color.a > 0.0;
+        if !seen || w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        let s = self.scale;
+        let (cx, cy) = ((x + w / 2.0) * s, (y + h / 2.0) * s);
+        self.instances.push(Instance {
+            clip: [keep.0 * s, keep.1 * s, keep.2 * s, keep.3 * s],
+            rect: [x * s, y * s, w * s, h * s],
+            uv: [rx * s - cx, ry * s - cy, rw * s, rh * s],
+            fill: rgba(colors.0),
+            edge: rgba(colors.1),
+            glow: rgba(glow_color),
+            params: [radius * s, width * s, glow * s, Mode::Ring as u8 as f32],
         });
     }
 
@@ -469,6 +518,64 @@ impl DrawList {
         });
     }
 
+    /// Where the next shape goes: pass it to `shift_since` to move what is
+    /// drawn after it.
+    pub fn mark(&self) -> usize {
+        self.instances.len()
+    }
+
+    /// Moves everything added since `mark` by `(dx, dy)` design units and
+    /// fades it by `alpha` (1 leaves it): a panel or screen sliding in.
+    pub fn shift_since(&mut self, mark: usize, (dx, dy): (f32, f32), alpha: f32) {
+        let (dx, dy) = (dx * self.scale, dy * self.scale);
+        let alpha = alpha.clamp(0.0, 1.0);
+        for instance in self.instances.iter_mut().skip(mark) {
+            // Everything else is relative to the rect, so moving it moves
+            // the shape.
+            instance.rect[0] += dx;
+            instance.rect[1] += dy;
+            if instance.clip != NO_CLIP {
+                instance.clip[0] += dx;
+                instance.clip[1] += dy;
+                instance.clip[2] += dx;
+                instance.clip[3] += dy;
+            }
+            instance.fill[3] *= alpha;
+            instance.edge[3] *= alpha;
+            instance.glow[3] *= alpha;
+        }
+    }
+
+    /// Grows the text drawn since `mark` by `factor` (1 leaves it) about
+    /// `centre` (design units): a title pulsing. Only glyphs; other shapes
+    /// keep sizes of their own and are left as they are.
+    pub fn grow_text_since(&mut self, mark: usize, centre: (f32, f32), factor: f32) {
+        let (cx, cy) = (centre.0 * self.scale, centre.1 * self.scale);
+        for instance in self.instances.iter_mut().skip(mark) {
+            if instance.params[3] != Mode::Glyph as u8 as f32 {
+                continue;
+            }
+            let r = &mut instance.rect;
+            r[0] = cx + (r[0] - cx) * factor;
+            r[1] = cy + (r[1] - cy) * factor;
+            r[2] *= factor;
+            r[3] *= factor;
+        }
+    }
+
+    /// Makes what was drawn since `mark` darker: its colours times
+    /// `factor` (0 black, 1 as it was), not more see-through.
+    pub fn darken_since(&mut self, mark: usize, factor: f32) {
+        let f = factor.clamp(0.0, 1.0);
+        for instance in self.instances.iter_mut().skip(mark) {
+            for color in [&mut instance.fill, &mut instance.edge, &mut instance.glow] {
+                for channel in color.iter_mut().take(3) {
+                    *channel *= f;
+                }
+            }
+        }
+    }
+
     /// True if something was left out and the next frame should come soon.
     pub fn is_incomplete(&self) -> bool {
         self.incomplete
@@ -512,6 +619,19 @@ mod tests {
     }
 
     #[test]
+    fn text_grows_about_its_centre_and_shapes_stay() {
+        let mut list = DrawList::new(1280, 720, WHITE);
+        list.rect(0.0, 0.0, 10.0, 10.0, &Shape::filled(WHITE));
+        let mark = list.mark();
+        list.glyph([90.0, 40.0, 20.0, 20.0], [0.0; 4], WHITE);
+        list.rect(0.0, 0.0, 10.0, 10.0, &Shape::filled(WHITE));
+        list.grow_text_since(mark, (100.0, 50.0), 2.0);
+        assert_eq!(list.instances[1].rect, [80.0, 30.0, 40.0, 40.0]);
+        assert_eq!(list.instances[0].rect, [0.0, 0.0, 10.0, 10.0]);
+        assert_eq!(list.instances[2].rect, [0.0, 0.0, 10.0, 10.0]);
+    }
+
+    #[test]
     fn rects_are_scaled_to_pixels() {
         let mut list = DrawList::new(2560, 1440, WHITE);
         list.rect(10.0, 20.0, 30.0, 40.0, &Shape::rounded(WHITE, 5.0));
@@ -551,5 +671,23 @@ mod tests {
         list.rect(0.0, 0.0, 0.0, 10.0, &Shape::filled(WHITE));
         list.rect(0.0, 0.0, 10.0, 10.0, &Shape::filled(Rgba::TRANSPARENT));
         assert_eq!(list.instance_count(), 0);
+    }
+
+    #[test]
+    fn shifting_moves_and_fades_only_what_came_after() {
+        let mut list = DrawList::new(1280, 720, Rgba::TRANSPARENT);
+        let white = Rgba {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 1.0,
+        };
+        list.rect(0.0, 0.0, 10.0, 10.0, &Shape::filled(white));
+        let mark = list.mark();
+        list.rect(5.0, 5.0, 10.0, 10.0, &Shape::filled(white));
+        list.shift_since(mark, (3.0, -2.0), 0.5);
+        assert_eq!(list.instances[0].rect, [0.0, 0.0, 10.0, 10.0]);
+        assert_eq!(list.instances[1].rect, [8.0, 3.0, 10.0, 10.0]);
+        assert_eq!(list.instances[1].fill[3], 0.5);
     }
 }

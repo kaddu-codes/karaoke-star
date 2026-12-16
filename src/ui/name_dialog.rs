@@ -10,9 +10,11 @@ use crate::gpu::draw::{DrawList, Shape};
 use crate::gpu::text::{Text, TextStyle};
 use crate::input::Action;
 use crate::input::glyphs::{self, Glyph, Symbols};
+use crate::sound::{self, Cue};
 use crate::store::records::NameProblem;
 use crate::strings;
 use crate::theme::Theme;
+use crate::ui::motion::{self, Appear};
 use crate::ui::text_cache::TextCache;
 use crate::ui::widgets::{self, KeyOn};
 use crate::ui::{Rect, focus};
@@ -67,6 +69,7 @@ pub struct NameDialog {
     cache: TextCache,
     /// The buttons shown on Space, Delete and Done.
     caps: TextCache,
+    appear: Appear,
 }
 
 impl NameDialog {
@@ -79,6 +82,7 @@ impl NameDialog {
             problem: None,
             cache: TextCache::default(),
             caps: TextCache::default(),
+            appear: Appear::starting(),
         }
     }
 
@@ -88,6 +92,7 @@ impl NameDialog {
 
     pub fn set_problem(&mut self, problem: NameProblem) {
         self.problem = Some(problem);
+        sound::cue(Cue::Cant);
     }
 
     /// Text from a real keyboard.
@@ -173,7 +178,10 @@ impl NameDialog {
         let l = &theme.lineup;
         let s = &theme.songs;
         let ui = &theme.ui;
-        list.rect(0.0, 0.0, list.width, area.1, &Shape::filled(l.dim));
+        // The dim fades up while the dialog rises into place.
+        let dim = l.dim.faded(self.appear.amount(theme.widgets.motion_in));
+        list.rect(0.0, 0.0, list.width, area.1, &Shape::filled(dim));
+        let mark = list.mark();
         list.rect(d.x, d.y, d.w, d.h, &Shape::rounded(ui.card, ui.card_radius));
         let x = d.x + l.dialog_padding;
         let mut y = d.y + l.dialog_padding;
@@ -290,6 +298,7 @@ impl NameDialog {
                 widgets::centred(list, text, block, *rect, ink);
             }
         }
+        motion::come_in(list, mark, &self.appear, theme);
     }
 }
 

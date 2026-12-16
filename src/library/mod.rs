@@ -5,6 +5,7 @@
 //! once, then looks for changes and sends the list again. Song folders are
 //! only read (rule 2).
 
+pub mod beats;
 pub mod files;
 pub mod scan;
 pub mod thumbs;
@@ -74,6 +75,9 @@ pub enum LibraryEvent {
     Cached(Vec<LibrarySong>),
     /// The songs after looking through the folders.
     Scanned(Vec<LibrarySong>),
+    /// Beats and loudness of audio files (`beats`): all those known at
+    /// first, then each one as it is found.
+    Analysed(Vec<(PathBuf, beats::Analysis)>),
 }
 
 /// Starts the library thread. A database or folder that can't be read is
@@ -142,5 +146,52 @@ fn run(folders: &[PathBuf], database: &std::path::Path, sender: &Sender<LibraryE
     {
         warn!("could not save the song cache: {error:#}");
     }
-    let _ = sender.send(LibraryEvent::Scanned(scanned.songs));
+    let audio: Vec<PathBuf> = scanned
+        .songs
+        .iter()
+        .filter_map(|s| s.audio.clone())
+        .collect();
+    if sender.send(LibraryEvent::Scanned(scanned.songs)).is_err() {
+        return;
+    }
+    if let Some(db) = &db {
+        find_beats(db, &audio, sender);
+    }
+}
+
+/// Sends the analyses known, then makes the rest, saving each.
+fn find_beats(db: &Database, audio: &[PathBuf], sender: &Sender<LibraryEvent>) {
+    let known = db.analyses().unwrap_or_else(|error| {
+        warn!("could not read the beats and loudness: {error:#}");
+        Vec::new()
+    });
+    let stamps: std::collections::HashMap<PathBuf, (u64, i64)> = known
+        .iter()
+        .map(|(p, stamp, _)| (p.clone(), *stamp))
+        .collect();
+    let todo = beats::still_to_do(audio, &stamps, scan::stamp);
+    let ready: Vec<(PathBuf, beats::Analysis)> = known
+        .into_iter()
+        .filter(|(p, _, _)| !todo.iter().any(|(t, _)| t == p))
+        .map(|(p, _, found)| (p, found))
+        .collect();
+    if sender.send(LibraryEvent::Analysed(ready)).is_err() {
+        return;
+    }
+    if !todo.is_empty() {
+        info!("finding the beat and loudness of {} songs", todo.len());
+    }
+    for (path, stamp) in todo {
+        let found = beats::analyse_or_none(&path);
+        if let Err(error) = db.save_analysis(&path, stamp, &found) {
+            warn!("{error:#}");
+        }
+        // The game has gone (or rescans): stop.
+        if sender
+            .send(LibraryEvent::Analysed(vec![(path, found)]))
+            .is_err()
+        {
+            return;
+        }
+    }
 }
