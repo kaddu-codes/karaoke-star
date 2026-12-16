@@ -37,7 +37,7 @@ cat > "$staging/DEBIAN/control" <<CONTROL
 Package: karaoke-star
 Version: $version-1
 Architecture: $arch
-Maintainer: Karaoke Star <karaoke-star@localhost>
+Maintainer: Kaddu <21042873+kaddu-codes@users.noreply.github.com>
 Depends: $depends
 Section: games
 Homepage: https://github.com/kaddu-codes/karaoke-star
