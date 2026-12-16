@@ -50,6 +50,8 @@ pub struct PitchStep {
     pub midi: Option<f32>,
     /// Loudness of the window, RMS from 0 to 1.
     pub level: f32,
+    /// The window's loudest sample, 0 to 1: near 1 it clips.
+    pub peak: f32,
 }
 
 /// `midi = 69 + 12 * log2(freq / 440)`.
@@ -159,6 +161,7 @@ impl PitchAnalyzer {
         self.window[older.len()..].copy_from_slice(newer);
         let squares: f32 = self.window.iter().map(|s| s * s).sum();
         let level = (squares / WINDOW as f32).sqrt();
+        let peak = self.window.iter().fold(0.0f32, |m, s| m.max(s.abs()));
         let midi = if level < self.min_level {
             None
         } else {
@@ -170,6 +173,7 @@ impl PitchAnalyzer {
             sample,
             midi,
             level,
+            peak,
         }
     }
 
@@ -347,6 +351,7 @@ mod tests {
                 sample: i as u64,
                 midi: Some(*midi),
                 level: 0.1,
+                peak: 0.2,
             };
             out.extend(analyzer.filter(raw));
         }
@@ -368,6 +373,7 @@ mod tests {
                 sample: i as u64,
                 midi: Some(*midi),
                 level: 0.1,
+                peak: 0.2,
             };
             out.extend(analyzer.filter(raw));
         }

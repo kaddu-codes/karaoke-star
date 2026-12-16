@@ -39,6 +39,7 @@ use crate::ui::text_cache::TextCache;
 use background::{Background, BackgroundFiles, Mode};
 use pause::{Choice, MenuOptions, Outcome as MenuOutcome, PauseMenu, Values};
 use singers::{Sung, SungBlock, lanes};
+use std::collections::BTreeMap;
 
 /// Someone about to sing: from the players screen, or the `sing` command.
 pub struct SingerSetup {
@@ -115,7 +116,8 @@ pub struct SingSettings {
     pub lyric_offset_ms: i32,
     /// The pause menu offers "Change players" (not for `sing`).
     pub can_change_players: bool,
-    /// SPEC section 6: how late the mics hear, in seconds.
+    /// SPEC section 6: how late a mic hears, in seconds, for mics without
+    /// their own (`SingScreen::set_mic_delays`).
     pub mic_delay_s: f64,
 }
 
@@ -223,6 +225,8 @@ struct Singer {
     /// How far behind the song (after the mic delay) the newest pitch
     /// usually is. Starts high and settles.
     lag_s: f64,
+    /// How late this singer's mic hears (SPEC section 6).
+    delay_s: f64,
 }
 
 /// "Perfect!" over a lane, from this song position on.
@@ -298,6 +302,8 @@ pub struct SingScreen {
     burst: [Option<usize>; 4],
     start_s: f64,
     settings: SingSettings,
+    /// Mics' own delays in ms, by name.
+    mic_delays: BTreeMap<String, u16>,
     /// The pause menu changed something not yet handed back.
     changed: bool,
     menu: Option<PauseMenu>,
@@ -363,7 +369,8 @@ impl SingScreen {
             .take(4)
             .map(|setup| {
                 let name = text.layout(&setup.name, name_style);
-                new_singer(setup, name, &sheets)
+                let delay_s = settings.mic_delay_s;
+                new_singer(setup, name, &sheets, delay_s)
             })
             .collect();
         singers.sort_by_key(|s| s.slot);
@@ -429,6 +436,7 @@ impl SingScreen {
             lanes,
             start_s,
             settings,
+            mic_delays: BTreeMap::new(),
             changed: false,
             menu: None,
             has_vocals,
@@ -447,6 +455,22 @@ impl SingScreen {
             playback,
             theme,
         }
+    }
+
+    /// Each mic's own delay in ms, by name (Settings › Microphones);
+    /// mics not in it use `SingSettings::mic_delay_s`.
+    pub fn set_mic_delays(&mut self, delays: &BTreeMap<String, u16>) {
+        self.mic_delays = delays.clone();
+        for i in 0..self.singers.len() {
+            let delay_s = self.delay_of(&self.singers[i].mic.info.name);
+            self.singers[i].delay_s = delay_s;
+        }
+    }
+
+    fn delay_of(&self, mic: &str) -> f64 {
+        self.mic_delays
+            .get(mic)
+            .map_or(self.settings.mic_delay_s, |ms| f64::from(*ms) / 1000.0)
     }
 
     /// The singers in these slots won the last song and wear the crown.
@@ -690,15 +714,14 @@ impl SingScreen {
                     continue;
                 }
                 let song_s =
-                    song_time_of(h.at_s, now_s, self.position_s, self.settings.mic_delay_s)
-                        - offset_s;
+                    song_time_of(h.at_s, now_s, self.position_s, singer.delay_s) - offset_s;
                 singer.sung.add(song_s, h.midi, &lane.notes);
                 if let Some(sheet) = self.sheets.get(singer.voice) {
                     singer.score.add(sheet, song_s, h.midi);
                 }
             }
             if let Some(newest_s) = singer.sung.newest_s() {
-                let seen = notes_s - self.settings.mic_delay_s - newest_s;
+                let seen = notes_s - singer.delay_s - newest_s;
                 singer.lag_s = if seen > singer.lag_s {
                     seen
                 } else {
@@ -733,7 +756,8 @@ impl SingScreen {
             difficulty: self.difficulties[slot],
             part,
         };
-        let singer = new_singer(setup, name, &self.sheets);
+        let delay_s = self.delay_of(&setup.mic.info.name);
+        let singer = new_singer(setup, name, &self.sheets, delay_s);
         self.singers.push(singer);
         self.singers.sort_by_key(|s| s.slot);
         self.rebuild_lanes(text);
@@ -873,7 +897,6 @@ impl SingScreen {
                 now_x,
                 pps,
                 time_s: t,
-                mic_delay_s: self.settings.mic_delay_s,
             };
             draw_lane(list, theme, lane, &geometry, alpha);
             if sing.lane_rule > 0.0 {
@@ -913,7 +936,7 @@ impl SingScreen {
                     self.sparkles
                         .stream(singer.slot, x, y, t, drift, sparkle_theme);
                 }
-                let tip_s = t - self.settings.mic_delay_s - singer.lag_s;
+                let tip_s = t - singer.delay_s - singer.lag_s;
                 if let Some((note, x, y)) =
                     finished_golden_note(lane, singer, &self.sheets, tip_s, &geometry)
                     && self.burst[singer.slot.min(3)] != Some(note)
@@ -1276,7 +1299,6 @@ struct LaneGeometry {
     now_x: f32,
     pps: f64,
     time_s: f64,
-    mic_delay_s: f64,
 }
 
 impl LaneGeometry {
@@ -1315,7 +1337,7 @@ fn draw_singer(
     let radius = lane.bar_radius / sharing as f32;
     // Drawn up to a moment a little behind the newest pitch, so the
     // blocks grow evenly although pitch arrives in bursts.
-    let tip_s = g.time_s - g.mic_delay_s - singer.lag_s;
+    let tip_s = g.time_s - singer.delay_s - singer.lag_s;
     singer.sung.blocks_until(tip_s, &lane.notes, blocks);
     for block in blocks.iter() {
         let x = g.x_of(block.start_s);
@@ -1380,7 +1402,7 @@ fn finished_golden_note(
 
 /// A new singer in `slot`, scored against the first voice until the lanes
 /// say otherwise.
-fn new_singer(setup: SingerSetup, name: TextBlock, sheets: &[Sheet]) -> Singer {
+fn new_singer(setup: SingerSetup, name: TextBlock, sheets: &[Sheet], delay_s: f64) -> Singer {
     let SingerSetup {
         slot,
         mic,
@@ -1401,6 +1423,7 @@ fn new_singer(setup: SingerSetup, name: TextBlock, sheets: &[Sheet]) -> Singer {
         perfect_lines: 0,
         crowned: false,
         lag_s: START_LAG_S,
+        delay_s,
     }
 }
 

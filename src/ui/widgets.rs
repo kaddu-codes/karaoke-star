@@ -367,9 +367,9 @@ pub fn slider(
     left(list, text, value, value_x, rect, ui.text);
 }
 
-/// A settings row: its title and help on the left, a line under it. The
-/// control on the right is drawn by the caller.
-pub fn row(
+/// A row's title and help, without the rule under it: for rows grouped on
+/// a card.
+pub fn row_text(
     list: &mut DrawList,
     text: &mut Text,
     theme: &Theme,
@@ -383,6 +383,19 @@ pub fn row(
     if let Some(help) = help {
         text.draw(list, help, rect.x, y + title.height, |_| ui.text_soft);
     }
+}
+
+/// A settings row: its title and help on the left, a line under it. The
+/// control on the right is drawn by the caller.
+pub fn row(
+    list: &mut DrawList,
+    text: &mut Text,
+    theme: &Theme,
+    rect: Rect,
+    (title, help): (&TextBlock, Option<&TextBlock>),
+) {
+    row_text(list, text, theme, rect, (title, help));
+    let ui = &theme.ui;
     list.rect(
         rect.x,
         rect.y + rect.h - 1.0,

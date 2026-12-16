@@ -142,6 +142,8 @@ struct Session {
     benched: Vec<(usize, Mic)>,
     /// `~/.local/share/karaoke-star/pictures/`, for own profile pictures.
     pictures: Option<PathBuf>,
+    /// The beeps of "Test mics", in the cache (never a song folder).
+    mic_test_file: Option<PathBuf>,
     /// The last results' guest performances, by player, for "Save to a
     /// profile".
     unsaved: Vec<Option<Performance>>,
@@ -312,6 +314,7 @@ pub fn run(start: Start) -> Result<()> {
         crown: Crown::default(),
         benched: Vec::new(),
         pictures: paths.as_ref().map(|p| p.pictures.clone()),
+        mic_test_file: paths.as_ref().map(|p| p.cache.join("mic-test.wav")),
         unsaved: Vec::new(),
         one_song: one_song.is_some(),
         saved: settings.clone(),
@@ -574,6 +577,30 @@ pub fn run(start: Start) -> Result<()> {
                         library = rescan(&session, &mut songs);
                         Showing::Settings(settings)
                     }
+                    SettingsNext::PlayMicTest => {
+                        let track = settings.mic_test_file().map(|path| audio::TrackFile {
+                            path: path.to_path_buf(),
+                            role: audio::Role::Music,
+                        });
+                        let played = track.map(|track| {
+                            Playback::start_on(
+                                &audio,
+                                &[track],
+                                (0.0, None),
+                                session.origin,
+                                session.settings.sound.output.as_deref(),
+                            )
+                        });
+                        match played {
+                            Some(Ok(playback)) => settings.start_mic_test(playback),
+                            Some(Err(error)) => {
+                                warn!("mic test: {error:#}");
+                                settings.mic_test_failed();
+                            }
+                            None => settings.mic_test_failed(),
+                        }
+                        Showing::Settings(settings)
+                    }
                     SettingsNext::PickFolder => {
                         pick_folder(&app, &session.settings, picked_folders.clone());
                         Showing::Settings(settings)
@@ -742,6 +769,10 @@ fn facts(
         theme_dimming: session.theme.defaults.video_dim,
         theme_syllables: session.theme.defaults.syllables_on_notes,
         mics: Vec::new(),
+        mic_test_file: session.mic_test_file.clone(),
+        mic_reports: Default::default(),
+        mic_testing: None,
+        mic_test_failed: false,
         people: crate::screens::settings::people(&session.records),
         person: 0,
         pictures: Vec::new(),
@@ -994,6 +1025,7 @@ fn start_singing(
         text,
     );
     screen.set_crowned(&crowned);
+    screen.set_mic_delays(&session.settings.mics.delay);
     Ok(Showing::Singing(Box::new(screen)))
 }
 

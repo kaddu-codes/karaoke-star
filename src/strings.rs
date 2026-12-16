@@ -482,6 +482,64 @@ pub const NO_MICS_HELP: &str = "Plug one in and it shows up here";
 pub const SWAP_MICS: &str = "Swap P1 and P2";
 pub const SWAP_MICS_HELP: &str = "Plug in more mics for P3 and P4";
 pub const MIC_DELAY_SETTING_HELP: &str = "Raise it if your trail lags behind the notes";
+pub const TEST_MICS: &str = "Test mics";
+pub const MIC_SENSITIVITY: &str = "Sensitivity: sing past the mark";
+pub const DELAY: &str = "Delay";
+pub const NOT_TESTED: &str = "Not tested yet: Test mics sets it";
+pub const TEST_MICS_HELP: &str =
+    "Beeps on the speakers, not headphones: hold the mics near and stay quiet";
+pub const TEST_STOP: &str = "Stop";
+pub const MIC_TEST_FAILED: &str = "The beeps could not be played";
+
+/// While "Test mics" runs.
+pub fn mic_testing(beep: usize, beeps: usize) -> String {
+    pick(format!("Listening: beep {beep} of {beeps}"), || {
+        format!("Hört zu: Ton {beep} von {beeps}")
+    })
+}
+
+/// What "Test mics" found for one mic, under its delay.
+pub fn mic_report(report: &crate::mictest::Report) -> String {
+    let german = is_german();
+    let Some(delay) = report.delay_ms else {
+        return pick(
+            format!(
+                "Heard {} of {} beeps: use speakers and hold the mic near them",
+                report.heard, report.beeps
+            ),
+            || {
+                format!(
+                    "{} von {} Tönen gehört: Lautsprecher an, Mikro davor halten",
+                    report.heard, report.beeps
+                )
+            },
+        );
+    };
+    let mut parts = vec![pick(format!("Measured {delay} ms"), || {
+        format!("Gemessen {delay} ms")
+    })];
+    if let Some(cents) = report.cents {
+        let n = cents.abs();
+        parts.push(match (cents, german) {
+            (c, false) if c.abs() <= crate::mictest::IN_TUNE_CENTS => "in tune".to_owned(),
+            (c, true) if c.abs() <= crate::mictest::IN_TUNE_CENTS => "Tonhöhe stimmt".to_owned(),
+            (c, false) if c > 0 => format!("reads {n} cents sharp"),
+            (_, false) => format!("reads {n} cents flat"),
+            (c, true) if c > 0 => format!("{n} Cent zu hoch"),
+            (_, true) => format!("{n} Cent zu tief"),
+        });
+    }
+    if report.overloaded {
+        parts.push(tr("overloads: turn its gain down").to_owned());
+    }
+    if report.faint {
+        parts.push(tr("faint: speakers up").to_owned());
+    }
+    if report.unsteady {
+        parts.push(tr("unsteady: test again").to_owned());
+    }
+    parts.join(" · ")
+}
 pub const PROFILE: &str = "Profile";
 pub const NAME: &str = "Name";
 pub const RENAME: &str = "Rename";

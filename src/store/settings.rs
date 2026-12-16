@@ -39,8 +39,11 @@ pub enum Language {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Mics {
-    /// SPEC section 6: how late the mics hear, in ms.
+    /// SPEC section 6: how late a mic hears, in ms, for mics without a
+    /// delay of their own.
     pub delay_ms: u16,
+    /// Delay in ms by mic name: set by hand or by "Test mics".
+    pub delay: BTreeMap<String, u16>,
     /// The first two mics trade places: P1's becomes P2's.
     pub swap: bool,
     /// Sensitivity in percent by mic name; missing ones are `SENSITIVITY`.
@@ -51,6 +54,7 @@ impl Default for Mics {
     fn default() -> Self {
         Mics {
             delay_ms: 120,
+            delay: BTreeMap::new(),
             swap: false,
             sensitivity: BTreeMap::new(),
         }
@@ -63,6 +67,10 @@ pub const SENSITIVITY: u8 = 60;
 impl Mics {
     pub fn sensitivity_of(&self, mic: &str) -> u8 {
         self.sensitivity.get(mic).copied().unwrap_or(SENSITIVITY)
+    }
+
+    pub fn delay_of(&self, mic: &str) -> u16 {
+        self.delay.get(mic).copied().unwrap_or(self.delay_ms)
     }
 }
 
@@ -267,6 +275,9 @@ mod tests {
         assert!((min_level(80) - default / 10f32.sqrt()).abs() < 1e-6);
         assert!(min_level(0) > min_level(100));
         assert_eq!(Mics::default().sensitivity_of("any"), SENSITIVITY);
+        let mut mics = Mics::default();
+        mics.delay.insert("USB".to_owned(), 85);
+        assert_eq!((mics.delay_of("USB"), mics.delay_of("other")), (85, 120));
     }
 
     #[test]

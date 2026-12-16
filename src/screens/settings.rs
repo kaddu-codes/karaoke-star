@@ -7,19 +7,23 @@
 //! Video show a small drawn preview of the singing screen.
 //!
 //! Microphones opens the mics while it shows, so their levels move as
-//! you sing. Profiles changes the records and sends them to the store
+//! you sing. "Test mics" plays beeps through the speakers like a song and
+//! sets each mic's delay from what it heard (`mictest`). Profiles changes the records and sends them to the store
 //! thread like the players screen does.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 
 use crate::audio::mic::{Heard, Mic};
+use crate::audio::mic_clock::song_time_of;
+use crate::audio::{Playback, Role};
 use crate::gpu::draw::{DrawList, MarkerShape, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
 use crate::input::glyphs::{Glyph, Symbols as SymbolGlyphs};
 use crate::input::repeat::Direction;
 use crate::input::{Action, Press};
 use crate::library::thumbs::Picture;
+use crate::mictest::{self, Report, Step};
 use crate::scoring::Difficulty;
 use crate::screens::covers::Covers;
 use crate::screens::sing::background::Mode;
@@ -51,6 +55,8 @@ pub enum SettingsNext {
     Rescan,
     /// Show the pictures folder in the system's file browser.
     OpenPictures,
+    /// Play `Facts::mic_test_file` and hand it to `start_mic_test`.
+    PlayMicTest,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,7 +120,9 @@ enum RowId {
     Mic(usize),
     NoMics,
     MicSwap,
-    MicDelay,
+    /// The delay of the mic for P1, P2...
+    MicDelay(usize),
+    TestMics,
     Profile,
     Rename,
     Picture,
@@ -162,6 +170,13 @@ pub struct Facts {
     pub theme_syllables: bool,
     /// The open mics' names, P1 first.
     pub mics: Vec<String>,
+    /// Where "Test mics" writes its beeps, in the cache.
+    pub mic_test_file: Option<PathBuf>,
+    /// What the last test found, by mic name.
+    pub mic_reports: std::collections::BTreeMap<String, Report>,
+    /// While a test runs: the beeps played so far.
+    pub mic_testing: Option<usize>,
+    pub mic_test_failed: bool,
     pub people: Vec<Person>,
     /// The one Profiles shows, into `people`.
     pub person: usize,
@@ -242,7 +257,7 @@ pub fn meter(level: f32) -> f32 {
 }
 
 const METER_RANGE_DB: f32 = 60.0;
-const DELAY_MOST_MS: i32 = 300;
+const DELAY_MOST_MS: i32 = (mictest::MOST_DELAY_S * 1000.0) as i32;
 const DELAY_STEP_MS: i32 = 5;
 
 const PERCENT_STEP: i32 = 5;
@@ -481,26 +496,37 @@ fn rows(section: Section, s: &Settings, facts: &Facts) -> Vec<Row> {
             ));
             out
         }
+        // What is for all mics first, then each mic's own rows, which are
+        // drawn on a card of their own.
         Section::Microphones => {
-            let mut out: Vec<Row> = facts
-                .mics
-                .iter()
-                .enumerate()
-                .map(|(k, name)| {
-                    row(
-                        RowId::Mic(k),
-                        &mic_title(k, name),
-                        strings::tr(strings::SENSITIVITY),
-                        Control::Percent(i32::from(s.mics.sensitivity_of(name)), 100),
-                    )
-                })
-                .collect();
-            if out.is_empty() {
+            let mut out: Vec<Row> = Vec::new();
+            if facts.mics.is_empty() {
                 out.push(row(
                     RowId::NoMics,
                     NO_MICS_FOUND,
                     NO_MICS_HELP,
                     Control::Text(String::new()),
+                ));
+            } else {
+                let (help, button) = match facts.mic_testing {
+                    Some(beep) => (
+                        strings::mic_testing(beep, mictest::beeps().len()),
+                        strings::TEST_STOP,
+                    ),
+                    None if facts.mic_test_failed => (
+                        strings::tr(strings::MIC_TEST_FAILED).to_owned(),
+                        strings::START,
+                    ),
+                    None => (
+                        strings::tr(strings::TEST_MICS_HELP).to_owned(),
+                        strings::START,
+                    ),
+                };
+                out.push(row(
+                    RowId::TestMics,
+                    TEST_MICS,
+                    &help,
+                    Control::Button(button),
                 ));
             }
             out.push(row(
@@ -509,12 +535,24 @@ fn rows(section: Section, s: &Settings, facts: &Facts) -> Vec<Row> {
                 SWAP_MICS_HELP,
                 Control::Switch(s.mics.swap),
             ));
-            out.push(row(
-                RowId::MicDelay,
-                MIC_DELAY,
-                MIC_DELAY_SETTING_HELP,
-                Control::Millis(i32::from(s.mics.delay_ms), DELAY_MOST_MS),
-            ));
+            for (k, name) in facts.mics.iter().enumerate() {
+                out.push(row(
+                    RowId::Mic(k),
+                    &mic_title(k, name),
+                    strings::MIC_SENSITIVITY,
+                    Control::Percent(i32::from(s.mics.sensitivity_of(name)), 100),
+                ));
+                let help = facts.mic_reports.get(name).map_or_else(
+                    || strings::tr(strings::NOT_TESTED).to_owned(),
+                    strings::mic_report,
+                );
+                out.push(row(
+                    RowId::MicDelay(k),
+                    strings::DELAY,
+                    &help,
+                    Control::Millis(i32::from(s.mics.delay_of(name)), DELAY_MOST_MS),
+                ));
+            }
             out
         }
         Section::Profiles => {
@@ -623,12 +661,17 @@ fn store(s: &mut Settings, facts: &Facts, id: RowId, control: &Control) {
             }
         }
         RowId::MicSwap => s.mics.swap = on,
-        RowId::MicDelay => s.mics.delay_ms = millis,
+        RowId::MicDelay(k) => {
+            if let Some(name) = facts.mics.get(k) {
+                s.mics.delay.insert(name.clone(), millis);
+            }
+        }
         // Profiles are records, not settings: `SettingsScreen::change`.
         RowId::Folder(_)
         | RowId::AddFolder
         | RowId::Rescan
         | RowId::NoMics
+        | RowId::TestMics
         | RowId::Profile
         | RowId::Rename
         | RowId::Picture
@@ -757,6 +800,20 @@ pub struct SettingsScreen {
     from_keyboard: bool,
     /// "Delete this profile?": `true` when Delete is focused.
     ask: Option<bool>,
+    mic_test: Option<MicTest>,
+    /// The first row shown: a long section scrolls to keep focus in view.
+    first_row: usize,
+}
+
+/// "Test mics" under way.
+enum MicTest {
+    /// The beeps are being written; `true` when they are ready.
+    Writing(Receiver<bool>),
+    /// They play; what each mic heard, P1 first.
+    Playing {
+        playback: Playback,
+        heard: Vec<Vec<Step>>,
+    },
 }
 
 impl SettingsScreen {
@@ -791,6 +848,8 @@ impl SettingsScreen {
             dialog: None,
             from_keyboard: false,
             ask: None,
+            mic_test: None,
+            first_row: 0,
         };
         screen.list_pictures();
         screen.set_hints();
@@ -853,6 +912,8 @@ impl SettingsScreen {
 
     /// The mics to show, P1 first; empty to close them.
     pub fn set_mics(&mut self, mics: Vec<(usize, Mic)>) {
+        // Other mics: a test under way means nothing now.
+        self.stop_mic_test();
         self.mics_opened = self.wants_mics().then_some(self.settings.mics.swap);
         self.facts.mics = mics.iter().map(|(_, m)| m.info.name.clone()).collect();
         self.levels = vec![0.0; mics.len()];
@@ -864,7 +925,120 @@ impl SettingsScreen {
 
     /// Something moves: mic levels, or pictures still being looked for.
     pub fn is_animating(&self) -> bool {
-        !self.mics.is_empty() || self.listing.is_some()
+        !self.mics.is_empty() || self.listing.is_some() || self.mic_test.is_some()
+    }
+
+    /// The file "Test mics" plays, once it is written.
+    pub fn mic_test_file(&self) -> Option<&Path> {
+        self.facts.mic_test_file.as_deref()
+    }
+
+    /// The beeps play: the mics' results are collected from now on.
+    pub fn start_mic_test(&mut self, playback: Playback) {
+        playback.set_volume(Role::Music, 1.0);
+        self.mic_test = Some(MicTest::Playing {
+            playback,
+            heard: vec![Vec::new(); self.mics.len()],
+        });
+        self.facts.mic_testing = Some(0);
+        self.facts.mic_test_failed = false;
+        self.refresh();
+    }
+
+    /// The beeps could not be played (rule 5: said, not a crash).
+    pub fn mic_test_failed(&mut self) {
+        self.mic_test = None;
+        self.facts.mic_testing = None;
+        self.facts.mic_test_failed = true;
+        self.refresh();
+    }
+
+    fn begin_mic_test(&mut self) {
+        let Some(path) = self.facts.mic_test_file.clone() else {
+            self.mic_test_failed();
+            return;
+        };
+        // Rule 4: written on a worker thread.
+        let (done, ready) = channel();
+        let spawned = std::thread::Builder::new()
+            .name("mic test".into())
+            .spawn(move || {
+                let bytes = crate::testsong::wav_bytes(&mictest::samples());
+                let written = path
+                    .parent()
+                    .is_none_or(|dir| std::fs::create_dir_all(dir).is_ok())
+                    && std::fs::write(&path, bytes).is_ok();
+                let _ = done.send(written);
+            });
+        if spawned.is_err() {
+            self.mic_test_failed();
+            return;
+        }
+        self.mic_test = Some(MicTest::Writing(ready));
+        self.facts.mic_reports.clear();
+        self.facts.mic_testing = Some(0);
+        self.facts.mic_test_failed = false;
+        self.refresh();
+    }
+
+    fn stop_mic_test(&mut self) {
+        if self.mic_test.take().is_some() {
+            self.facts.mic_testing = None;
+            self.refresh();
+        }
+    }
+
+    /// Moves the test on: the file is ready, a beep played, or it is over.
+    fn step_mic_test(&mut self) -> SettingsNext {
+        match &mut self.mic_test {
+            None => SettingsNext::Stay,
+            Some(MicTest::Writing(ready)) => match ready.try_recv() {
+                Ok(true) => {
+                    self.mic_test = None;
+                    SettingsNext::PlayMicTest
+                }
+                Ok(false) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.mic_test_failed();
+                    SettingsNext::Stay
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => SettingsNext::Stay,
+            },
+            Some(MicTest::Playing { playback, .. }) => {
+                let position = playback.position_s();
+                if position >= mictest::length_s() || playback.is_finished() {
+                    if let Some(MicTest::Playing { heard, .. }) = self.mic_test.take() {
+                        self.finish_mic_test(heard);
+                    }
+                    return SettingsNext::Stay;
+                }
+                let played = mictest::beeps()
+                    .iter()
+                    .filter(|b| b.start_s <= position)
+                    .count();
+                if self.facts.mic_testing != Some(played) {
+                    self.facts.mic_testing = Some(played);
+                    self.refresh();
+                }
+                SettingsNext::Stay
+            }
+        }
+    }
+
+    /// Each mic's report; a mic that heard enough gets its delay.
+    fn finish_mic_test(&mut self, heard: Vec<Vec<Step>>) {
+        for (name, mut steps) in self.facts.mics.iter().zip(heard) {
+            steps.sort_by(|a, b| a.song_s.total_cmp(&b.song_s));
+            let report = mictest::analyse(&steps);
+            tracing::info!("mic test, {name}: {report:?}");
+            if let Some(ms) = report.delay_ms {
+                let ms = ((ms.clamp(0, DELAY_MOST_MS) + DELAY_STEP_MS / 2) / DELAY_STEP_MS)
+                    * DELAY_STEP_MS;
+                self.settings.mics.delay.insert(name.clone(), ms as u16);
+            }
+            self.facts.mic_reports.insert(name.clone(), report);
+        }
+        self.facts.mic_testing = None;
+        self.refresh();
     }
 
     pub fn settings(&self) -> &Settings {
@@ -935,12 +1109,38 @@ impl SettingsScreen {
         writer: &Writer,
     ) -> SettingsNext {
         self.from_keyboard = from_keyboard;
+        // During the test, what the mics hear is timed on the beeps' clock
+        // (rule 1), with no delay taken off: the delay is what we measure.
+        let clock = match &mut self.mic_test {
+            Some(MicTest::Playing { playback, .. }) => {
+                Some((playback.position_s(), playback.now_s()))
+            }
+            _ => None,
+        };
         for (i, (_, mic)) in self.mics.iter_mut().enumerate() {
             self.heard.clear();
             mic.take(&mut self.heard);
             if let Some(level) = self.levels.get_mut(i) {
                 *level = mic.level();
             }
+            if let (Some((position, now)), Some(MicTest::Playing { heard, .. })) =
+                (clock, &mut self.mic_test)
+                && let Some(steps) = heard.get_mut(i)
+            {
+                steps.extend(self.heard.iter().map(|h| Step {
+                    song_s: song_time_of(h.at_s, now, position, 0.0),
+                    midi: h.midi,
+                    level: h.level,
+                    peak: h.peak,
+                }));
+            }
+        }
+        if !self.wants_mics() {
+            self.stop_mic_test();
+        }
+        let tested = self.step_mic_test();
+        if tested != SettingsNext::Stay {
+            return tested;
         }
         if let Some(listing) = &self.listing
             && let Ok(found) = listing.try_recv()
@@ -1091,6 +1291,10 @@ impl SettingsScreen {
         match press.action {
             // Back goes up a level: from a row to the sections, from the
             // sections to the songs.
+            // Back stops a test first.
+            Action::Back if self.mic_test.is_some() || self.facts.mic_testing.is_some() => {
+                self.stop_mic_test();
+            }
             Action::Back => match self.focus {
                 Target::Nav(_) => return SettingsNext::Close,
                 _ => self.focus = Target::Nav(self.section),
@@ -1130,6 +1334,13 @@ impl SettingsScreen {
                         }
                         RowId::AddFolder => return SettingsNext::PickFolder,
                         RowId::Rescan => return SettingsNext::Rescan,
+                        RowId::TestMics => {
+                            if self.mic_test.is_some() {
+                                self.stop_mic_test();
+                            } else {
+                                self.begin_mic_test();
+                            }
+                        }
                         RowId::OwnPictures => {
                             // Back from the file browser, the new files show.
                             self.list_pictures();
@@ -1221,6 +1432,7 @@ impl SettingsScreen {
             return;
         }
         self.section = i;
+        self.first_row = 0;
         if let Target::Nav(_) = self.focus {
             self.focus = Target::Nav(i);
         }
@@ -1352,11 +1564,35 @@ impl SettingsScreen {
         out
     }
 
+    /// Where row `i` is, scrolled: rows before `first_row` are above the
+    /// list and rows after the last shown below it, so focus still finds
+    /// them.
     fn row_rect(&self, i: usize, width: f32) -> Rect {
         let w = &self.theme.widgets;
         let x = w.nav_width + w.content_padding;
         let row_w = w.row_width.min(width - x - w.content_padding);
-        Rect::new(x, w.rows_top + i as f32 * w.row_height, row_w, w.row_height)
+        let place = i as f32 - self.first_row as f32;
+        Rect::new(x, w.rows_top + place * w.row_height, row_w, w.row_height)
+    }
+
+    /// How many rows fit between the heading and the hint bar.
+    fn rows_shown(&self, height: f32) -> usize {
+        let w = &self.theme.widgets;
+        let room = height - w.bar_height - w.rows_top;
+        ((room / w.row_height).floor() as usize).max(1)
+    }
+
+    /// Scrolls just enough to show the focused row.
+    fn scroll_to_focus(&mut self, height: f32) {
+        let shown = self.rows_shown(height);
+        if let Target::Row(i) = self.focus {
+            if i < self.first_row {
+                self.first_row = i;
+            } else if i >= self.first_row + shown {
+                self.first_row = i + 1 - shown;
+            }
+        }
+        self.first_row = self.first_row.min(self.rows.len().saturating_sub(shown));
     }
 
     fn control_rect(&self, i: usize, width: f32) -> Rect {
@@ -1397,6 +1633,8 @@ impl SettingsScreen {
             self.laid = None;
         }
         self.lay_out(text);
+        self.scroll_to_focus(list.height);
+        let shown = self.first_row..self.first_row + self.rows_shown(list.height);
         let targets = self.targets(list.width, list.height);
         let rect_of = |t: Target| targets.iter().find(|(k, _)| *k == t).map(|(_, r)| *r);
         let theme = &self.theme;
@@ -1438,11 +1676,55 @@ impl SettingsScreen {
             );
         }
 
+        // Each mic's rows on a card with a stripe of its colour.
+        for k in 0..self.facts.mics.len() {
+            let mine: Vec<Rect> = self
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(i, r)| {
+                    shown.contains(i)
+                        && matches!(r.id, RowId::Mic(m) | RowId::MicDelay(m) if m == k)
+                })
+                .map(|(i, _)| self.row_rect(i, list.width))
+                .collect();
+            let (Some(first), Some(last)) = (mine.first(), mine.last()) else {
+                continue;
+            };
+            let top = first.y;
+            let card = Rect::new(
+                first.x - w.group_padding,
+                top,
+                first.w + 2.0 * w.group_padding,
+                last.y + last.h - w.group_margin - top,
+            );
+            list.rect(
+                card.x,
+                card.y,
+                card.w,
+                card.h,
+                &Shape::rounded(ui.card, w.group_radius),
+            );
+            let stripe = theme.players.colors[k.min(3)];
+            list.rect(
+                card.x,
+                card.y + w.group_radius,
+                w.group_stripe,
+                card.h - 2.0 * w.group_radius,
+                &Shape::rounded(stripe, w.group_stripe / 2.0),
+            );
+        }
+
         for (i, row) in self.rows.iter().enumerate() {
+            if !shown.contains(&i) {
+                continue;
+            }
             let (title, help, parts) = &laid.rows[i];
             let rect = self.row_rect(i, list.width);
             let help = (!row.help.is_empty()).then_some(help);
-            if let RowId::Mic(k) = row.id {
+            if let RowId::MicDelay(_) = row.id {
+                widgets::row_text(list, text, theme, rect, (title, help));
+            } else if let RowId::Mic(k) = row.id {
                 let level = self.levels.get(k).copied().unwrap_or(0.0);
                 let sensitivity = match row.control {
                     Control::Percent(v, _) => v.clamp(0, 100) as u8,
@@ -1653,13 +1935,6 @@ fn draw_mic_row(
     if let Some(help) = help {
         text.draw(list, help, rect.x, y, |_| ui.text_soft);
     }
-    list.rect(
-        rect.x,
-        rect.y + rect.h - 1.0,
-        rect.w,
-        1.0,
-        &Shape::filled(ui.rule),
-    );
 }
 
 /// One option of many, with arrows where Left and Right lead somewhere.
@@ -2104,33 +2379,77 @@ mod tests {
     }
 
     #[test]
+    fn a_long_section_scrolls_to_the_focused_row() {
+        let mut text = Text::built_in_only();
+        let mut s = screen(&mut text);
+        s.facts.mics = ["A", "B", "C", "D"].map(String::from).to_vec();
+        open(&mut s, Section::Microphones);
+        // Test, swap, and two rows for each of four mics: more than fit.
+        assert_eq!(s.rows.len(), 10);
+        let shown = s.rows_shown(720.0);
+        assert!(shown < 10);
+        s.focus = Target::Row(9);
+        s.scroll_to_focus(720.0);
+        assert_eq!(s.first_row, 10 - shown);
+        let w = &s.theme.widgets;
+        assert!(s.row_rect(9, 1280.0).y + w.row_height <= 720.0 - w.bar_height);
+        s.focus = Target::Row(0);
+        s.scroll_to_focus(720.0);
+        assert_eq!(s.first_row, 0);
+    }
+
+    #[test]
+    fn a_mic_test_sets_the_delay_of_each_mic_that_heard_it() {
+        let mut text = Text::built_in_only();
+        let mut s = screen(&mut text);
+        open(&mut s, Section::Microphones);
+        // The USB mic heard the beeps 143 ms late; the headset nothing.
+        s.finish_mic_test(vec![mictest::heard_for_tests(0.143, 0.5), Vec::new()]);
+        assert_eq!(s.settings().mics.delay_of("USB Mic"), 145);
+        assert_eq!(s.settings().mics.delay_of("Headset"), 120);
+        let help = |id: RowId| {
+            s.rows
+                .iter()
+                .find(|r| r.id == id)
+                .map(|r| r.help.clone())
+                .unwrap_or_default()
+        };
+        assert!(help(RowId::MicDelay(0)).starts_with("Measured 143 ms · in tune"));
+        assert!(help(RowId::MicDelay(1)).starts_with("Heard 0 of 12 beeps"));
+    }
+
+    #[test]
     fn microphones_set_sensitivity_by_name_swap_and_delay() {
         let mut text = Text::built_in_only();
         let mut s = screen(&mut text);
         open(&mut s, Section::Microphones);
         s.lay_out(&mut text);
         assert_eq!(s.mic_request(), Some(true));
-        // The facts stand in for open mics: P2's sensitivity goes up.
+        // "Test mics", then the swap.
         send(
             &mut s,
             &mut text,
-            &[press(Action::Down), press(Action::Right)],
+            &[press(Action::Down), press(Action::Confirm)],
         );
-        assert_eq!(s.settings().mics.sensitivity_of("Headset"), 65);
-        assert_eq!(s.settings().mics.sensitivity_of("USB Mic"), 60);
-        // Swap, then the delay goes down 5 ms.
+        assert!(s.settings().mics.swap);
+        // The facts stand in for open mics. Each has a sensitivity and a
+        // delay: P2's sensitivity goes up, its delay down 5 ms.
         send(
             &mut s,
             &mut text,
             &[
                 press(Action::Down),
-                press(Action::Confirm),
+                press(Action::Down),
+                press(Action::Down),
+                press(Action::Right),
                 press(Action::Down),
                 press(Action::Left),
             ],
         );
-        assert!(s.settings().mics.swap);
-        assert_eq!(s.settings().mics.delay_ms, 115);
+        assert_eq!(s.settings().mics.sensitivity_of("Headset"), 65);
+        assert_eq!(s.settings().mics.sensitivity_of("USB Mic"), 60);
+        assert_eq!(s.settings().mics.delay_of("Headset"), 115);
+        assert_eq!(s.settings().mics.delay_of("USB Mic"), 120);
         // Leaving the section closes the mics.
         s.set_mics(Vec::new());
         s.show(0);

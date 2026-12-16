@@ -16,6 +16,7 @@ pub mod input;
 pub mod library;
 pub mod media;
 pub mod mics;
+pub mod mictest;
 pub mod play;
 pub mod results_demo;
 pub mod scoring;

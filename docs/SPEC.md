@@ -70,6 +70,7 @@ src/
   widgets_demo.rs    the `widgets` command: a test screen for controllers and the shared widgets
   app.rs             SDL, window and GPU start-up, shared by the game and `play`
   crown.rs           who wears the travelling crown                  (pure)
+  mictest.rs         "Test mics": the beeps, and each mic's delay, pitch and overload from what it heard (pure)
   devshot.rs         for development: KS_SHOT=file.ppm KS_KEYS=Confirm,wait:2,Down presses those actions 250 ms apart, then saves the window as a picture and quits
   song/              UltraStar parser, beat timing, voices            (pure)
   scoring/           hits, points, stars, highlights                  (pure)
@@ -194,7 +195,15 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 - Before the median, a result about a whole octave from the last one is moved back to that octave: the detector sometimes locks onto a harmonic.
 - McLeod's method as the paper describes it: correct each peak for the window (a plain implementation makes low notes look unclear), then take the first peak close to the best one. A fixed clarity threshold loses deep voices and lets overtones win.
 - `midi = 69 + 12 * log2(freq / 440)`.
-- Subtract the mic delay (setting, default 120 ms) before comparing with notes.
+- Subtract the mic's delay before comparing with notes. Each mic has its own, kept by name (default 120 ms): wireless, USB and built-in mics differ by tens of milliseconds.
+
+**Test mics** (Settings › Microphones) measures them. Twelve beeps of 0.3 s, a second apart, on six notes from C3 to E5, play through the normal song output, and every open mic listens. The beeps go through the same path as a song, so what is measured is exactly the delay a song needs. For each mic:
+
+- **Delay:** where each beep starts in what the mic heard. The detector's loudness is for a 2048-sample window; while a beep fills it, the energy rises in a straight line, so the start is read where it crosses 16% of the beep's energy (40% of its loudness), early enough that room echoes add little. The median over the beeps heard, rounded to 5 ms, becomes the mic's delay. Fewer than half heard: no result and no change, with a hint (speakers, not headphones; the mic near them).
+- **Pitch:** the median error of the notes read, in cents, an octave error ignored. Within 15 cents is "in tune". A mic whose real sample rate differs from the one it reports reads every note sharp or flat by the same amount (44.1 kHz read as 48 kHz is 147 cents sharp).
+- **Overload:** more than a tenth of the beeps' steps with a sample at full scale means it clips. **Faint:** the beeps under -34 dB. **Unsteady:** the middle half of the delays spread over 25 ms.
+
+A distortion figure is not given: through a speaker and a room it would mostly measure the speaker. The test needs speakers; Back or Stop ends it.
 - The voice is not played through the speakers.
 
 **Two identical mics.** The owner's mics may have the same name. SDL reports names but may not report the USB port. In milestone 5, first find out what SDL, PipeWire and `/dev/snd/by-path` offer. If the port is available, remember it. If not, keep the last assignment and rely on the swap button and "sing into your mic". Tell the owner what you found.
@@ -332,10 +341,11 @@ Confirm during the count skips to the crown. "Show note list" folds a panel down
 
 Changes apply at once. Each section has its own reset. Look and Video show a live preview: a small drawing of the singing screen with made-up notes and words, the selected song's cover standing in for its video or picture. Opened from the song list with Menu (F10); "Back to songs" or Menu closes it. B goes up a level: from a row or button to the section list, and from there to the songs. Left and Right change a slider, a choice or a list and never move focus out of it; lists (profiles, pictures, outputs) go round. A switch changes only with A, so Left there goes to the section list.
 
+- A section with more rows than fit scrolls to keep the focused row in view.
 - **Look:** theme, sparkles (full, subtle: a third of them, off), text and bar size (Large: lyrics, names and note bars 1.25 times, the theme's `large_scale`), syllables on notes
 - **Video:** background, dimming, fullscreen (F11 anywhere), monitor. The monitor applies to fullscreen; a window is placed on it only where the desktop allows (X11, not Wayland)
 - **Sound:** output (System, or a named one; an unplugged one stays on the list and plays on the system's), music, original singer, preview on/off and volume
-- **Microphones:** the mics are open while this section shows. Per mic, P1 first: its name, a level meter in the player's colour (-60 dB to 0 dB) with a mark for how loud a voice must be, and a sensitivity slider (60% is the pitch detector's -40 dB; each 20% more hears 10 dB quieter). Sensitivity is kept by mic name. "Swap P1 and P2" swaps the first two mics everywhere. Mic delay 0–300 ms in 5 ms steps, default 120
+- **Microphones:** the mics are open while this section shows. First what is for all mics: "Test mics" (section 6) and "Swap P1 and P2", which swaps the first two mics everywhere. Then a card per mic, P1 first, with a stripe of its player colour: its name, a level meter in the player's colour (-60 dB to 0 dB) with a mark for how loud a voice must be, and a sensitivity slider (60% is the pitch detector's -40 dB; each 20% more hears 10 dB quieter). Sensitivity is kept by mic name. Under it, the mic's delay, 0–500 ms in 5 ms steps, default 120, with what the last "Test mics" found for it in place of the help ("Not tested yet" before).
 - **Singing:** scoring, scroll speed, difficulty for guests. Scoring off: no live scores, nothing saved, and the results show "Thanks for singing!" with names only
 - **Library and controls:** song folders (each with its song count and Remove), "Add a song folder" (opens the system's folder window, used with the mouse; SDL's folder dialog), "Look for new songs", controller symbols, swap A and B, language (English, Deutsch: applies at once; its reset keeps the language). Changed folders are scanned again when the screen closes
 - **Profiles:** settings rows rather than the design's chip list and editor card, so it works like every other section with a controller. Profile (Left and Right go through them; the help shows its stars: whole stars of its best on each song, gold for Hard, silver for Medium, bronze for Easy), Name (Rename: the name dialog), Picture (the eight animals, then the files in `~/.local/share/karaoke-star/pictures/`), difficulty, "Delete profile" (asks "Delete this profile and all its scores?", Cancel or Delete), "New profile", and "Your own pictures" (Open folder: shows the folder in the system's file browser with `xdg-open`, making it first). The chosen profile's picture is shown beside the rows. No reset.
@@ -369,7 +379,7 @@ song_overrides(song_hash, lyric_offset_ms)
 
 Use `PRAGMA user_version` for migrations. Deleting a profile deletes its performances. Write a score before the results screen appears, so it can't get lost. Aborted songs are not saved, and neither are guests' scores or 0 points (a silent mic). `lineup(slot, seat)` keeps the last line-up; a built-in picture is stored as `builtin:<n>`, an own picture as `file:<path>`.
 
-`settings.toml` has a section per settings page (`[look]`, `[video]`, `[sound]`, `[singing]`, `[controls]` with the language, `[mics]` with `delay_ms`, `swap` and `[mics.sensitivity]` by mic name) next to `song_folders`. Every key has a default, so missing keys and older files load; dimming and syllables left out follow the theme. The file is written next to itself and renamed, by the store thread.
+`settings.toml` has a section per settings page (`[look]`, `[video]`, `[sound]`, `[singing]`, `[controls]` with the language, `[mics]` with `swap`, `delay_ms` for mics without their own, and `[mics.sensitivity]` and `[mics.delay]` by mic name) next to `song_folders`. Every key has a default, so missing keys and older files load; dimming and syllables left out follow the theme. The file is written next to itself and renamed, by the store thread.
 
 Profiles, scores and lyric timing are read once at start (by the library thread, before the songs) and kept in memory. Changes are sent to a store thread that writes them, so the main thread never waits on the disk; it finishes what was sent before the app closes. The database runs in WAL mode, as two threads open it.
 
@@ -437,7 +447,7 @@ Milestones 2 to 4 carry the most risk: sync and video. Don't build menus before 
 
 ## 14. Later
 
-Keep the design open for these, but don't build them: phone queue by QR code, vocal separation as a separate tool that writes `#VOCALS` and `#INSTRUMENTAL` files, medley mode, automatic delay calibration, full button remapping, playlists, romanised lyrics.
+Keep the design open for these, but don't build them: phone queue by QR code, vocal separation as a separate tool that writes `#VOCALS` and `#INSTRUMENTAL` files, medley mode, full button remapping, playlists, romanised lyrics.
 
 ## 15. About the design files
 

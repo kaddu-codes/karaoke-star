@@ -615,6 +615,13 @@ pub struct Widgets {
     pub meter_track: Rgba,
     pub meter_mark: Rgba,
     pub meter_mark_width: f32,
+    /// Microphones: each mic's rows on a card with a stripe of its
+    /// player colour, `group_padding` out from the rows' sides, with a gap
+    /// of `group_margin` under it.
+    pub group_padding: f32,
+    pub group_margin: f32,
+    pub group_stripe: f32,
+    pub group_radius: f32,
     /// Profiles: the chosen profile's picture, right of the rows.
     pub portrait_size: f32,
     pub portrait_radius: f32,

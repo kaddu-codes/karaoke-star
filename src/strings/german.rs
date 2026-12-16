@@ -196,6 +196,18 @@ pub fn word(en: &str) -> Option<&'static str> {
         "Swap P1 and P2" => "P1 und P2 tauschen",
         "Plug in more mics for P3 and P4" => "Für P3 und P4 weitere Mikros anschließen",
         "Mic delay" => "Mikro-Verzögerung",
+        "Test mics" => "Mikros testen",
+        "Sensitivity: sing past the mark" => "Empfindlichkeit: über die Marke singen",
+        "Delay" => "Verzögerung",
+        "Not tested yet: Test mics sets it" => "Noch nicht getestet: Mikros testen stellt es ein",
+        "Beeps on the speakers, not headphones: hold the mics near and stay quiet" => {
+            "Töne über Lautsprecher, nicht Kopfhörer: Mikros davor halten, leise sein"
+        }
+        "Stop" => "Stopp",
+        "The beeps could not be played" => "Die Töne ließen sich nicht abspielen",
+        "overloads: turn its gain down" => "übersteuert: Pegel runter",
+        "faint: speakers up" => "leise: Lautsprecher lauter",
+        "unsteady: test again" => "schwankt: noch mal testen",
         "Raise it if your trail lags behind the notes" => {
             "Erhöhen, wenn deine Spur den Noten hinterherhinkt"
         }

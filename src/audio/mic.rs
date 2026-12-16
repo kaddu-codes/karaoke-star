@@ -96,6 +96,8 @@ pub struct Heard {
     pub midi: Option<f32>,
     /// Loudness, RMS from 0 to 1.
     pub level: f32,
+    /// The loudest sample, 0 to 1: near 1 it clips (the mic test).
+    pub peak: f32,
 }
 
 /// When a callback ran, and how many samples had arrived by its end.
@@ -318,6 +320,7 @@ fn run_worker(
                     at_s,
                     midi: step.midi,
                     level: step.level,
+                    peak: step.peak,
                 };
                 if results.send(heard).is_err() {
                     return;
