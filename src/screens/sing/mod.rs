@@ -52,8 +52,8 @@ pub struct SingerSetup {
 }
 use view::{PitchView, ScrollSpeed, TimedVoice, note_area_visibility};
 
-/// SPEC section 5, "Resume after pause": go back this far, then count down.
-const RESUME_REWIND_S: f64 = 3.0;
+/// SPEC section 5, "Resume after pause": count down this long, then play
+/// on from where the song was paused.
 const COUNTDOWN_S: f64 = 3.0;
 /// SPEC section 8: the "now" line is at 25% of the width.
 const NOW_LINE_AT: f32 = 0.25;
@@ -183,7 +183,7 @@ impl Results {
 enum State {
     Playing,
     Paused,
-    /// Counting down to resume; seconds left.
+    /// Counting down to resume, still paused; seconds left.
     Countdown(f64),
 }
 
@@ -408,13 +408,14 @@ impl SingScreen {
     }
 
     /// Handles this frame's presses. `dt` is the frame time, used only for
-    /// the countdown.
+    /// notices, sparkles and noticing a jump.
     pub fn update(&mut self, presses: &[Press], dt: f64) -> Next {
         for &press in presses {
             if let Some(next) = self.handle(press) {
                 return next;
             }
         }
+        // The song stays paused during the count, so it runs on frame time.
         if let State::Countdown(left) = self.state {
             let left = left - dt;
             if left <= 0.0 {
@@ -532,10 +533,9 @@ impl SingScreen {
         ));
     }
 
-    /// SPEC section 5: go back 3 s, count down, play.
+    /// SPEC section 5: count down, then play on from the pause. What the
+    /// mics heard while paused is left out.
     fn resume(&mut self) {
-        let back_to = (self.position_s - RESUME_REWIND_S).max(self.start_s);
-        self.playback.seek(back_to);
         self.jumped(self.playback.now_s());
         self.state = State::Countdown(COUNTDOWN_S);
     }

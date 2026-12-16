@@ -180,7 +180,7 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 
 **Background modes:** Video, Picture (`#BACKGROUND`, else a blurred cover), Plain (theme colour). Unless Video is on, the video file is not opened at all, except when it supplies the sound. `V` cycles Video, Picture and Plain during a song, skipping a mode the song has no files for. The choice can be remembered per song.
 
-**Resume after pause:** go back 3 seconds, count down 3, 2, 1, then play. Notes already scored are not scored again.
+**Resume after pause:** count down 3, 2, 1 with the song still paused, then play on from exactly where it was paused. No rewind, so nothing is sung twice. The count runs on frame time because song time doesn't move during it.
 
 ## 6. Microphones and pitch
 
@@ -271,7 +271,7 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 - The last line-up is preselected. Difficulty comes from the profile.
 - Default duet parts: two players take parts 1 and 2. With three or four, P1 and P2 take part 1, the others part 2. Hide the part row for normal songs. In a duet, each part that someone sings gets a lane.
 - Mics open when a song is picked, so the level bars move here. A mic sitting out stays open for the next song, ignored.
-- Y names a new singer for the focused card: a dialog with an on-screen keyboard (A types, B deletes or closes, X space, Menu done; on a real keyboard Enter is done and Esc cancels). Names are unique, ignoring case. A new profile gets the next built-in picture (eight animals) and Medium. Changing a profile's difficulty here keeps it. Renaming, own pictures and deleting are in Settings › Profiles.
+- Y names a new singer for the focused card: a dialog with an on-screen keyboard (A to Z, Ä, Ö, Ü, ß, 0 to 9, dash, dot; Done stands out in the accent colour; A types, B deletes or closes, X space, Menu done; on a real keyboard Enter is done and Esc cancels). Names are unique, ignoring case. A new profile gets the next built-in picture (eight animals) and Medium. Changing a profile's difficulty here keeps it. Renaming, own pictures and deleting are in Settings › Profiles.
 
 ### Singing (`05`)
 
@@ -324,7 +324,7 @@ Confirm during the count skips to the crown. "Show note list" folds a panel down
 
 ### Settings (`08`)
 
-Changes apply at once. Each section has its own reset. Look and Video show a live preview: a small drawing of the singing screen with made-up notes and words, the selected song's cover standing in for its video or picture. Opened from the song list with Menu (F10); B or "Back to songs" closes it.
+Changes apply at once. Each section has its own reset. Look and Video show a live preview: a small drawing of the singing screen with made-up notes and words, the selected song's cover standing in for its video or picture. Opened from the song list with Menu (F10); "Back to songs" or Menu closes it. B goes up a level: from a row or button to the section list, and from there to the songs. Left and Right change a slider, a choice or a list and never move focus out of it; lists (profiles, pictures, outputs) go round. A switch changes only with A, so Left there goes to the section list.
 
 - **Look:** theme, sparkles (full, subtle: a third of them, off), text and bar size (Large: lyrics, names and note bars 1.25 times, the theme's `large_scale`), syllables on notes
 - **Video:** background, dimming, fullscreen (F11 anywhere), monitor. The monitor applies to fullscreen; a window is placed on it only where the desktop allows (X11, not Wayland)
@@ -385,6 +385,7 @@ Screens receive actions. Symbols follow the controller used last, or show keyboa
 - D-pad, arrow keys and left stick move. Holding repeats after 350 ms, then every 90 ms, on our own timing (the system's key repeat is ignored). A repeat is marked as one: a held move adjusts a control to its end and stops there; only a new press moves focus out of it.
 - The stick and the triggers count as pressed past halfway and released below 35%, so one resting near the line doesn't press over and over. The longer stick axis wins.
 - Focus moves to the nearest element in that direction: centre to centre, sideways distance costing 2.5 times as much as distance ahead, and only elements whose centre lies past the current one's edge. A settings row counts as one element, its whole width, so rows form a straight column. Each screen remembers its focus.
+- Elements with a button of their own show it, as a key cap like the hint bar's: X on the search field while the keyboard is closed, B before "Clear", A on Sing, Y on Surprise me, B and Menu on the players screen's footer buttons, and X, B and Menu on the keyboards' Space, Delete and Done.
 - Every menu screen shows the available buttons in a hint bar. Symbols follow the controller used last, or keys after the keyboard; the "controller symbols" setting (Auto, Xbox, PlayStation, Nintendo, Steam) can fix them. Steam Deck and Steam Controller are known by name; other types come from SDL.
 - If Steam runs in the background, one controller may appear twice, or with the wrong type. The same action from another controller within 40 ms is ignored as a duplicate, and the symbol setting fixes a wrong type.
 - `karaoke-star widgets` is a test screen laid out like the settings: every shared widget, a "Last button" line that names each press and its controller, and working Controls rows (symbols, swap A and B).

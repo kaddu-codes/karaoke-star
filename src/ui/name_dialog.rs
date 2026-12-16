@@ -9,11 +9,12 @@
 use crate::gpu::draw::{DrawList, Shape};
 use crate::gpu::text::{Text, TextStyle};
 use crate::input::Action;
+use crate::input::glyphs::{self, Glyph, Symbols};
 use crate::store::records::NameProblem;
 use crate::strings;
 use crate::theme::Theme;
 use crate::ui::text_cache::TextCache;
-use crate::ui::widgets;
+use crate::ui::widgets::{self, KeyOn};
 use crate::ui::{Rect, focus};
 
 /// Names are at most this long.
@@ -27,10 +28,10 @@ enum Key {
     Done,
 }
 
-/// The keys: (key, row, column, columns wide).
+/// The keys: (key, row, column, columns wide). Ten columns, five rows.
 fn keys() -> Vec<(Key, usize, usize, usize)> {
     let mut out = Vec::new();
-    for (row, letters) in ["ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZ-.", "1234567890"]
+    for (row, letters) in ["ABCDEFGHIJ", "KLMNOPQRST", "UVWXYZÄÖÜß", "1234567890"]
         .iter()
         .enumerate()
     {
@@ -38,8 +39,10 @@ fn keys() -> Vec<(Key, usize, usize, usize)> {
             out.push((Key::Letter(c), row, col, 1));
         }
     }
-    out.push((Key::Space, 4, 0, 4));
-    out.push((Key::Delete, 4, 4, 3));
+    out.push((Key::Letter('-'), 4, 0, 1));
+    out.push((Key::Letter('.'), 4, 1, 1));
+    out.push((Key::Space, 4, 2, 3));
+    out.push((Key::Delete, 4, 5, 2));
     out.push((Key::Done, 4, 7, 3));
     out
 }
@@ -62,6 +65,8 @@ pub struct NameDialog {
     key: usize,
     problem: Option<NameProblem>,
     cache: TextCache,
+    /// The buttons shown on Space, Delete and Done.
+    caps: TextCache,
 }
 
 impl NameDialog {
@@ -73,6 +78,7 @@ impl NameDialog {
             key: 0,
             problem: None,
             cache: TextCache::default(),
+            caps: TextCache::default(),
         }
     }
 
@@ -152,7 +158,15 @@ impl NameDialog {
     }
 
     /// Dims everything above `area`'s bottom and draws the dialog there.
-    pub fn draw(&mut self, list: &mut DrawList, text: &mut Text, theme: &Theme, area: (f32, f32)) {
+    /// The keys that have a button of their own show it, in `symbols`.
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        text: &mut Text,
+        theme: &Theme,
+        symbols: Symbols,
+        area: (f32, f32),
+    ) {
         let keys = keys();
         let rects = key_rects(theme, area);
         let d = dialog_rect(theme, area);
@@ -214,23 +228,67 @@ impl NameDialog {
             if i == self.key {
                 widgets::focus_ring(list, theme, *rect, s.key_radius, 1.0);
             }
+            // Done is the way out, so it stands out.
+            let (fill, ink) = match key {
+                Key::Done => (ui.accent, ui.accent_text),
+                _ => (s.key_fill, ui.text),
+            };
             list.rect(
                 rect.x,
                 rect.y,
                 rect.w,
                 rect.h,
-                &Shape::rounded(s.key_fill, s.key_radius),
+                &Shape::rounded(fill, s.key_radius),
             );
-            let (label, size) = match key {
-                Key::Letter(c) => (c.to_string(), s.key_size),
-                Key::Space => (strings::tr(strings::SPACE).to_owned(), s.key_wide_size),
-                Key::Delete => (strings::tr(strings::DELETE).to_owned(), s.key_wide_size),
-                Key::Done => (strings::tr(strings::DONE).to_owned(), s.key_wide_size),
+            let (label, size, button) = match key {
+                Key::Letter(c) => (c.to_string(), s.key_size, None),
+                Key::Space => (
+                    strings::tr(strings::SPACE).to_owned(),
+                    s.key_wide_size,
+                    Some(Action::Search),
+                ),
+                Key::Delete => (
+                    strings::tr(strings::DELETE).to_owned(),
+                    s.key_wide_size,
+                    Some(Action::Back),
+                ),
+                Key::Done => (
+                    strings::tr(strings::DONE).to_owned(),
+                    s.key_wide_size,
+                    Some(Action::Pause),
+                ),
             };
             let block = self
                 .cache
                 .get(text, &label, TextStyle::new(size, s.key_weight));
-            widgets::centred(list, text, block, *rect, ui.text);
+            let Some(action) = button else {
+                widgets::centred(list, text, block, *rect, ink);
+                continue;
+            };
+            // The label with its button before it, centred together.
+            let glyph = glyphs::glyph(Glyph::Action(action), symbols);
+            let cap = self.caps.get(text, glyph, widgets::key_style(theme));
+            let gap = theme.widgets.hint_inner_gap;
+            let cap_w = widgets::key_cap_width(theme, cap);
+            let both = cap_w + gap + block.width;
+            let mid = rect.y + rect.h / 2.0;
+            if both + 2.0 * gap <= rect.w {
+                let x = rect.x + (rect.w - both) / 2.0;
+                let on = match key {
+                    Key::Done => KeyOn::Accent,
+                    _ => KeyOn::Plain,
+                };
+                widgets::key_cap(list, text, theme, cap, (x, mid, on), 1.0);
+                text.draw(
+                    list,
+                    block,
+                    x + cap_w + gap,
+                    mid - block.height / 2.0,
+                    |_| ink,
+                );
+            } else {
+                widgets::centred(list, text, block, *rect, ink);
+            }
         }
     }
 }
@@ -283,7 +341,10 @@ pub fn presses_for(
     let all = keys();
     let mut at = dialog.key;
     let mut out = Vec::new();
-    for c in name.to_uppercase().chars() {
+    for c in name
+        .chars()
+        .map(|c| c.to_uppercase().next().filter(|_| c != 'ß').unwrap_or(c))
+    {
         let want = all
             .iter()
             .position(|(k, ..)| match k {
@@ -341,6 +402,12 @@ mod tests {
             d.handle(Action::Back, false, &theme, area),
             DialogEvent::Cancel
         );
+        // The German letters are on the keys, small inside a word.
+        let mut d = NameDialog::new("New singer", "", "");
+        for action in presses_for(&d, "Jörg Weiß", &theme, area) {
+            d.handle(action, false, &theme, area);
+        }
+        assert_eq!(d.name, "Jörg Weiß");
         // A real keyboard types; Enter is done.
         let mut d = NameDialog::new("Rename", "", "");
         d.typed("Lena");

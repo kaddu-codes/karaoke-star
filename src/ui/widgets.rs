@@ -67,6 +67,58 @@ pub fn fitted(text: &mut Text, words: &str, style: TextStyle, max_width: f32) ->
     text.layout(&shortened(lo), style)
 }
 
+/// The style the text inside a key cap is laid out in.
+pub fn key_style(theme: &Theme) -> TextStyle {
+    let w = &theme.widgets;
+    TextStyle::new(w.key_size, w.key_weight).with_line_height(w.key_height)
+}
+
+/// How wide a key cap is around its text.
+pub fn key_cap_width(theme: &Theme, key: &TextBlock) -> f32 {
+    let w = &theme.widgets;
+    (key.width + 2.0 * w.key_padding).max(w.key_height)
+}
+
+/// Where a key cap sits, for its colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyOn {
+    /// The hint bar, a dark key or button: the hint bar's colours.
+    Plain,
+    /// A button in the accent colour (Sing, Start, Done): turned round,
+    /// the button's text colour with the letter in the accent, so it
+    /// shows on a light button too.
+    Accent,
+}
+
+/// A controller button or key, as in the hint bar, starting at `x` and
+/// centred on `mid`. Returns its width. `alpha` fades it with its element.
+pub fn key_cap(
+    list: &mut DrawList,
+    text: &mut Text,
+    theme: &Theme,
+    key: &TextBlock,
+    (x, mid, on): (f32, f32, KeyOn),
+    alpha: f32,
+) -> f32 {
+    let w = &theme.widgets;
+    let (fill, ink) = match on {
+        KeyOn::Plain => (w.key, w.key_text),
+        KeyOn::Accent => (theme.ui.accent_text, theme.ui.accent),
+    };
+    let cap = key_cap_width(theme, key);
+    let shape = Shape::rounded(fill.faded(alpha), w.key_height / 2.0);
+    list.rect(x, mid - w.key_height / 2.0, cap, w.key_height, &shape);
+    let ink = ink.faded(alpha);
+    text.draw(
+        list,
+        key,
+        x + (cap - key.width) / 2.0,
+        mid - key.height / 2.0,
+        |_| ink,
+    );
+    cap
+}
+
 /// The style a button's label is laid out in.
 pub fn button_style(theme: &Theme, kind: ButtonKind) -> TextStyle {
     let w = &theme.widgets;
@@ -118,6 +170,58 @@ pub fn button(
         &Shape::rounded(fill.faded(alpha), radius),
     );
     centred(list, text, label, rect, ink.faded(alpha));
+}
+
+/// The room a button's key cap takes beside its label.
+pub fn key_room(theme: &Theme, key: Option<&TextBlock>) -> f32 {
+    key.map_or(0.0, |k| {
+        key_cap_width(theme, k) + theme.widgets.hint_inner_gap
+    })
+}
+
+/// A button whose own controller button shows before its label: "(Y)
+/// Surprise me". Its width is `button_width` plus `key_room`.
+#[allow(clippy::too_many_arguments)]
+pub fn keyed_button(
+    list: &mut DrawList,
+    text: &mut Text,
+    theme: &Theme,
+    rect: Rect,
+    (label, key): (&TextBlock, Option<&TextBlock>),
+    kind: ButtonKind,
+    focused: bool,
+    alpha: f32,
+) {
+    let Some(key) = key else {
+        button(list, text, theme, rect, label, kind, focused, alpha);
+        return;
+    };
+    let ui = &theme.ui;
+    let (fill, ink, radius) = match kind {
+        ButtonKind::Primary => (ui.accent, ui.accent_text, ui.button_radius),
+        ButtonKind::Secondary => (ui.chip, ui.text, ui.button_radius),
+        ButtonKind::Plain => (ui.chip, ui.text, theme.widgets.control_radius),
+    };
+    let radius = radius.min(rect.h / 2.0);
+    if focused {
+        focus_ring(list, theme, rect, radius, alpha);
+    }
+    list.rect(
+        rect.x,
+        rect.y,
+        rect.w,
+        rect.h,
+        &Shape::rounded(fill.faded(alpha), radius),
+    );
+    let room = key_room(theme, Some(key));
+    let x = rect.x + (rect.w - room - label.width) / 2.0;
+    let mid = rect.y + rect.h / 2.0;
+    let on = match kind {
+        ButtonKind::Primary => KeyOn::Accent,
+        ButtonKind::Secondary | ButtonKind::Plain => KeyOn::Plain,
+    };
+    key_cap(list, text, theme, key, (x, mid, on), alpha);
+    left(list, text, label, x + room, rect, ink.faded(alpha));
 }
 
 /// One entry of a side navigation: filled when it is the section shown.

@@ -29,6 +29,7 @@ use crate::store::writer::{Write, Writer};
 use crate::strings;
 use crate::theme::{Rgba, Theme};
 use crate::ui::hints::HintBar;
+use crate::ui::key_caps::KeyCaps;
 use crate::ui::name_dialog::{DialogEvent, NameDialog};
 use crate::ui::text_cache::TextCache;
 use crate::ui::widgets::{self, ButtonKind};
@@ -100,6 +101,8 @@ pub struct PlayersScreen {
     /// The last input came from a real keyboard.
     from_keyboard: bool,
     cache: TextCache,
+    /// The buttons shown on Back to songs and Start.
+    caps: KeyCaps,
     heard: Vec<Heard>,
     /// The last frame's size in design units.
     size: (f32, f32),
@@ -155,6 +158,7 @@ impl PlayersScreen {
             ]),
             from_keyboard: false,
             cache: TextCache::default(),
+            caps: KeyCaps::new(&[Glyph::Action(Action::Back), Glyph::Action(Action::Pause)]),
             heard: Vec::new(),
             size: (1280.0, 720.0),
         };
@@ -648,7 +652,7 @@ impl PlayersScreen {
         self.draw_footer(list, text, symbols);
         let area = self.dialog_area();
         if let Some(dialog) = &mut self.dialog {
-            dialog.keys.draw(list, text, &self.theme, area);
+            dialog.keys.draw(list, text, &self.theme, symbols, area);
         }
         list.cover_uploads.extend(uploads);
     }
@@ -1033,18 +1037,22 @@ impl PlayersScreen {
         }
         let (back, start) = self.footer_buttons();
         let dialog_open = self.dialog.is_some();
+        self.caps.prepare(text, theme, symbols);
+        let back_cap = self.caps.get(Glyph::Action(Action::Back));
+        let start_cap = self.caps.get(Glyph::Action(Action::Pause));
         let label = self.cache.get(
             text,
             strings::tr(strings::BACK_TO_SONGS),
             TextStyle::new(l.back_size, l.back_weight),
         );
-        let back = Rect::new(back.x, back.y, label.width + 2.0 * l.back_padding, back.h);
-        widgets::button(
+        let back_w = label.width + 2.0 * l.back_padding + widgets::key_room(theme, back_cap);
+        let back = Rect::new(back.x, back.y, back_w, back.h);
+        widgets::keyed_button(
             list,
             text,
             theme,
             back,
-            label,
+            (label, back_cap),
             ButtonKind::Secondary,
             !dialog_open && self.focus == Focus::Back,
             1.0,
@@ -1054,14 +1062,14 @@ impl PlayersScreen {
             strings::tr(strings::START),
             TextStyle::new(l.start_size, l.start_weight),
         );
-        let w = label.width + 2.0 * l.start_padding;
+        let w = label.width + 2.0 * l.start_padding + widgets::key_room(theme, start_cap);
         let start = Rect::new(start.x + start.w - w, start.y, w, start.h);
-        widgets::button(
+        widgets::keyed_button(
             list,
             text,
             theme,
             start,
-            label,
+            (label, start_cap),
             ButtonKind::Primary,
             !dialog_open && self.focus == Focus::Start,
             1.0,

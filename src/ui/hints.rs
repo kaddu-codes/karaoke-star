@@ -7,6 +7,7 @@ use crate::input::glyphs::{self, Glyph, Symbols};
 use crate::store::settings::Language;
 use crate::strings;
 use crate::theme::Theme;
+use crate::ui::widgets::{self, KeyOn};
 
 pub struct HintBar {
     items: Vec<(Glyph, String)>,
@@ -72,15 +73,8 @@ impl HintBar {
         };
         let mut x = x;
         for (key, label) in hints {
-            let cap = (key.width + 2.0 * w.key_padding).max(w.key_height);
-            let cap_y = mid - w.key_height / 2.0;
-            let shape = Shape::rounded(w.key, w.key_height / 2.0);
-            list.rect(x, cap_y, cap, w.key_height, &shape);
-            let key_y = mid - key.height / 2.0;
-            text.draw(list, key, x + (cap - key.width) / 2.0, key_y, |_| {
-                w.key_text
-            });
-            x += cap + w.hint_inner_gap;
+            x += widgets::key_cap(list, text, theme, key, (x, mid, KeyOn::Plain), 1.0)
+                + w.hint_inner_gap;
             text.draw(list, label, x, mid - label.height / 2.0, |_| ui.text_soft);
             x += label.width + w.hint_gap;
         }
@@ -102,10 +96,7 @@ impl HintBar {
                 .hints
                 .iter()
                 .map(|(key, label)| {
-                    (key.width + 2.0 * w.key_padding).max(w.key_height)
-                        + w.hint_inner_gap
-                        + label.width
-                        + w.hint_gap
+                    widgets::key_cap_width(theme, key) + w.hint_inner_gap + label.width + w.hint_gap
                 })
                 .sum();
             all - w.hint_gap
@@ -119,7 +110,7 @@ impl HintBar {
             l.symbols == symbols && l.theme == theme.name && l.language == strings::language()
         });
         if !fresh {
-            let key = TextStyle::new(w.key_size, w.key_weight).with_line_height(w.key_height);
+            let key = widgets::key_style(theme);
             let label = TextStyle::new(w.hint_size, w.hint_weight);
             let hints = self
                 .items

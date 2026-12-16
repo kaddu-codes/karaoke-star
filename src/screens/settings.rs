@@ -658,7 +658,8 @@ fn reset(s: &mut Settings, section: Section) {
     }
 }
 
-/// Left or Right on a control: the new control, or `None` at its end.
+/// Left or Right on a control: the new control, or `None` at its end. A
+/// list of names or pictures goes round; a switch only takes Confirm.
 fn adjusted(control: &Control, by: i32) -> Option<Control> {
     match control {
         Control::Choice(options, i) => {
@@ -666,10 +667,10 @@ fn adjusted(control: &Control, by: i32) -> Option<Control> {
             Some(Control::Choice(options.clone(), next as usize))
         }
         Control::Cycle(options, i) => {
-            let next = ui::step(*i as i32, by, 1, 0, options.len() as i32 - 1)?;
-            Some(Control::Cycle(options.clone(), next as usize))
+            let n = options.len() as i32;
+            let next = (*i as i32 + by).rem_euclid(n.max(1)) as usize;
+            (n > 1).then(|| Control::Cycle(options.clone(), next))
         }
-        Control::Switch(on) => (*on != (by > 0)).then_some(Control::Switch(by > 0)),
         Control::Percent(v, most) => {
             let next = ui::step(*v, by, PERCENT_STEP, 0, *most)?;
             Some(Control::Percent(next, *most))
@@ -678,7 +679,17 @@ fn adjusted(control: &Control, by: i32) -> Option<Control> {
             let next = ui::step(*v, by, DELAY_STEP_MS, 0, *most)?;
             Some(Control::Millis(next, *most))
         }
-        Control::Button(_) | Control::Text(_) => None,
+        Control::Switch(_) | Control::Button(_) | Control::Text(_) => None,
+    }
+}
+
+/// Whether Left and Right change this control, so they never move focus
+/// away from it.
+fn takes_left_right(control: &Control) -> bool {
+    match control {
+        Control::Choice(..) | Control::Percent(..) | Control::Millis(..) => true,
+        Control::Cycle(options, _) => options.len() > 1,
+        Control::Switch(_) | Control::Button(_) | Control::Text(_) => false,
     }
 }
 
@@ -765,12 +776,7 @@ impl SettingsScreen {
             section: 0,
             rows,
             focus: Target::Nav(0),
-            hints: HintBar::new(&[
-                (Glyph::Action(Action::Confirm), strings::HINT_SELECT),
-                (Glyph::LeftRight, strings::HINT_ADJUST),
-                (Glyph::Action(Action::Back), strings::HINT_BACK_TO_SONGS),
-                (Glyph::Tabs, strings::HINT_SECTION),
-            ]),
+            hints: HintBar::new(&[]),
             laid: None,
             stale: false,
             cover,
@@ -787,7 +793,28 @@ impl SettingsScreen {
             ask: None,
         };
         screen.list_pictures();
+        screen.set_hints();
         screen
+    }
+
+    /// The hints for where focus is: Left and Right only on a control they
+    /// change, and Back says where it leads.
+    fn set_hints(&mut self) {
+        let row = match self.focus {
+            Target::Row(i) => self.rows.get(i),
+            _ => None,
+        };
+        let mut items = vec![(Glyph::Action(Action::Confirm), strings::HINT_SELECT)];
+        if row.is_some_and(|r| takes_left_right(&r.control)) {
+            items.push((Glyph::LeftRight, strings::HINT_ADJUST));
+        }
+        let back = match self.focus {
+            Target::Nav(_) => strings::HINT_BACK_TO_SONGS,
+            _ => strings::HINT_BACK,
+        };
+        items.push((Glyph::Action(Action::Back), back));
+        items.push((Glyph::Tabs, strings::HINT_SECTION));
+        self.hints.set(&items);
     }
 
     /// Looks in the pictures folder again, on a worker thread.
@@ -933,6 +960,7 @@ impl SettingsScreen {
                 return next;
             }
         }
+        self.set_hints();
         SettingsNext::Stay
     }
 
@@ -1061,7 +1089,13 @@ impl SettingsScreen {
             return SettingsNext::Stay;
         }
         match press.action {
-            Action::Back | Action::Pause => return SettingsNext::Close,
+            // Back goes up a level: from a row to the sections, from the
+            // sections to the songs.
+            Action::Back => match self.focus {
+                Target::Nav(_) => return SettingsNext::Close,
+                _ => self.focus = Target::Nav(self.section),
+            },
+            Action::Pause => return SettingsNext::Close,
             Action::PreviousTab | Action::NextTab => {
                 let n = SECTIONS.len();
                 let by = if press.action == Action::NextTab {
@@ -1141,13 +1175,12 @@ impl SettingsScreen {
                     && let Target::Row(i) = self.focus
                     && let Some(row) = self.rows.get(i)
                 {
-                    let adjustable = !matches!(row.control, Control::Button(_) | Control::Text(_));
                     if let Some(control) = adjusted(&row.control, by) {
                         self.apply(row.id, &control, records, writer);
                         return SettingsNext::Stay;
                     }
-                    // Held at the end of a control: stays there.
-                    if adjustable && press.repeat {
+                    // At the end of a slider or a choice: stays there.
+                    if takes_left_right(&row.control) {
                         return SettingsNext::Stay;
                     }
                 }
@@ -1541,7 +1574,7 @@ impl SettingsScreen {
         }
 
         if let Some((_, dialog)) = &mut self.dialog {
-            dialog.draw(list, text, theme, (list.width, list.height));
+            dialog.draw(list, text, theme, symbols, (list.width, list.height));
         }
         if let Some(yes) = self.ask {
             let p = &theme.pause;
@@ -2008,10 +2041,59 @@ mod tests {
             ),
             SettingsNext::Rescan
         );
+        // Back goes up a level: first to the sections, then to the songs.
+        assert_eq!(
+            send(&mut s, &mut text, &[press(Action::Back)]),
+            SettingsNext::Stay
+        );
+        assert_eq!(s.focus, Target::Nav(s.section));
         assert_eq!(
             send(&mut s, &mut text, &[press(Action::Back)]),
             SettingsNext::Close
         );
+    }
+
+    #[test]
+    fn switches_take_only_confirm_and_lists_go_round() {
+        let on = Control::Switch(true);
+        assert_eq!(adjusted(&on, 1), None);
+        assert_eq!(adjusted(&on, -1), None);
+        assert_eq!(confirmed(&on), Some(Control::Switch(false)));
+        assert!(!takes_left_right(&on));
+        let pictures = Control::Cycle(vec!["Fox".into(), "Owl".into(), "Cat".into()], 2);
+        let names = |c: Option<Control>| match c {
+            Some(Control::Cycle(_, i)) => i,
+            _ => usize::MAX,
+        };
+        assert_eq!(names(adjusted(&pictures, 1)), 0);
+        assert_eq!(
+            names(adjusted(
+                &Control::Cycle(vec!["Fox".into(), "Owl".into()], 0),
+                -1
+            )),
+            1
+        );
+        assert!(takes_left_right(&pictures));
+        // One option: nothing to go round to.
+        assert_eq!(adjusted(&Control::Cycle(vec!["System".into()], 0), 1), None);
+        // A slider at its end stays focused.
+        assert_eq!(adjusted(&Control::Percent(100, 100), 1), None);
+        assert!(takes_left_right(&Control::Percent(100, 100)));
+    }
+
+    #[test]
+    fn right_at_the_end_of_a_slider_keeps_focus_on_it() {
+        let mut text = Text::built_in_only();
+        let mut s = screen(&mut text);
+        open(&mut s, Section::Sound);
+        let music = s
+            .rows
+            .iter()
+            .position(|r| matches!(r.control, Control::Percent(..)))
+            .unwrap_or(0);
+        s.focus = Target::Row(music);
+        send(&mut s, &mut text, &[press(Action::Right); 30]);
+        assert_eq!(s.focus, Target::Row(music));
     }
 
     /// Opens a section by its place in the list.

@@ -647,7 +647,7 @@ pub fn run(start: Start) -> Result<()> {
                     p.draw(&mut list, &mut text, symbols, &mut covers, &session.records)
                 }
                 Showing::Singing(s) => s.draw(&mut list, &mut text, symbols),
-                Showing::Results(r, _) => r.draw(&mut list, &mut text, &mut covers),
+                Showing::Results(r, _) => r.draw(&mut list, &mut text, symbols, &mut covers),
             }
             app.gpu.render(&app.window, &list, text.take_uploads())?;
             // A full glyph atlas leaves gaps: draw again next frame.

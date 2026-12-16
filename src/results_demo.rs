@@ -149,7 +149,7 @@ pub fn run(players: usize) -> Result<()> {
         let mut list = DrawList::new(width, height, Rgba::TRANSPARENT);
         text.begin_frame();
         covers.begin_frame();
-        screen.draw(&mut list, &mut text, &mut covers);
+        screen.draw(&mut list, &mut text, input.symbols(), &mut covers);
         app.gpu.render(&app.window, &list, text.take_uploads())?;
     }
 }

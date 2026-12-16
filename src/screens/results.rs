@@ -18,6 +18,7 @@
 
 use crate::gpu::draw::{DrawList, MarkerShape, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
+use crate::input::glyphs::Symbols;
 use crate::input::{Action, Press};
 use crate::library::thumbs::Picture;
 use crate::scoring::highlights::Highlight;
@@ -407,7 +408,13 @@ impl ResultsScreen {
     }
 
     /// `covers`: for the players' pictures.
-    pub fn draw(&mut self, list: &mut DrawList, text: &mut Text, covers: &mut Covers) {
+    pub fn draw(
+        &mut self,
+        list: &mut DrawList,
+        text: &mut Text,
+        symbols: Symbols,
+        covers: &mut Covers,
+    ) {
         let theme = &self.theme;
         let r = &theme.results;
         let ui = &theme.ui;
@@ -526,7 +533,7 @@ impl ResultsScreen {
         self.area = (list.width, list.height);
         let area = self.area;
         if let Some((_, dialog)) = &mut self.dialog {
-            dialog.draw(list, text, &self.theme, area);
+            dialog.draw(list, text, &self.theme, symbols, area);
         }
     }
 

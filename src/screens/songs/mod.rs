@@ -30,8 +30,9 @@ use crate::store::records::SongBest;
 use crate::strings;
 use crate::theme::{Rgba, Theme};
 use crate::ui::hints::HintBar;
+use crate::ui::key_caps::KeyCaps;
 use crate::ui::text_cache::TextCache;
-use crate::ui::widgets::{self, ButtonKind};
+use crate::ui::widgets::{self, ButtonKind, KeyOn};
 use crate::ui::{Rect, focus};
 use list::{Entry, FILTERS, Filter, Grid, Group, Heading, Spot};
 
@@ -110,6 +111,8 @@ pub struct SongsScreen {
     /// Keys of the on-screen keyboard that would still find a song.
     keys_ok: [bool; KEY_COUNT],
     hints: HintBar,
+    /// The buttons shown on the search field, the keyboard and the footer.
+    caps: KeyCaps,
     laid: Option<Laid>,
     changing: Changing,
     /// Each entry's title and artist, cut to this cover width.
@@ -142,6 +145,12 @@ impl SongsScreen {
             since: 0.0,
             keys_ok: [true; KEY_COUNT],
             hints: HintBar::new(&[]),
+            caps: KeyCaps::new(&[
+                Glyph::Action(Action::Confirm),
+                Glyph::Action(Action::Back),
+                Glyph::Action(Action::Search),
+                Glyph::Action(Action::Random),
+            ]),
             laid: None,
             changing: Changing::default(),
             items: HashMap::new(),
@@ -858,6 +867,7 @@ impl SongsScreen {
         }
         self.lay_out(text);
         self.lay_out_changing(text);
+        self.caps.prepare(text, &self.theme, symbols);
 
         self.draw_backdrop(list, covers);
         self.draw_grid(list, text, &grid, covers);
@@ -1106,7 +1116,23 @@ impl SongsScreen {
                 );
             }
             let ink = if ok { ui.text } else { ui.text_off };
-            widgets::centred(list, text, &laid.keys[k], rect, ink);
+            let button = match k {
+                SPACE_KEY => self.caps.get(Glyph::Action(Action::Search)),
+                DELETE_KEY => self.caps.get(Glyph::Action(Action::Back)),
+                _ => None,
+            };
+            let label = &laid.keys[k];
+            match button {
+                Some(cap) if widgets::key_room(theme, Some(cap)) + label.width < rect.w => {
+                    let room = widgets::key_room(theme, Some(cap));
+                    let x = rect.x + (rect.w - room - label.width) / 2.0;
+                    let mid = rect.y + rect.h / 2.0;
+                    let alpha = if ok { 1.0 } else { 0.4 };
+                    widgets::key_cap(list, text, theme, cap, (x, mid, KeyOn::Plain), alpha);
+                    text.draw(list, label, x + room, mid - label.height / 2.0, |_| ink);
+                }
+                _ => widgets::centred(list, text, label, rect, ink),
+            }
         }
     }
 
@@ -1199,12 +1225,26 @@ impl SongsScreen {
                         &Shape::filled(ui.text),
                     );
                 }
-                let cx = keys_rect.x - s.chip_gap - laid.clear.width;
+                let mut cx = keys_rect.x - s.chip_gap - laid.clear.width;
                 text.draw(list, &laid.clear, cx, mid - laid.clear.height / 2.0, |_| {
                     ui.text_soft
                 });
+                // B clears from the songs; on the keyboard it deletes.
+                if !self.keyboard
+                    && let Some(cap) = self.caps.get(Glyph::Action(Action::Back))
+                {
+                    cx -= widgets::key_room(theme, Some(cap));
+                    widgets::key_cap(list, text, theme, cap, (cx, mid, KeyOn::Plain), 1.0);
+                }
             }
             None => {
+                // X opens the keyboard.
+                if !self.keyboard
+                    && let Some(cap) = self.caps.get(Glyph::Action(Action::Search))
+                {
+                    let cx = keys_rect.x - s.chip_gap - widgets::key_cap_width(theme, cap);
+                    widgets::key_cap(list, text, theme, cap, (cx, mid, KeyOn::Plain), 1.0);
+                }
                 let ink = ui.text_soft;
                 text.draw(
                     list,
@@ -1297,8 +1337,11 @@ impl SongsScreen {
         }
         list.cover_uploads.extend(uploads);
         if let Some(laid) = &self.laid {
-            let sing_w = laid.sing.width + 2.0 * s.sing_padding;
-            let surprise_w = laid.surprise.width + 2.0 * s.surprise_padding;
+            let confirm = self.caps.get(Glyph::Action(Action::Confirm));
+            let random = self.caps.get(Glyph::Action(Action::Random));
+            let sing_w = laid.sing.width + 2.0 * s.sing_padding + widgets::key_room(theme, confirm);
+            let surprise_w =
+                laid.surprise.width + 2.0 * s.surprise_padding + widgets::key_room(theme, random);
             let by = mid - s.button_height / 2.0;
             let sing = Rect::new(list.width - s.padding - sing_w, by, sing_w, s.button_height);
             let surprise = Rect::new(
@@ -1308,22 +1351,22 @@ impl SongsScreen {
                 s.button_height,
             );
             let alpha = if self.spots.is_empty() { 0.4 } else { 1.0 };
-            widgets::button(
+            widgets::keyed_button(
                 list,
                 text,
                 theme,
                 surprise,
-                &laid.surprise,
+                (&laid.surprise, random),
                 ButtonKind::Secondary,
                 false,
                 alpha,
             );
-            widgets::button(
+            widgets::keyed_button(
                 list,
                 text,
                 theme,
                 sing,
-                &laid.sing,
+                (&laid.sing, confirm),
                 ButtonKind::Primary,
                 false,
                 alpha,
