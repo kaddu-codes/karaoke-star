@@ -305,6 +305,7 @@ pub const FIRST_TIME: &str = "First time on this song";
 pub const PLUG_IN_MIC: &str = "Plug in a mic to join";
 pub const NO_MICS: &str = "No microphone found. Plug one in, or start to just watch.";
 pub const HINT_CHANGE: &str = "Change";
+pub const HINT_NEXT: &str = "Next";
 pub const HINT_BACK_TO_SONGS: &str = "Back to songs";
 pub const HINT_NEXT_PLAYER: &str = "Next player";
 pub const HINT_START: &str = "Start";

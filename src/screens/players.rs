@@ -47,8 +47,8 @@ pub enum PlayersNext {
 /// A control on a card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Spot {
-    Previous,
-    Next,
+    /// Who sings: ←→ go through the profiles.
+    Name,
     Part,
     Level,
 }
@@ -147,7 +147,8 @@ impl PlayersScreen {
             focus: Focus::Start,
             dialog: None,
             hints: HintBar::new(&[
-                (Glyph::Action(Action::Confirm), strings::HINT_CHANGE),
+                (Glyph::LeftRight, strings::HINT_CHANGE),
+                (Glyph::Action(Action::Confirm), strings::HINT_NEXT),
                 (Glyph::Action(Action::Back), strings::HINT_BACK_TO_SONGS),
                 (Glyph::Tabs, strings::HINT_NEXT_PLAYER),
                 (Glyph::Action(Action::Random), strings::HINT_NEW_SINGER),
@@ -174,7 +175,7 @@ impl PlayersScreen {
             screen.add_card(slot, records, guest);
         }
         if let Some(first) = screen.cards.first() {
-            screen.focus = Focus::Card(first.slot, Spot::Next);
+            screen.focus = Focus::Card(first.slot, Spot::Name);
         }
         screen
     }
@@ -334,7 +335,7 @@ impl PlayersScreen {
                 .any(|(f, _)| *f == Focus::Card(slot, spot))
         {
             self.focus = if self.card(slot).is_some() {
-                Focus::Card(slot, Spot::Next)
+                Focus::Card(slot, Spot::Name)
             } else {
                 Focus::Start
             };
@@ -366,7 +367,7 @@ impl PlayersScreen {
                 let forward = press.action == Action::NextTab;
                 let spot = match self.focus {
                     Focus::Card(_, spot) => spot,
-                    _ => Spot::Next,
+                    _ => Spot::Name,
                 };
                 let from = match self.focus {
                     Focus::Card(slot, _) => slot as isize,
@@ -390,23 +391,30 @@ impl PlayersScreen {
                     self.focus = if self.targets().iter().any(|(f, _)| *f == wanted) {
                         wanted
                     } else {
-                        Focus::Card(slot, Spot::Next)
+                        Focus::Card(slot, Spot::Name)
                     };
                 }
             }
             Action::Confirm => match self.focus {
                 Focus::Back => return PlayersNext::Back,
                 Focus::Start => return PlayersNext::Start,
-                Focus::Card(slot, Spot::Previous) => self.turn(slot, -1, records),
-                Focus::Card(slot, Spot::Next) => self.turn(slot, 1, records),
-                Focus::Card(slot, Spot::Part) => {
-                    let part = 1 - self.part_of(slot).min(1);
-                    if let Some(card) = self.cards.iter_mut().find(|c| c.slot == slot) {
-                        card.part = Some(part);
-                    }
-                }
-                Focus::Card(slot, Spot::Level) => self.harder(slot, records, writer),
+                Focus::Card(slot, spot) => self.focus = self.after(slot, spot),
             },
+            // On a card, ←→ change the row's value.
+            Action::Left | Action::Right if matches!(self.focus, Focus::Card(..)) => {
+                let by = if press.action == Action::Right { 1 } else { -1 };
+                match self.focus {
+                    Focus::Card(slot, Spot::Name) => self.turn(slot, by, records),
+                    Focus::Card(slot, Spot::Part) => {
+                        let part = 1 - self.part_of(slot).min(1);
+                        if let Some(card) = self.cards.iter_mut().find(|c| c.slot == slot) {
+                            card.part = Some(part);
+                        }
+                    }
+                    Focus::Card(slot, Spot::Level) => self.step_level(slot, by, records, writer),
+                    _ => {}
+                }
+            }
             action => {
                 if let Some(direction) = action.direction() {
                     self.move_focus(direction);
@@ -416,15 +424,39 @@ impl PlayersScreen {
         PlayersNext::Stay
     }
 
-    /// The next difficulty, round again after Hard. A profile keeps it.
-    fn harder(&mut self, slot: usize, records: &mut Records, writer: &Writer) {
+    /// Where A goes from a card's row: its next row, then the next card's
+    /// name, and after the last card Start.
+    fn after(&self, slot: usize, spot: Spot) -> Focus {
+        let targets = self.targets();
+        let rows: Vec<Spot> = targets
+            .iter()
+            .filter_map(|(f, _)| match f {
+                Focus::Card(s, spot) if *s == slot => Some(*spot),
+                _ => None,
+            })
+            .collect();
+        if let Some(at) = rows.iter().position(|r| *r == spot)
+            && let Some(next) = rows.get(at + 1)
+        {
+            return Focus::Card(slot, *next);
+        }
+        self.cards
+            .iter()
+            .map(|c| c.slot)
+            .find(|&s| s > slot)
+            .map_or(Focus::Start, |s| Focus::Card(s, Spot::Name))
+    }
+
+    /// One difficulty easier (`by` -1) or harder (+1), stopping at Easy and
+    /// Hard. A profile keeps it.
+    fn step_level(&mut self, slot: usize, by: isize, records: &mut Records, writer: &Writer) {
         let Some(card) = self.cards.iter_mut().find(|c| c.slot == slot) else {
             return;
         };
-        let next = |d: Difficulty| match d {
-            Difficulty::Easy => Difficulty::Medium,
-            Difficulty::Medium => Difficulty::Hard,
-            Difficulty::Hard => Difficulty::Easy,
+        let next = |d: Difficulty| match (d, by > 0) {
+            (Difficulty::Easy, true) | (Difficulty::Hard, false) => Difficulty::Medium,
+            (Difficulty::Medium, true) | (Difficulty::Hard, true) => Difficulty::Hard,
+            (Difficulty::Medium, false) | (Difficulty::Easy, false) => Difficulty::Easy,
         };
         match card.seat {
             Seat::Profile(id) => {
@@ -578,17 +610,8 @@ impl PlayersScreen {
             let inner = r.x + l.head_padding;
             let inner_w = r.w - 2.0 * l.head_padding;
             out.push((
-                Focus::Card(card.slot, Spot::Previous),
-                Rect::new(inner, name_y, l.arrow_size, l.arrow_size),
-            ));
-            out.push((
-                Focus::Card(card.slot, Spot::Next),
-                Rect::new(
-                    inner + inner_w - l.arrow_size,
-                    name_y,
-                    l.arrow_size,
-                    l.arrow_size,
-                ),
+                Focus::Card(card.slot, Spot::Name),
+                Rect::new(inner, name_y, inner_w, l.arrow_size),
             ));
             if card.seat != Seat::Out {
                 let mut y = rows_y;
@@ -854,12 +877,11 @@ impl PlayersScreen {
         // The name between its arrows, and the note under it.
         let inner = r.x + l.head_padding;
         let inner_w = r.w - 2.0 * l.head_padding;
-        for (spot, x) in [
-            (Spot::Previous, inner),
-            (Spot::Next, inner + inner_w - l.arrow_size),
-        ] {
+        // Focused, both arrows get the ring: ←→ work them.
+        let name_focused = focus == Focus::Card(card.slot, Spot::Name);
+        for (right, x) in [(false, inner), (true, inner + inner_w - l.arrow_size)] {
             let rect = Rect::new(x, name_y, l.arrow_size, l.arrow_size);
-            if focus == Focus::Card(card.slot, spot) {
+            if name_focused {
                 widgets::focus_ring(list, theme, rect, l.arrow_radius, 1.0);
             }
             list.rect(
@@ -869,7 +891,7 @@ impl PlayersScreen {
                 rect.h,
                 &Shape::rounded(l.fill, l.arrow_radius),
             );
-            draw_chevron(list, rect, spot == Spot::Next, l.arrow_line, ui.text);
+            draw_chevron(list, rect, right, l.arrow_line, ui.text);
         }
         let name = match card.seat {
             Seat::Profile(id) => records
@@ -1272,13 +1294,17 @@ mod tests {
         let mut s = screen(&[0, 1], false, &r);
         // Card 1 is a guest; Jo (2) is on card 0. Next: Sitting out, then
         // Jo is taken so Mika.
-        s.focus = Focus::Card(1, Spot::Next);
-        press(&mut s, Action::Confirm, &mut r);
+        s.focus = Focus::Card(1, Spot::Name);
+        press(&mut s, Action::Right, &mut r);
         assert_eq!(s.card(1).map(|c| c.seat), Some(Seat::Out));
-        press(&mut s, Action::Confirm, &mut r);
+        press(&mut s, Action::Right, &mut r);
         assert_eq!(s.card(1).map(|c| c.seat), Some(Seat::Profile(1)));
-        press(&mut s, Action::Confirm, &mut r);
+        press(&mut s, Action::Right, &mut r);
         assert_eq!(s.card(1).map(|c| c.seat), Some(Seat::Guest));
+        press(&mut s, Action::Left, &mut r);
+        assert_eq!(s.card(1).map(|c| c.seat), Some(Seat::Profile(1)));
+        // ←→ never leave the card.
+        assert_eq!(s.focus, Focus::Card(1, Spot::Name));
     }
 
     #[test]
@@ -1289,10 +1315,10 @@ mod tests {
         // part 2.
         assert_eq!([s.part_of(0), s.part_of(1), s.part_of(3)], [0, 0, 1]);
         s.focus = Focus::Card(1, Spot::Part);
-        press(&mut s, Action::Confirm, &mut r);
+        press(&mut s, Action::Right, &mut r);
         assert_eq!(s.part_of(1), 1);
         // Down from the name goes to "Sings", then "Difficulty".
-        s.focus = Focus::Card(0, Spot::Next);
+        s.focus = Focus::Card(0, Spot::Name);
         press(&mut s, Action::Down, &mut r);
         assert_eq!(s.focus, Focus::Card(0, Spot::Part));
         press(&mut s, Action::Down, &mut r);
@@ -1303,15 +1329,43 @@ mod tests {
     }
 
     #[test]
+    fn a_goes_row_by_row_then_to_the_next_player_then_start() {
+        let mut r = records();
+        // Card 2 sits out: it has only its name row.
+        let mut s = screen(&[0, 2, 3], true, &r);
+        assert_eq!(s.focus, Focus::Card(0, Spot::Name));
+        let mut seen = Vec::new();
+        for _ in 0..6 {
+            press(&mut s, Action::Confirm, &mut r);
+            seen.push(s.focus);
+        }
+        assert_eq!(
+            seen,
+            [
+                Focus::Card(0, Spot::Part),
+                Focus::Card(0, Spot::Level),
+                Focus::Card(2, Spot::Name),
+                Focus::Card(3, Spot::Name),
+                Focus::Card(3, Spot::Part),
+                Focus::Card(3, Spot::Level),
+            ]
+        );
+        press(&mut s, Action::Confirm, &mut r);
+        assert_eq!(s.focus, Focus::Start);
+        assert_eq!(press(&mut s, Action::Confirm, &mut r), PlayersNext::Start);
+    }
+
+    #[test]
     fn a_profile_keeps_its_difficulty() {
         let mut r = records();
         let mut s = screen(&[0, 1], false, &r);
         s.focus = Focus::Card(0, Spot::Level);
-        press(&mut s, Action::Confirm, &mut r);
+        press(&mut s, Action::Right, &mut r);
+        press(&mut s, Action::Right, &mut r);
         assert_eq!(r.profile(2).map(|p| p.difficulty), Some(Difficulty::Hard));
         s.focus = Focus::Card(1, Spot::Level);
-        press(&mut s, Action::Confirm, &mut r);
-        press(&mut s, Action::Confirm, &mut r);
+        press(&mut s, Action::Left, &mut r);
+        press(&mut s, Action::Left, &mut r);
         assert_eq!(
             s.card(1).map(|c| c.guest_difficulty),
             Some(Difficulty::Easy)
@@ -1322,7 +1376,7 @@ mod tests {
     fn naming_a_new_singer() {
         let mut r = records();
         let mut s = screen(&[0, 1], false, &r);
-        s.focus = Focus::Card(1, Spot::Next);
+        s.focus = Focus::Card(1, Spot::Name);
         press(&mut s, Action::Random, &mut r);
         assert!(s.dialog.is_some());
         // "Jo" is taken: typed on a real keyboard, Enter finishes.

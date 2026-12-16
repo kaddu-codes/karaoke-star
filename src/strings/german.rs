@@ -87,6 +87,7 @@ pub fn word(en: &str) -> Option<&'static str> {
         "Done" => "Fertig",
         "Cancel" => "Abbrechen",
         "Change" => "Wechseln",
+        "Next" => "Weiter",
         "Start" => "Start",
         "Remove" => "Entfernen",
         "Add" => "Hinzufügen",

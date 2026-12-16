@@ -271,6 +271,7 @@ The scene behind (Clean: hills, moon and a lamp post; Arcade: rays, sun and skyl
 
 One card per connected mic: slot colour and shape, picture, name with arrows, best score on this song, duet part, difficulty, live level bar. Empty slots say "Plug in a mic to join".
 
+- Controls: P1's name is focused at first. ←→ change the focused row: the singer, the duet part, the difficulty (stopping at Easy and Hard). A moves on: name, part, difficulty, then the next player's name, and after the last player to Start. ↑↓ move between rows, LB RB to the same row on the next card.
 - A profile can be used once, Guest any number of times. "Sitting out" ignores a mic.
 - The last line-up is preselected. Difficulty comes from the profile.
 - Default duet parts: two players take parts 1 and 2. With three or four, P1 and P2 take part 1, the others part 2. Hide the part row for normal songs. In a duet, each part that someone sings gets a lane.
