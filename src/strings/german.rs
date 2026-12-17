@@ -197,8 +197,14 @@ pub fn word(en: &str) -> Option<&'static str> {
         }
         "No microphones found" => "Keine Mikrofone gefunden",
         "Plug one in and it shows up here" => "Schließ eines an, dann erscheint es hier",
-        "Swap P1 and P2" => "P1 und P2 tauschen",
-        "Plug in more mics for P3 and P4" => "Für P3 und P4 weitere Mikros anschließen",
+        "Swap the two identical mics" => "Die zwei gleichen Mikros tauschen",
+        "Mics with the same name can only be told apart by their order" => {
+            "Mikros mit gleichem Namen unterscheidet nur ihre Reihenfolge"
+        }
+        "Player" => "Spieler",
+        "Off: never used, such as a laptop's own mic" => {
+            "Aus: nie benutzt, etwa das eingebaute Mikro eines Laptops"
+        }
         "Mic delay" => "Mikro-Verzögerung",
         "Sound effects" => "Soundeffekte",
         "Clicks, the record scratch, applause" => "Klicks, das Plattenkratzen, Applaus",

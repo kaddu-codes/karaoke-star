@@ -40,7 +40,7 @@ use crate::store::settings::{
 };
 use crate::store::writer::{Write, Writer};
 use crate::strings;
-use crate::theme::Theme;
+use crate::theme::{Rgba, Theme};
 use crate::ui::hints::HintBar;
 use crate::ui::name_dialog::{DialogEvent, NameDialog};
 use crate::ui::text_cache::TextCache;
@@ -122,12 +122,14 @@ enum RowId {
     Symbols,
     Swap,
     Language,
-    /// The sensitivity of the mic for P1, P2...
+    /// The sensitivity of mic `k` (in `Facts::mics`).
     Mic(usize),
     NoMics,
     MicSwap,
-    /// The delay of the mic for P1, P2...
+    /// The delay of mic `k` (in `Facts::mics`).
     MicDelay(usize),
+    /// The player mic `k` sings as, or off.
+    MicPlayer(usize),
     TestMics,
     Profile,
     Rename,
@@ -174,7 +176,7 @@ pub struct Facts {
     /// The theme's own dimming and syllables, for settings left at `None`.
     pub theme_dimming: u8,
     pub theme_syllables: bool,
-    /// The open mics' names, P1 first.
+    /// The open mics' names, as the system lists them; off ones too.
     pub mics: Vec<String>,
     /// Where "Test mics" writes its beeps, in the cache.
     pub mic_test_file: Option<PathBuf>,
@@ -548,18 +550,36 @@ fn rows(section: Section, s: &Settings, facts: &Facts) -> Vec<Row> {
                     Control::Button(button),
                 ));
             }
-            out.push(row(
-                RowId::MicSwap,
-                SWAP_MICS,
-                SWAP_MICS_HELP,
-                Control::Switch(s.mics.swap),
-            ));
+            // Only two mics of one name need it: nothing else tells them apart.
+            let names: Vec<&str> = facts.mics.iter().map(String::as_str).collect();
+            let identical = names
+                .iter()
+                .enumerate()
+                .any(|(i, n)| names[..i].contains(n));
+            if identical {
+                out.push(row(
+                    RowId::MicSwap,
+                    SWAP_MICS,
+                    SWAP_MICS_HELP,
+                    Control::Switch(s.mics.swap),
+                ));
+            }
+            let players = s.mics.players(&names);
             for (k, name) in facts.mics.iter().enumerate() {
+                let title = players[k].map_or_else(|| name.clone(), |slot| mic_title(slot, name));
                 out.push(row(
                     RowId::Mic(k),
-                    &mic_title(k, name),
+                    &title,
                     strings::MIC_SENSITIVITY,
                     Control::Percent(i32::from(s.mics.sensitivity_of(name)), 100),
+                ));
+                let mut options: Vec<String> = (0..4).map(player).collect();
+                options.push(tr(MIC_OFF).to_owned());
+                out.push(row(
+                    RowId::MicPlayer(k),
+                    MIC_PLAYER,
+                    MIC_PLAYER_HELP,
+                    Control::Choice(options, players[k].unwrap_or(4)),
                 ));
                 let help = facts.mic_reports.get(name).map_or_else(
                     || strings::tr(strings::NOT_TESTED).to_owned(),
@@ -692,6 +712,11 @@ fn store(s: &mut Settings, facts: &Facts, id: RowId, control: &Control) {
             }
         }
         RowId::MicSwap => s.mics.swap = on,
+        RowId::MicPlayer(k) => {
+            let names: Vec<&str> = facts.mics.iter().map(String::as_str).collect();
+            let at = pick(control);
+            s.mics.set_player(&names, k, (at < 4).then_some(at));
+        }
         RowId::MicDelay(k) => {
             if let Some(name) = facts.mics.get(k) {
                 s.mics.delay.insert(name.clone(), millis);
@@ -818,9 +843,10 @@ pub struct SettingsScreen {
     preview_text: TextCache,
     /// The last frame's size: focus moves on that layout.
     size: (f32, f32),
-    /// While Microphones shows: the open mics, P1 first, and their levels.
-    mics: Vec<(usize, Mic)>,
-    /// The swap the mics were opened with; `None` when none are open.
+    /// While Microphones shows: every mic, as the system lists them, and
+    /// their levels.
+    mics: Vec<(Option<usize>, Mic)>,
+    /// `Some` while they are open.
     mics_opened: Option<bool>,
     levels: Vec<f32>,
     heard: Vec<Heard>,
@@ -944,10 +970,10 @@ impl SettingsScreen {
     }
 
     /// What the game should do about the mics: `Some(true)` open them
-    /// (again: swapped, or one plugged in), `Some(false)` close them.
+    /// (again, after one was plugged in), `Some(false)` close them.
     /// Microphones has them open while it shows.
     pub fn mic_request(&self) -> Option<bool> {
-        let wanted = self.wants_mics().then_some(self.settings.mics.swap);
+        let wanted = self.wants_mics().then_some(true);
         (wanted != self.mics_opened).then_some(wanted.is_some())
     }
 
@@ -957,11 +983,13 @@ impl SettingsScreen {
         self.mics_opened = None;
     }
 
-    /// The mics to show, P1 first; empty to close them.
-    pub fn set_mics(&mut self, mics: Vec<(usize, Mic)>) {
+    /// The mics to show, as the system lists them, with the player each
+    /// sings as now (the cards show the settings' current choice); empty to
+    /// close them.
+    pub fn set_mics(&mut self, mics: Vec<(Option<usize>, Mic)>) {
         // Other mics: a test under way means nothing now.
         self.stop_mic_test();
-        self.mics_opened = self.wants_mics().then_some(self.settings.mics.swap);
+        self.mics_opened = self.wants_mics().then_some(true);
         self.facts.mics = mics.iter().map(|(_, m)| m.info.name.clone()).collect();
         self.levels = vec![0.0; mics.len()];
         self.mics = mics;
@@ -1773,7 +1801,16 @@ impl SettingsScreen {
             );
         }
 
-        // Each mic's rows on a card with a stripe of its colour.
+        // Each mic's rows on a card with a stripe of its player's colour.
+        let names: Vec<&str> = self.facts.mics.iter().map(String::as_str).collect();
+        let players = self.settings.mics.players(&names);
+        let color_of = |k: usize| {
+            players
+                .get(k)
+                .copied()
+                .flatten()
+                .map_or(ui.text_soft, |slot| theme.players.colors[slot.min(3)])
+        };
         for k in 0..self.facts.mics.len() {
             let mine: Vec<Rect> = self
                 .rows
@@ -1781,7 +1818,10 @@ impl SettingsScreen {
                 .enumerate()
                 .filter(|(i, r)| {
                     shown.contains(i)
-                        && matches!(r.id, RowId::Mic(m) | RowId::MicDelay(m) if m == k)
+                        && matches!(
+                            r.id,
+                            RowId::Mic(m) | RowId::MicPlayer(m) | RowId::MicDelay(m) if m == k
+                        )
                 })
                 .map(|(i, _)| self.row_rect(i, list.width))
                 .collect();
@@ -1802,7 +1842,7 @@ impl SettingsScreen {
                 card.h,
                 &Shape::rounded(ui.card, w.group_radius),
             );
-            let stripe = theme.players.colors[k.min(3)];
+            let stripe = color_of(k);
             list.rect(
                 card.x,
                 card.y + w.group_radius,
@@ -1833,7 +1873,7 @@ impl SettingsScreen {
                     theme,
                     rect,
                     (title, help),
-                    (k, level, sensitivity),
+                    (color_of(k), level, sensitivity),
                 );
             } else {
                 widgets::row(list, text, theme, rect, (title, help));
@@ -1995,14 +2035,14 @@ impl SettingsScreen {
 
 /// A mic's row: its name, a level meter with a mark for how loud a voice
 /// must be at this sensitivity, and the help below. Drawn in the player's
-/// colour (rule 8).
+/// colour (rule 8), or a soft one for a mic that is off.
 fn draw_mic_row(
     list: &mut DrawList,
     text: &mut Text,
     theme: &Theme,
     rect: Rect,
     (title, help): (&TextBlock, Option<&TextBlock>),
-    (slot, level, sensitivity): (usize, f32, u8),
+    (color, level, sensitivity): (Rgba, f32, u8),
 ) {
     let ui = &theme.ui;
     let w = &theme.widgets;
@@ -2021,7 +2061,6 @@ fn draw_mic_row(
     );
     let fill = meter(level);
     if fill > 0.0 {
-        let color = theme.players.colors[slot.min(3)];
         let fw = (w.meter_width * fill).max(h);
         list.rect(rect.x, y, fw, h, &Shape::rounded(color, h / 2.0));
     }
@@ -2494,15 +2533,15 @@ mod tests {
         let mut s = screen(&mut text);
         s.facts.mics = ["A", "B", "C", "D"].map(String::from).to_vec();
         open(&mut s, Section::Microphones);
-        // Test, swap, and two rows for each of four mics: more than fit.
-        assert_eq!(s.rows.len(), 10);
+        // Test, and three rows for each of four mics: more than fit.
+        assert_eq!(s.rows.len(), 13);
         let shown = s.rows_shown(720.0);
-        assert!(shown < 10);
-        s.focus = Target::Row(9);
+        assert!(shown < 13);
+        s.focus = Target::Row(12);
         s.scroll_to_focus(720.0);
-        assert_eq!(s.first_row, 10 - shown);
+        assert_eq!(s.first_row, 13 - shown);
         let w = &s.theme.widgets;
-        assert!(s.row_rect(9, 1280.0).y + w.row_height <= 720.0 - w.bar_height);
+        assert!(s.row_rect(12, 1280.0).y + w.row_height <= 720.0 - w.bar_height);
         s.focus = Target::Row(0);
         s.scroll_to_focus(720.0);
         assert_eq!(s.first_row, 0);
@@ -2529,21 +2568,16 @@ mod tests {
     }
 
     #[test]
-    fn microphones_set_sensitivity_by_name_swap_and_delay() {
+    fn microphones_set_sensitivity_player_and_delay_by_name() {
         let mut text = Text::built_in_only();
         let mut s = screen(&mut text);
         open(&mut s, Section::Microphones);
         s.lay_out(&mut text);
         assert_eq!(s.mic_request(), Some(true));
-        // "Test mics", then the swap.
-        send(
-            &mut s,
-            &mut text,
-            &[press(Action::Down), press(Action::Confirm)],
-        );
-        assert!(s.settings().mics.swap);
-        // The facts stand in for open mics. Each has a sensitivity and a
-        // delay: P2's sensitivity goes up, its delay down 5 ms.
+        // Two mics of different names: no swap row.
+        assert!(!s.rows.iter().any(|r| r.id == RowId::MicSwap));
+        // The facts stand in for open mics. The second's sensitivity goes
+        // up, it becomes P1, and its delay goes down 5 ms.
         send(
             &mut s,
             &mut text,
@@ -2551,19 +2585,66 @@ mod tests {
                 press(Action::Down),
                 press(Action::Down),
                 press(Action::Down),
+                press(Action::Down),
                 press(Action::Right),
+                press(Action::Down),
+                press(Action::Left),
                 press(Action::Down),
                 press(Action::Left),
             ],
         );
-        assert_eq!(s.settings().mics.sensitivity_of("Headset"), 65);
-        assert_eq!(s.settings().mics.sensitivity_of("USB Mic"), 60);
-        assert_eq!(s.settings().mics.delay_of("Headset"), 115);
-        assert_eq!(s.settings().mics.delay_of("USB Mic"), 120);
+        let mics = &s.settings().mics;
+        assert_eq!(mics.sensitivity_of("Headset"), 65);
+        assert_eq!(mics.sensitivity_of("USB Mic"), 60);
+        assert_eq!(mics.delay_of("Headset"), 115);
+        assert_eq!(mics.delay_of("USB Mic"), 120);
+        assert_eq!(mics.players(&["USB Mic", "Headset"]), [Some(1), Some(0)]);
+        // The cards stay where they are and say who they are now.
+        let title = |id: RowId| s.rows.iter().find(|r| r.id == id).map(|r| r.title.clone());
+        assert_eq!(title(RowId::Mic(0)).as_deref(), Some("P2 · USB Mic"));
+        assert_eq!(title(RowId::Mic(1)).as_deref(), Some("P1 · Headset"));
         // Leaving the section closes the mics.
         s.set_mics(Vec::new());
         s.show(0);
         assert_eq!(s.mic_request(), Some(false));
+    }
+
+    #[test]
+    fn a_mic_turned_off_has_no_player_and_identical_mics_can_be_swapped() {
+        let mut text = Text::built_in_only();
+        let mut s = screen(&mut text);
+        s.facts.mics = ["USB Mic", "Built-in", "USB Mic"]
+            .map(String::from)
+            .to_vec();
+        open(&mut s, Section::Microphones);
+        s.lay_out(&mut text);
+        // Test, the swap, then the built-in mic's player row: from P2 Right
+        // to P3 (the second USB mic's, which takes P2), P4, then Off.
+        let at = |s: &SettingsScreen, id: RowId| s.rows.iter().position(|r| r.id == id);
+        assert_eq!(at(&s, RowId::MicSwap), Some(1));
+        s.focus = Target::Row(at(&s, RowId::MicPlayer(1)).expect("row"));
+        send(&mut s, &mut text, &[press(Action::Right)]);
+        let names = ["USB Mic", "Built-in", "USB Mic"];
+        assert_eq!(
+            s.settings().mics.players(&names),
+            [Some(0), Some(2), Some(1)]
+        );
+        send(
+            &mut s,
+            &mut text,
+            &[press(Action::Right), press(Action::Right)],
+        );
+        assert_eq!(s.settings().mics.players(&names), [Some(0), None, Some(1)]);
+        let title = s
+            .rows
+            .iter()
+            .find(|r| r.id == RowId::Mic(1))
+            .map(|r| r.title.clone());
+        assert_eq!(title.as_deref(), Some("Built-in"));
+        // The swap trades the two USB mics.
+        s.focus = Target::Row(1);
+        send(&mut s, &mut text, &[press(Action::Confirm)]);
+        assert_eq!(s.settings().mics.players(&names), [Some(1), None, Some(0)]);
     }
 
     #[test]

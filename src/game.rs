@@ -630,7 +630,7 @@ pub fn run(start: Start) -> Result<()> {
                 match settings.mic_request() {
                     Some(true) => {
                         settings.set_mics(Vec::new());
-                        settings.set_mics(open_mics(&audio, &session));
+                        settings.set_mics(open_all_mics(&audio, &session));
                     }
                     Some(false) => settings.set_mics(Vec::new()),
                     None => {}
@@ -1134,26 +1134,55 @@ fn players_screen(session: &Session, mics: Vec<(usize, Mic)>) -> Showing {
     }
 }
 
-/// Opens the mics to sing with (rule 5: one that won't open is reported),
-/// at most four, in slots 0 to 3.
+/// The mics found, as the system lists them, and the player each sings as
+/// (Settings › Microphones): `None` when off or left over. With `sing
+/// --mics`, the order given.
+fn placed_mics(audio: &sdl3::AudioSubsystem, session: &Session) -> Vec<(Option<usize>, MicInfo)> {
+    let found = chosen(&mic::list(audio), &session.mic_choice);
+    let slots: Vec<Option<usize>> = match session.mic_choice {
+        MicChoice::All => {
+            let names: Vec<&str> = found.iter().map(|m| m.name.as_str()).collect();
+            session.settings.mics.players(&names)
+        }
+        MicChoice::Numbers(_) => (0..found.len()).map(|i| (i < 4).then_some(i)).collect(),
+    };
+    slots.into_iter().zip(found).collect()
+}
+
+/// Opens the mics to sing with, in their players' slots (rule 5: one that
+/// won't open is reported). Mics that are off stay closed.
 fn open_mics(audio: &sdl3::AudioSubsystem, session: &Session) -> Vec<(usize, Mic)> {
     let mut mics = Vec::new();
-    let mut found = chosen(&mic::list(audio), &session.mic_choice);
-    // Settings › Microphones › "Swap P1 and P2".
-    if session.settings.mics.swap && found.len() >= 2 {
-        found.swap(0, 1);
-    }
-    for info in found.into_iter().take(4) {
+    let mut placed = placed_mics(audio, session);
+    placed.sort_by_key(|(slot, _)| slot.unwrap_or(usize::MAX));
+    for (slot, info) in placed {
+        let Some(slot) = slot else {
+            info!("not used: {}", info.name);
+            continue;
+        };
         match open_mic(audio, &info, session) {
             Ok(opened) => {
-                info!("P{}: {}", mics.len() + 1, info.name);
-                mics.push((mics.len(), opened));
+                info!("P{}: {}", slot + 1, info.name);
+                mics.push((slot, opened));
             }
             Err(error) => warn!("{error:#}"),
         }
     }
     if mics.is_empty() {
         info!("no microphones: notes and lyrics only");
+    }
+    mics
+}
+
+/// Every mic for Settings › Microphones, off ones too, so they can be
+/// turned on and their levels show which is which.
+fn open_all_mics(audio: &sdl3::AudioSubsystem, session: &Session) -> Vec<(Option<usize>, Mic)> {
+    let mut mics = Vec::new();
+    for (slot, info) in placed_mics(audio, session) {
+        match open_mic(audio, &info, session) {
+            Ok(opened) => mics.push((slot, opened)),
+            Err(error) => warn!("{error:#}"),
+        }
     }
     mics
 }
@@ -1485,6 +1514,11 @@ fn handle_mic_event(
             let Some(info) = found.filter(|m| !m.is_controller()) else {
                 return;
             };
+            // Settings › Microphones turned it off.
+            if session.settings.mics.player.get(&info.name) == Some(&settings::MIC_OFF) {
+                info!("microphone plugged in, not used: {}", info.name);
+                return;
+            }
             match open_mic(audio, &info, session) {
                 Ok(opened) => {
                     info!("microphone plugged in: {}", info.name);

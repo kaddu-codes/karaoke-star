@@ -44,8 +44,12 @@ pub struct Mics {
     pub delay_ms: u16,
     /// Delay in ms by mic name: set by hand or by "Test mics".
     pub delay: BTreeMap<String, u16>,
-    /// The first two mics trade places: P1's becomes P2's.
+    /// Two mics with the same name trade places. Only their order tells
+    /// them apart, so the player chosen for that name can't.
     pub swap: bool,
+    /// The player each mic sings as, by name: 1 to 4 for P1 to P4,
+    /// `MIC_OFF` for never. Mics not in it take the first free player.
+    pub player: BTreeMap<String, u8>,
     /// Sensitivity in percent by mic name; missing ones are `SENSITIVITY`.
     pub sensitivity: BTreeMap<String, u8>,
 }
@@ -57,12 +61,15 @@ impl Default for Mics {
             delay: BTreeMap::new(),
             swap: false,
             sensitivity: BTreeMap::new(),
+            player: BTreeMap::new(),
         }
     }
 }
 
 /// A mic's sensitivity when it has none of its own.
 pub const SENSITIVITY: u8 = 60;
+/// In `Mics::player`: this mic is never used (a laptop's own, a webcam's).
+pub const MIC_OFF: u8 = 0;
 
 impl Mics {
     pub fn sensitivity_of(&self, mic: &str) -> u8 {
@@ -72,6 +79,89 @@ impl Mics {
     pub fn delay_of(&self, mic: &str) -> u16 {
         self.delay.get(mic).copied().unwrap_or(self.delay_ms)
     }
+
+    /// The player each of these mics sings as (0 for P1), in the order
+    /// given: `None` when it is off, or when all four are taken. A mic gets
+    /// the player chosen for its name if that one is free, else the first
+    /// free one. Pure.
+    pub fn players(&self, names: &[&str]) -> Vec<Option<usize>> {
+        let mut order: Vec<usize> = (0..names.len()).collect();
+        if self.swap {
+            // Before players could be chosen, the swap traded the first two
+            // mics whatever their names: kept until a player is chosen.
+            let legacy = (self.player.is_empty() && names.len() >= 2).then_some((0, 1));
+            if let Some((a, b)) = first_same_names(names).or(legacy) {
+                order.swap(a, b);
+            }
+        }
+        let mut out = vec![None; names.len()];
+        let mut taken = [false; 4];
+        for &i in &order {
+            if let Some(&p) = self.player.get(names[i])
+                && (1..=4).contains(&p)
+                && !taken[usize::from(p) - 1]
+            {
+                out[i] = Some(usize::from(p) - 1);
+                taken[usize::from(p) - 1] = true;
+            }
+        }
+        for &i in &order {
+            if out[i].is_some() || self.player.get(names[i]) == Some(&MIC_OFF) {
+                continue;
+            }
+            if let Some(free) = (0..4).find(|&s| !taken[s]) {
+                out[i] = Some(free);
+                taken[free] = true;
+            }
+        }
+        out
+    }
+
+    /// Mic `index` of these sings as `slot` from now on (`None`: off). The
+    /// mic that had that player takes this one's old player; the others
+    /// keep theirs. Pure.
+    pub fn set_player(&mut self, names: &[&str], index: usize, slot: Option<usize>) {
+        let now = self.players(names);
+        let Some(name) = names.get(index) else {
+            return;
+        };
+        // Everyone stays where they are, so only these two move. A name
+        // shared by two mics keeps the first one's player.
+        for k in (0..names.len()).rev() {
+            if let Some(s) = now[k] {
+                self.player.insert(names[k].to_owned(), s as u8 + 1);
+            }
+        }
+        // The one that had the player takes this one's old one. One that
+        // shares its name with another can't be pinned apart from it: it
+        // takes the first free player instead, which is this one's old one.
+        let shared = |k: usize| names.iter().filter(|n| **n == names[k]).count() > 1;
+        if let Some(slot) = slot
+            && let Some(other) = now.iter().position(|s| *s == Some(slot))
+            && other != index
+            && !shared(other)
+        {
+            match now[index] {
+                Some(old) => self.player.insert(names[other].to_owned(), old as u8 + 1),
+                None => self.player.remove(names[other]),
+            };
+        }
+        let value = slot.map_or(MIC_OFF, |s| s.min(3) as u8 + 1);
+        self.player.insert((*name).to_owned(), value);
+        // The old swap of two different mics is in the players now.
+        if first_same_names(names).is_none() {
+            self.swap = false;
+        }
+    }
+}
+
+/// The first two mics with the same name, if any.
+fn first_same_names(names: &[&str]) -> Option<(usize, usize)> {
+    (0..names.len()).find_map(|a| {
+        (a + 1..names.len())
+            .find(|&b| names[b] == names[a])
+            .map(|b| (a, b))
+    })
 }
 
 /// How loud a voice must be at this sensitivity (RMS, 0 to 1). The
@@ -288,6 +378,79 @@ mod tests {
     }
 
     #[test]
+    fn mics_take_free_players_in_order() {
+        let mics = Mics::default();
+        assert_eq!(
+            mics.players(&["Built-in", "USB A", "USB B", "C", "D"]),
+            [Some(0), Some(1), Some(2), Some(3), None]
+        );
+    }
+
+    #[test]
+    fn mic_3_can_be_p1_and_mic_2_p2() {
+        let names = ["Built-in", "USB A", "USB B"];
+        let mut mics = Mics::default();
+        mics.set_player(&names, 2, Some(0));
+        // Mic 3 takes P1; the built-in one, which had it, takes mic 3's P3.
+        assert_eq!(mics.players(&names), [Some(2), Some(1), Some(0)]);
+        mics.set_player(&names, 0, None);
+        assert_eq!(mics.players(&names), [None, Some(1), Some(0)]);
+        // Kept by name: in another order, or with a mic missing, still so.
+        assert_eq!(
+            mics.players(&["USB B", "Built-in", "USB A"]),
+            [Some(0), None, Some(1)]
+        );
+        assert_eq!(mics.players(&["USB A"]), [Some(1)]);
+        // A new mic takes the first free player.
+        assert_eq!(
+            mics.players(&["Built-in", "USB A", "USB B", "New"]),
+            [None, Some(1), Some(0), Some(2)]
+        );
+        // Turned on again: the first free player, unless chosen.
+        mics.set_player(&names, 0, Some(3));
+        assert_eq!(mics.players(&names), [Some(3), Some(1), Some(0)]);
+    }
+
+    #[test]
+    fn an_old_swap_of_two_different_mics_is_kept_until_players_are_chosen() {
+        let names = ["Onboard", "USB"];
+        let mut mics = Mics {
+            swap: true,
+            ..Mics::default()
+        };
+        assert_eq!(mics.players(&names), [Some(1), Some(0)]);
+        mics.set_player(&names, 1, Some(1));
+        // The onboard mic had P2; choosing P2 for the USB mic trades back.
+        assert_eq!(mics.players(&names), [Some(0), Some(1)]);
+        assert!(!mics.swap);
+    }
+
+    #[test]
+    fn an_off_mic_given_a_player_takes_it_from_its_owner() {
+        let names = ["A", "B"];
+        let mut mics = Mics::default();
+        mics.set_player(&names, 1, None);
+        assert_eq!(mics.players(&names), [Some(0), None]);
+        mics.set_player(&names, 1, Some(0));
+        // A has no player to take in return: it takes the first free one.
+        assert_eq!(mics.players(&names), [Some(1), Some(0)]);
+    }
+
+    #[test]
+    fn two_mics_of_one_name_are_told_apart_by_order_and_swapped_by_hand() {
+        let names = ["USB Mic", "Other", "USB Mic"];
+        let mut mics = Mics::default();
+        assert_eq!(mics.players(&names), [Some(0), Some(1), Some(2)]);
+        mics.swap = true;
+        assert_eq!(mics.players(&names), [Some(2), Some(1), Some(0)]);
+        // With their name pinned to P1, the swap decides which one gets it.
+        mics.player.insert("USB Mic".to_owned(), 1);
+        assert_eq!(mics.players(&names), [Some(2), Some(1), Some(0)]);
+        mics.swap = false;
+        assert_eq!(mics.players(&names), [Some(0), Some(1), Some(2)]);
+    }
+
+    #[test]
     fn saves_and_loads_and_survives_a_broken_file() {
         let dir =
             std::env::temp_dir().join(format!("karaoke-star-settings-{}", std::process::id()));
@@ -326,6 +489,8 @@ mod tests {
         all.mics.delay_ms = 90;
         all.mics.swap = true;
         all.mics.sensitivity.insert("USB Mic".to_owned(), 80);
+        all.mics.player.insert("USB Mic".to_owned(), 3);
+        all.mics.player.insert("Built-in".to_owned(), MIC_OFF);
         all.save(&path).expect("saves");
         assert_eq!(Settings::load(&path), all);
         // A section with keys left out keeps their defaults.
