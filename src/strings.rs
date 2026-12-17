@@ -562,8 +562,10 @@ pub const OPEN_FOLDER: &str = "Open folder";
 pub const LANGUAGE: &str = "Language";
 pub const ENGLISH: &str = "English";
 pub const GERMAN: &str = "Deutsch";
-pub const ANIMALS: [&str; 8] = [
-    "Cat", "Bear", "Bunny", "Bird", "Fox", "Panda", "Koala", "Frog",
+/// The built-in pictures' names, in `avatars`' order.
+pub const ANIMALS: [&str; crate::avatars::COUNT] = [
+    "Cat", "Bear", "Bunny", "Chicken", "Fox", "Panda", "Koala", "Frog", "Shrimp", "Fish",
+    "Octopus", "Dog", "Penguin", "Owl", "Crab", "Turtle", "Hamster", "Unicorn",
 ];
 pub const SAVE_TO_PROFILE: &str = "Save to a profile";
 pub const SAVE_GUEST_HELP: &str = "A name for the new profile";
