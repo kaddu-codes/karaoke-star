@@ -189,7 +189,7 @@ mod tests {
         for i in 0..1600 {
             let t = f64::from(i) * STEP_S + 0.003;
             if let Some(n) = sheet.note_at(t).filter(|&n| sung(n)) {
-                score.add(sheet, t, Some(60.0 + sheet.notes[n].pitch as f32));
+                score.add(sheet, t, Some(60.0 + sheet.notes[n].pitch as f32), true);
             }
         }
         score

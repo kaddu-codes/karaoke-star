@@ -26,8 +26,9 @@ pub const STEP: usize = 480;
 pub const LOWEST_HZ: f32 = 70.0;
 pub const HIGHEST_HZ: f32 = 1100.0;
 /// How clear the best peak must be, 0 to 1 (a pure tone is 1 at any
-/// pitch). Below, the step is no voice.
-const CLARITY: f32 = 0.8;
+/// pitch). Below, the step has no pitch. At 0.8 a deep voice with some
+/// breath in it lost a third of its steps; plain noise stays far below.
+const CLARITY: f32 = 0.7;
 /// The first peak at least this share of the best one is the period. The
 /// McLeod paper suggests 0.8 to 1; lower picks overtones more often.
 const PEAK_PICK: f32 = 0.9;
@@ -46,8 +47,11 @@ pub struct PitchStep {
     /// The sample at the middle of the window this result describes,
     /// counted from the first sample the mic delivered.
     pub sample: u64,
-    /// MIDI note number (60 = C4), with fractions. `None`: no voice.
+    /// MIDI note number (60 = C4), with fractions. `None`: no voice, or
+    /// no clear pitch.
     pub midi: Option<f32>,
+    /// Louder than the sensitivity, pitch or not: enough for a rap note.
+    pub loud: bool,
     /// Loudness of the window, RMS from 0 to 1.
     pub level: f32,
     /// The window's loudest sample, 0 to 1: near 1 it clips.
@@ -162,7 +166,8 @@ impl PitchAnalyzer {
         let squares: f32 = self.window.iter().map(|s| s * s).sum();
         let level = (squares / WINDOW as f32).sqrt();
         let peak = self.window.iter().fold(0.0f32, |m, s| m.max(s.abs()));
-        let midi = if level < self.min_level {
+        let loud = level >= self.min_level;
+        let midi = if !loud {
             None
         } else {
             self.detect_hz()
@@ -172,6 +177,7 @@ impl PitchAnalyzer {
         PitchStep {
             sample,
             midi,
+            loud,
             level,
             peak,
         }
@@ -350,6 +356,7 @@ mod tests {
             let raw = PitchStep {
                 sample: i as u64,
                 midi: Some(*midi),
+                loud: true,
                 level: 0.1,
                 peak: 0.2,
             };
@@ -372,6 +379,7 @@ mod tests {
             let raw = PitchStep {
                 sample: i as u64,
                 midi: Some(*midi),
+                loud: true,
                 level: 0.1,
                 peak: 0.2,
             };

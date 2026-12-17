@@ -212,7 +212,7 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 - Up to four mics, one per player, each opened as its own recording stream, mono, 48 kHz.
 - Each mic runs on its own clock. Timestamp incoming blocks against the song clock and correct drift. Never assume that two mics stay aligned.
 - Window of 2048 samples, step of 480 samples (10 ms). Search 70 to 1100 Hz.
-- Below the sensitivity threshold, or with low clarity, the result is "no voice".
+- Below the sensitivity threshold, the result is "no voice". Above it but with a clarity under 0.7, it is "sound without a pitch": enough for rap notes, not for sung ones. (At 0.8 a deep voice with some breath in it lost a third of its steps.)
 - A median filter over 3 to 5 results removes single-frame jumps.
 - Before the median, a result about a whole octave from the last one is moved back to that octave: the detector sometimes locks onto a harmonic.
 - McLeod's method as the paper describes it: correct each peak for the window (a plain implementation makes low notes look unclear), then take the first peak close to the best one. A fixed clarity threshold loses deep voices and lets overtones win.
@@ -245,19 +245,19 @@ A perfect performance is 10,000 points: 9,000 for notes and 1,000 for lines. Eac
 **Hit or not,** for each 10 ms step inside a note:
 
 - Compare pitch without octaves: `d = min((sung - target) mod 12, (target - sung) mod 12)`.
-- Normal and golden notes hit when `d` is within the tolerance: **Easy 2, Medium 1, Hard 0.5** semitones. (UltraStar Deluxe uses 2, 1 and 0 on rounded pitches.)
-- Rap notes hit whenever there is a voice.
-- Ignore the first 60 ms of a note, at most a quarter of it, because pitch is unstable there.
+- Normal and golden notes hit when `d` is within the tolerance: **Easy 2.5, Medium 1.5, Hard 0.5** semitones. This is what UltraStar Deluxe does: it rounds the sung pitch to a semitone and then allows 2, 1 and 0, which reaches half a semitone further than the numbers say.
+- Rap notes hit whenever there is sound above the sensitivity, with or without a clear pitch: speech often has none.
+- Ignore the first 60 ms of a note, at most a quarter of it, because pitch is unstable there. Ignore the last 40 ms too, at most a quarter, because singers already move on to the next consonant or breath there.
 
 `fraction` = hit steps / counted steps.
 
 ```
 weight: normal 1, golden 2, rap 1, golden rap 2, freestyle 0
 note_points = 9000 * (length * weight / sum(length * weight)) * fraction
-line_points = 1000 / lines * clamp((line_fraction - 0.5) / 0.4, 0, 1)
+line_points = 1000 / lines * clamp(line_fraction / 0.9, 0, 1)
 ```
 
-- `line_fraction` is the weighted average over the line. Lines with only freestyle notes don't count.
+- `line_fraction` is the weighted average over the line. Lines with only freestyle notes don't count. The bonus is in proportion, as in UltraStar Deluxe, and full from 90%.
 - With `#START` or `#END`, only notes inside the played part count.
 - Keep full precision and round once at the end.
 - **Note list:** a note counts as hit at a fraction of 0.5 or more. A line is "perfect" at 0.9 or more.
@@ -338,7 +338,7 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 - Notes scroll right to left at constant speed. The "now" line is at 25% of the width. Default 200 px per second at 1280 wide (about 4.8 s ahead), Slow 150, Fast 270.
 - Height is pitch. Within a song, one semitone is always the same distance (a line every 2 semitones), and the range is fixed for the whole song. Each lane sizes its semitone so the whole range of its part fits: 12 px at 1280x720 at most, smaller for a wider song, with the note bars shrinking in step. Only below 5 px (a range of about 32 semitones in a half-height lane; 5 of 265 parts in the test library) does the view glide slowly between lines instead.
 - What is sung is drawn as blocks on the note grid, like the notes: one pitch per beat (the median of its 10 ms steps), moved to the octave nearest the note so deep voices stay on screen, then rounded to a semitone. Beats at the same semitone in one note join into one block. A voice just past the half-way point between two semitones stays on the semitone it had, so it doesn't flicker.
-- **Snapping:** within the tolerance of the note (Medium's 1 semitone until difficulty exists, then the difficulty's), the block is drawn on the note in the full player colour, so the bar fills while it is hit. Off the note, it sits on its own semitone, fainter. Rap notes fill whenever a voice is heard. Nothing is drawn for freestyle notes or between notes.
+- **Snapping:** within the tolerance of the note (the singer's difficulty's), the block is drawn on the note in the full player colour, so the bar fills while it is hit. Off the note, it sits on its own semitone, fainter. Rap notes fill whenever there is sound above the sensitivity. Nothing is drawn for freestyle notes or between notes.
 - The marker sits on the "now" line at the current sung pitch on the grid, also between notes, so singers can find the next note. Blocks are drawn up to a short, measured time behind the newest pitch, so they grow evenly although pitch arrives in bursts. Missed notes stay dim. There is no red flash and no buzzer.
 - Golden notes fill in gold while hit, not the player colour. Sparkles stream from the marker while hit, and burst when the whole note (90% of its steps) was hit.
 - The live score sits above each lane: "P1 4,840", in a lighter tint of the player colour; singers sharing a lane sit side by side.

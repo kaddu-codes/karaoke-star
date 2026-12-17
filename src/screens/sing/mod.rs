@@ -759,9 +759,9 @@ impl SingScreen {
                 }
                 let song_s =
                     song_time_of(h.at_s, now_s, self.position_s, singer.delay_s) - offset_s;
-                singer.sung.add(song_s, h.midi, &lane.notes);
+                singer.sung.add(song_s, h.midi, h.loud, &lane.notes);
                 if let Some(sheet) = self.sheets.get(singer.voice) {
-                    singer.score.add(sheet, song_s, h.midi);
+                    singer.score.add(sheet, song_s, h.midi, h.loud);
                 }
             }
             if let Some(newest_s) = singer.sung.newest_s() {

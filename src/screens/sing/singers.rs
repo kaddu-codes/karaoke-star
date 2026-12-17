@@ -111,6 +111,8 @@ pub struct SungBlock {
 struct Beat {
     index: i64,
     steps: usize,
+    /// Steps louder than the sensitivity, pitch or not: rap needs only these.
+    loud: usize,
     /// Voiced steps, in semitones from C4, not yet moved by octaves.
     pitches: Vec<f64>,
 }
@@ -141,8 +143,9 @@ impl Sung {
     }
 
     /// Adds what was heard at `song_s`. `midi` is the raw MIDI note, `None`
-    /// for no voice.
-    pub fn add(&mut self, song_s: f64, midi: Option<f32>, voice: &TimedVoice) {
+    /// for no clear pitch; `loud` whether there was sound above the
+    /// sensitivity.
+    pub fn add(&mut self, song_s: f64, midi: Option<f32>, loud: bool, voice: &TimedVoice) {
         // Out of order (a jump the screen didn't tell us about): start over.
         if self.newest_s.is_some_and(|newest| newest > song_s) {
             self.clear();
@@ -157,6 +160,7 @@ impl Sung {
             ..Beat::default()
         });
         beat.steps += 1;
+        beat.loud += usize::from(loud || midi.is_some());
         if let Some(midi) = midi {
             let sung = f64::from(midi) - 60.0;
             beat.pitches.push(sung);
@@ -188,13 +192,19 @@ impl Sung {
 
     /// The block for one beat, if it was sung during a note.
     fn block_for(&self, beat: &Beat, voice: &TimedVoice) -> Option<SungBlock> {
-        // Mostly silent: no block, and the next one starts afresh.
-        if beat.pitches.is_empty() || beat.pitches.len() * 2 < beat.steps {
-            return None;
-        }
         let (note_index, note) = voice.notes.iter().enumerate().find(|(_, n)| {
             i64::from(n.start_beat) <= beat.index && beat.index < i64::from(n.end_beat)
         })?;
+        // Mostly silent (or, on a sung note, mostly without a pitch): no
+        // block, and the next one starts afresh.
+        let heard = if note.kind.uses_pitch() {
+            beat.pitches.len()
+        } else {
+            beat.loud
+        };
+        if heard == 0 || heard * 2 < beat.steps {
+            return None;
+        }
         let target = f64::from(note.pitch);
         let (pitch, on_note) = if note.kind.uses_pitch() {
             let mut pitches = beat.pitches.clone();
@@ -383,13 +393,13 @@ mod tests {
     }
 
     /// Medium's tolerance.
-    const MEDIUM: f64 = 1.0;
+    const MEDIUM: f64 = 1.5;
 
     /// Steps every 10 ms from `from_s` to `to_s`, all at `midi`.
     fn sing(sung: &mut Sung, voice: &TimedVoice, from_s: f64, to_s: f64, midi: Option<f32>) {
         let mut t = from_s;
         while t < to_s {
-            sung.add(t, midi, voice);
+            sung.add(t, midi, midi.is_some(), voice);
             t += 0.01;
         }
     }
@@ -445,7 +455,7 @@ mod tests {
     fn easier_difficulties_snap_from_further_away() {
         let voice = voice();
         // Two semitones flat of the G4 note.
-        let mut easy = Sung::new(2.0);
+        let mut easy = Sung::new(2.5);
         let mut medium = Sung::new(MEDIUM);
         sing(&mut easy, &voice, 0.0, 0.5, Some(65.0));
         sing(&mut medium, &voice, 0.0, 0.5, Some(65.0));
@@ -461,7 +471,7 @@ mod tests {
         let mut t = 0.0;
         let mut up = true;
         while t < 1.0 {
-            sung.add(t, Some(if up { 69.6 } else { 69.4 }), &voice);
+            sung.add(t, Some(if up { 69.6 } else { 69.4 }), true, &voice);
             up = !up;
             t += 0.01;
         }
@@ -509,7 +519,7 @@ mod tests {
         sing(&mut sung, &voice, 2.0, 2.5, Some(72.0));
         sung.forget_before(4.5);
         assert_eq!(blocks(&sung, &voice).len(), 1);
-        sung.add(0.5, Some(67.0), &voice);
+        sung.add(0.5, Some(67.0), true, &voice);
         assert_eq!(sung.newest_s(), Some(0.5));
         assert!(blocks(&sung, &voice).len() <= 1);
     }

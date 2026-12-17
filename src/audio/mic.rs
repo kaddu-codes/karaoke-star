@@ -92,8 +92,10 @@ pub fn list(audio: &AudioSubsystem) -> Vec<MicInfo> {
 pub struct Heard {
     /// When it was sung, in seconds on the timer given to `Mic::open`.
     pub at_s: f64,
-    /// MIDI note number, or `None` for no voice.
+    /// MIDI note number, or `None` for no voice or no clear pitch.
     pub midi: Option<f32>,
+    /// Louder than the sensitivity, pitch or not.
+    pub loud: bool,
     /// Loudness, RMS from 0 to 1.
     pub level: f32,
     /// The loudest sample, 0 to 1: near 1 it clips (the mic test).
@@ -319,6 +321,7 @@ fn run_worker(
                 let heard = Heard {
                     at_s,
                     midi: step.midi,
+                    loud: step.loud,
                     level: step.level,
                     peak: step.peak,
                 };

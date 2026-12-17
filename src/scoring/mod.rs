@@ -8,6 +8,11 @@
 //! A step can be heard again after a rewind: the newer result replaces the
 //! older one, so singing a part twice doesn't count twice.
 //!
+//! The rules follow what UltraStar Deluxe really does (SPEC section 7):
+//! its tolerances are on rounded pitches, so they reach half a semitone
+//! further than they read, and a rap note is hit by any sound loud enough,
+//! with or without a clear pitch.
+//!
 //! Pure: song time and pitches in, points out. No SDL, no FFmpeg.
 
 pub mod highlights;
@@ -20,6 +25,9 @@ pub const STEP_S: f64 = 0.01;
 /// The start of a note is not counted while the pitch settles: this long,
 /// but at most a quarter of the note.
 const SETTLE_S: f64 = 0.06;
+/// Nor its end, where singers already move on to the next consonant or
+/// breath: this long, but at most a quarter of the note.
+const RELEASE_S: f64 = 0.04;
 pub const NOTE_POINTS: f64 = 9000.0;
 pub const LINE_POINTS: f64 = 1000.0;
 /// The fifth star is full at 9,000.
@@ -39,11 +47,12 @@ pub enum Difficulty {
 }
 
 impl Difficulty {
-    /// How far off a note may be, in semitones, and still hit.
+    /// How far off a note may be, in semitones, and still hit. UltraStar
+    /// Deluxe's 2, 1 and 0 on pitches rounded to whole semitones.
     pub fn tolerance(self) -> f64 {
         match self {
-            Difficulty::Easy => 2.0,
-            Difficulty::Medium => 1.0,
+            Difficulty::Easy => 2.5,
+            Difficulty::Medium => 1.5,
             Difficulty::Hard => 0.5,
         }
     }
@@ -65,15 +74,29 @@ pub fn distance(sung: f64, target: f64) -> f64 {
     up.min(12.0 - up)
 }
 
-/// Whether one step hits a note.
-pub fn hits(kind: NoteKind, sung: Option<f64>, target: f64, difficulty: Difficulty) -> bool {
-    match (kind, sung) {
-        (_, None) | (NoteKind::Freestyle, _) => false,
-        (NoteKind::Rap | NoteKind::GoldenRap, Some(_)) => true,
-        (NoteKind::Normal | NoteKind::Golden, Some(sung)) => {
-            distance(sung, target) <= difficulty.tolerance()
+/// Whether one step hits a note. `sung` is the pitch, `None` when there
+/// was none; `loud` whether there was sound above the mic's sensitivity,
+/// which is all a rap note needs: speech often has no clear pitch.
+pub fn hits(
+    kind: NoteKind,
+    sung: Option<f64>,
+    loud: bool,
+    target: f64,
+    difficulty: Difficulty,
+) -> bool {
+    match kind {
+        NoteKind::Freestyle => false,
+        NoteKind::Rap | NoteKind::GoldenRap => loud || sung.is_some(),
+        NoteKind::Normal | NoteKind::Golden => {
+            sung.is_some_and(|sung| distance(sung, target) <= difficulty.tolerance())
         }
     }
+}
+
+/// A line's bonus share, 0 to 1, from the share of it hit: in proportion,
+/// full from `PERFECT_LINE`.
+pub fn line_bonus(line_fraction: f64) -> f64 {
+    (line_fraction / PERFECT_LINE).clamp(0.0, 1.0)
 }
 
 /// `min(5, score / 1800)`: whole and part stars.
@@ -101,8 +124,10 @@ pub struct SheetNote {
     pub line: usize,
     /// Length in beats times the kind's weight.
     pub weight: f64,
-    /// Steps are counted from here (after the settling time) to `end_s`.
+    /// Steps are counted from here (after the settling time) to `counted_to_s`
+    /// (before the release).
     counted_from_s: f64,
+    counted_to_s: f64,
     steps: usize,
     /// Where this note's steps start in `Score::steps`.
     first_step: usize,
@@ -154,7 +179,8 @@ impl Sheet {
                 }
                 let length_s = end_s - start_s;
                 let counted_from_s = start_s + SETTLE_S.min(length_s / 4.0);
-                let steps = (((end_s - counted_from_s) / STEP_S).round() as usize).max(1);
+                let counted_to_s = end_s - RELEASE_S.min(length_s / 4.0);
+                let steps = (((counted_to_s - counted_from_s) / STEP_S).round() as usize).max(1);
                 notes.push(SheetNote {
                     start_s,
                     end_s,
@@ -163,6 +189,7 @@ impl Sheet {
                     line: lines.len(),
                     weight: f64::from(note.length) * weight(note.kind),
                     counted_from_s,
+                    counted_to_s,
                     steps,
                     first_step: total_steps,
                 });
@@ -218,18 +245,25 @@ impl Score {
     }
 
     /// One mic step at `song_s`: `midi` is the sung pitch as a MIDI number,
-    /// `None` for no voice.
-    pub fn add(&mut self, sheet: &Sheet, song_s: f64, midi: Option<f32>) {
+    /// `None` for no clear pitch; `loud` whether the sound was above the
+    /// mic's sensitivity.
+    pub fn add(&mut self, sheet: &Sheet, song_s: f64, midi: Option<f32>, loud: bool) {
         let Some(index) = sheet.note_at(song_s) else {
             return;
         };
         let note = &sheet.notes[index];
-        if song_s < note.counted_from_s {
+        if song_s < note.counted_from_s || song_s >= note.counted_to_s {
             return;
         }
         let step = (((song_s - note.counted_from_s) / STEP_S) as usize).min(note.steps - 1);
         let target = 60.0 + f64::from(note.pitch);
-        let hit = hits(note.kind, midi.map(f64::from), target, self.difficulty);
+        let hit = hits(
+            note.kind,
+            midi.map(f64::from),
+            loud,
+            target,
+            self.difficulty,
+        );
         let slot = &mut self.steps[note.first_step + step];
         if *slot != hit {
             *slot = hit;
@@ -286,8 +320,7 @@ impl Score {
                 continue;
             }
             let fraction = self.line_fraction(sheet, i);
-            out.line_points +=
-                LINE_POINTS / sheet.counted_lines as f64 * ((fraction - 0.5) / 0.4).clamp(0.0, 1.0);
+            out.line_points += LINE_POINTS / sheet.counted_lines as f64 * line_bonus(fraction);
             out.lines_total += 1;
             out.lines_perfect += u32::from(fraction >= PERFECT_LINE);
         }
@@ -389,7 +422,7 @@ mod tests {
         for i in 0..1000 {
             let t = f64::from(i) * STEP_S + 0.003;
             let midi = sheet.note_at(t).and_then(|n| pitch(sheet.notes[n].pitch));
-            score.add(sheet, t, midi);
+            score.add(sheet, t, midi, midi.is_some());
         }
         score.outcome(sheet)
     }
@@ -433,25 +466,60 @@ mod tests {
         let flat = |p: i32| Some(59.0 + p as f32);
         assert_eq!(sing(&sheet, Difficulty::Easy, flat).total, 10_000);
         assert_eq!(sing(&sheet, Difficulty::Medium, flat).total, 10_000);
-        // On Hard only the rap note hits: any voice does.
+        // On Hard only the rap note hits: any voice does. It is 6 of its
+        // line's 36 weighted beats, which earns some of the line's bonus.
         let hard = sing(&sheet, Difficulty::Hard, flat);
-        assert_eq!(hard.total, (9000.0 * 6.0 / 56.0_f64).round() as u32);
-        // Two semitones: Easy still, Medium not.
+        let expected = 9000.0 * 6.0 / 56.0 + 500.0 * (6.0 / 36.0) / 0.9_f64;
+        assert_eq!(hard.total, expected.round() as u32);
+        // Two semitones: Easy still, Medium not (only the rap note again).
         let two = |p: i32| Some(58.0 + p as f32);
         assert_eq!(sing(&sheet, Difficulty::Easy, two).total, 10_000);
-        assert!(sing(&sheet, Difficulty::Medium, two).total < 1000);
+        assert_eq!(sing(&sheet, Difficulty::Medium, two).total, hard.total);
+    }
+
+    #[test]
+    fn tolerances_are_ultrastar_deluxes_on_rounded_pitches() {
+        // UltraStar Deluxe rounds to a semitone, then allows 2, 1 or 0:
+        // just under half a semitone more still rounds onto the allowed one.
+        let target = 60.0;
+        for (difficulty, allowed) in [
+            (Difficulty::Easy, 2.0),
+            (Difficulty::Medium, 1.0),
+            (Difficulty::Hard, 0.0),
+        ] {
+            let hit = |sung: f64| hits(NoteKind::Normal, Some(sung), true, target, difficulty);
+            assert!(hit(target + allowed + 0.45), "{difficulty:?}");
+            assert!(hit(target - allowed - 0.45), "{difficulty:?}");
+            assert!(!hit(target + allowed + 0.55), "{difficulty:?}");
+        }
     }
 
     #[test]
     fn rap_needs_only_a_voice_and_freestyle_never_counts() {
         let sheet = sheet_of(SONG, 0);
-        // More than 2 semitones from every pitched note (0, 4 and 7).
-        let out = sing(&sheet, Difficulty::Easy, |_| Some(69.5));
+        // More than 1.5 semitones from every pitched note (0, 4 and 7).
+        let out = sing(&sheet, Difficulty::Medium, |_| Some(69.5));
         assert_eq!((out.notes_hit, out.golden_hit), (1, 0));
         // Freestyle is not in the counts.
         assert_eq!(out.notes_total, 3);
         let freestyle = sheet.notes.iter().find(|n| n.kind == NoteKind::Freestyle);
         assert_eq!(freestyle.map(|n| n.weight), Some(0.0));
+    }
+
+    #[test]
+    fn rap_is_hit_by_sound_without_a_clear_pitch() {
+        // Speech: loud enough, but no pitch.
+        assert!(hits(NoteKind::Rap, None, true, 60.0, Difficulty::Hard));
+        assert!(hits(
+            NoteKind::GoldenRap,
+            None,
+            true,
+            60.0,
+            Difficulty::Hard
+        ));
+        assert!(!hits(NoteKind::Rap, None, false, 60.0, Difficulty::Easy));
+        // A sung note needs its pitch.
+        assert!(!hits(NoteKind::Normal, None, true, 60.0, Difficulty::Easy));
     }
 
     #[test]
@@ -476,11 +544,17 @@ mod tests {
     }
 
     #[test]
-    fn half_a_line_gives_no_line_points() {
+    fn line_points_are_in_proportion_and_full_from_90_percent() {
         let sheet = sheet_of(SONG, 0);
-        // Only the first line's first note: under half of the line.
+        // The first line's first note and its rap note (both at pitch 0):
+        // 16 of its 36 weighted beats. Nothing of the second line.
         let out = sing(&sheet, Difficulty::Medium, |p| (p == 0).then_some(60.0));
-        assert_eq!(out.line_points, 0.0);
+        let expected = 500.0 * (16.0 / 36.0) / 0.9;
+        assert!((out.line_points - expected).abs() < 1e-9, "{out:?}");
+        assert_eq!(line_bonus(0.0), 0.0);
+        assert_eq!(line_bonus(0.45), 0.5);
+        assert_eq!(line_bonus(0.9), 1.0);
+        assert_eq!(line_bonus(1.0), 1.0);
     }
 
     #[test]
@@ -489,17 +563,32 @@ mod tests {
         let mut score = Score::new(&sheet, Difficulty::Medium);
         // First note: 1.0 to 1.5 s. Its first 60 ms don't count.
         for i in 0..6 {
-            score.add(&sheet, 1.003 + f64::from(i) * STEP_S, Some(60.0));
+            score.add(&sheet, 1.003 + f64::from(i) * STEP_S, Some(60.0), true);
         }
         assert_eq!(score.fraction(&sheet, 0), 0.0);
-        score.add(&sheet, 1.065, Some(60.0));
+        score.add(&sheet, 1.065, Some(60.0), true);
         assert!(score.fraction(&sheet, 0) > 0.0);
         // A short note settles for a quarter of its length only.
         let short = "#TITLE:T\n#ARTIST:A\n#MP3:a.mp3\n#BPM:300\n#GAP:0\n: 0 2 0 a\nE\n";
         let sheet = sheet_of(short, 0);
         let mut score = Score::new(&sheet, Difficulty::Medium);
-        score.add(&sheet, 0.03, Some(60.0));
+        score.add(&sheet, 0.03, Some(60.0), true);
         assert!(score.fraction(&sheet, 0) > 0.0);
+    }
+
+    #[test]
+    fn the_end_of_a_note_is_not_counted() {
+        let sheet = sheet_of(SONG, 0);
+        let mut score = Score::new(&sheet, Difficulty::Medium);
+        // First note: 1.0 to 1.5 s. Moving on in its last 40 ms costs nothing.
+        for i in 0..4 {
+            score.add(&sheet, 1.463 + f64::from(i) * STEP_S, Some(66.0), true);
+        }
+        assert_eq!(score.fraction(&sheet, 0), 0.0);
+        for i in 0..40 {
+            score.add(&sheet, 1.063 + f64::from(i) * STEP_S, Some(60.0), true);
+        }
+        assert_eq!(score.fraction(&sheet, 0), 1.0);
     }
 
     #[test]
@@ -507,12 +596,12 @@ mod tests {
         let sheet = sheet_of(SONG, 0);
         let mut score = Score::new(&sheet, Difficulty::Medium);
         for i in 0..50 {
-            score.add(&sheet, 1.003 + f64::from(i) * STEP_S, Some(60.0));
+            score.add(&sheet, 1.003 + f64::from(i) * STEP_S, Some(60.0), true);
         }
         let once = score.fraction(&sheet, 0);
         // A rewind, then the same part again, wrongly.
         for i in 0..50 {
-            score.add(&sheet, 1.003 + f64::from(i) * STEP_S, Some(66.0));
+            score.add(&sheet, 1.003 + f64::from(i) * STEP_S, Some(66.0), true);
         }
         assert!(once > 0.8);
         assert_eq!(score.fraction(&sheet, 0), 0.0);
@@ -543,7 +632,8 @@ mod tests {
                 for difficulty in [Difficulty::Easy, Difficulty::Medium, Difficulty::Hard] {
                     let mut score = Score::new(&sheet, difficulty);
                     for step in &steps {
-                        score.add(&sheet, step.sample as f64 / f64::from(RATE), step.midi);
+                        let at_s = step.sample as f64 / f64::from(RATE);
+                        score.add(&sheet, at_s, step.midi, step.loud);
                     }
                     let out = score.outcome(&sheet);
                     assert!(out.total >= 9900, "{difficulty:?}: {out:?}");
