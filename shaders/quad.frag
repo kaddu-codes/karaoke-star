@@ -338,10 +338,16 @@ void main() {
     color *= inside;
 
     if (glow_radius > 0.0 && v_glow.a > 0.0) {
-        // Roughly a CSS box-shadow: a Gaussian falloff outside the shape.
+        // Roughly a CSS box-shadow: a Gaussian falloff outside the shape,
+        // and none inside it, so a hollow shape (the selection ring round
+        // a cover) does not tint what it frames. A neon ring's tube glows
+        // on both sides: its `d` is already positive in its hole.
         float sigma = glow_radius * 0.5;
         float outside = max(d, 0.0);
         float glow = exp(-(outside * outside) / (2.0 * sigma * sigma));
+        if (abs(mode - MODE_RING) > 0.5) {
+            glow *= clamp(d + 0.5, 0.0, 1.0);
+        }
         color += premultiply(v_glow) * glow * (1.0 - color.a);
     }
     out_color = color;
