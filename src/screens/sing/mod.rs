@@ -24,7 +24,7 @@ use crate::audio::{Playback, Role};
 use crate::gpu::backdrop::Backdrop;
 use crate::gpu::draw::{DrawList, MarkerShape, Shape};
 use crate::gpu::text::{Text, TextBlock, TextStyle};
-use crate::input::glyphs::Symbols;
+use crate::input::glyphs::{Glyph, Symbols};
 use crate::input::{Action, Press};
 use crate::library::thumbs::Picture;
 use crate::scoring::highlights::{self, Highlight};
@@ -32,15 +32,18 @@ use crate::scoring::{Difficulty, Outcome, Score, Sheet};
 use crate::screens::covers::Covers;
 use crate::screens::sparkles::Sparkles;
 use crate::song::lyrics::{self, Phrase};
-use crate::song::timing::{last_note_end_s, video_time};
+use crate::song::timing::{Skip, SkipTo, last_note_end_s, skip_at, video_time};
 use crate::song::{NoteKind, Song};
 use crate::sound::{self, Cue};
 use crate::store::settings::{SparkleLevel, volume};
 use crate::strings;
 use crate::theme::{Rgba, Theme};
+use crate::ui::Rect;
+use crate::ui::key_caps::KeyCaps;
 use crate::ui::neon;
 use crate::ui::records::{self, Spin};
 use crate::ui::text_cache::TextCache;
+use crate::ui::widgets::{self, ButtonKind};
 use background::{Background, BackgroundFiles, Mode};
 use pause::{Choice, MenuOptions, Outcome as MenuOutcome, PauseMenu, Values};
 use singers::{Sung, SungBlock, lanes};
@@ -86,6 +89,8 @@ const BURST_WITHIN_S: f64 = 0.3;
 const SPARK_DRIFT: f64 = 0.45;
 /// "Hit as a whole": this share of the note's steps.
 const WHOLE_NOTE: f64 = 0.9;
+/// The skip button fades in and out over this long, in song seconds.
+const SKIP_FADE_S: f64 = 0.3;
 
 /// What the screen wants after an update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -324,6 +329,9 @@ pub struct SingScreen {
     position_s: f64,
     /// Syllables above the note bars.
     syllables: TextCache,
+    /// "Skip intro" and "Skip outro", and the button that does it.
+    skip_labels: TextCache,
+    skip_caps: KeyCaps,
     background: Background,
     /// This frame's video frame or picture, chosen in `update`.
     backdrop: Option<Backdrop>,
@@ -459,6 +467,8 @@ impl SingScreen {
             // Below the start during the lead-in (`timing::lead_in_s`).
             position_s: start_s - playback.lead_s(),
             syllables: TextCache::default(),
+            skip_labels: TextCache::default(),
+            skip_caps: KeyCaps::new(&[Glyph::Action(Action::Confirm)]),
             title,
             paused,
             countdown,
@@ -613,6 +623,7 @@ impl SingScreen {
         match (self.state, press.action) {
             (_, Action::Back | Action::Confirm) if finished => return Some(Next::Results),
             (State::Playing, Action::Pause | Action::Back) => self.pause(None),
+            (State::Playing, Action::Confirm) => return self.skip(),
             (State::Countdown(_), Action::Pause | Action::Back) => self.pause(None),
             (_, Action::Background) => {
                 self.background.cycle(self.video_s());
@@ -622,6 +633,27 @@ impl SingScreen {
             _ => {}
         }
         None
+    }
+
+    /// A long intro or outro that can be skipped now (SPEC section 8,
+    /// "Skipping").
+    fn skip_now(&self) -> Option<Skip> {
+        let offset_s = f64::from(self.settings.lyric_offset_ms) / 1000.0;
+        let (start_s, end_s) = (self.start_s - offset_s, self.end_s() - offset_s);
+        skip_at(&self.song, start_s, end_s, self.notes_s())
+    }
+
+    /// Skips the intro or outro, if one is on offer.
+    fn skip(&mut self) -> Option<Next> {
+        match self.skip_now()?.to {
+            SkipTo::End => Some(Next::Results),
+            SkipTo::Notes(to_s) => {
+                // Back from note time to the song's own position.
+                let offset_s = f64::from(self.settings.lyric_offset_ms) / 1000.0;
+                self.playback.seek(to_s + offset_s);
+                None
+            }
+        }
     }
 
     /// The pause menu shows: sounds may play.
@@ -1178,6 +1210,41 @@ impl SingScreen {
         );
         let done = (0.0, bar_y, list.width * progress, sing.progress_height);
         neon::progress(list, theme, done);
+
+        // A long intro or outro: a button to skip it, at the bottom right
+        // of the note area, which is empty then.
+        if self.state == State::Playing
+            && let Some(skip) = self.skip_now()
+        {
+            let alpha = (skip.shown_s.min(skip.left_s) / SKIP_FADE_S).clamp(0.0, 1.0) as f32;
+            let words = match skip.to {
+                SkipTo::Notes(_) => strings::tr(strings::SKIP_INTRO),
+                SkipTo::End => strings::tr(strings::SKIP_OUTRO),
+            };
+            let theme = &self.theme;
+            let w = &theme.widgets;
+            self.skip_caps.prepare(text, theme, symbols);
+            let cap = self.skip_caps.get(Glyph::Action(Action::Confirm));
+            let style = widgets::button_style(theme, ButtonKind::Secondary);
+            let label = self.skip_labels.get(text, words, style);
+            let width = label.width + 2.0 * w.control_padding + widgets::key_room(theme, cap);
+            let rect = Rect::new(
+                list.width - theme.sing.title_x - width,
+                theme.sing.lane_bottom + top - w.control_height,
+                width,
+                w.control_height,
+            );
+            widgets::keyed_button(
+                list,
+                text,
+                theme,
+                rect,
+                (label, cap),
+                ButtonKind::Secondary,
+                false,
+                alpha,
+            );
+        }
 
         // The menu while paused, or the count to resume over the notes.
         if let Some(menu) = &mut self.menu {

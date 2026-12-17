@@ -63,6 +63,62 @@ pub fn lead_in_s(song: &Song, start_s: f64) -> f64 {
     first_note_s(song, start_s).map_or(0.0, |first| (LEAD_IN_S - (first - start_s)).max(0.0))
 }
 
+/// SPEC section 8, "Skipping": an intro or outro without lyrics this long
+/// can be skipped. Breaks in the middle can't.
+pub const SKIP_GAP_S: f64 = 10.0;
+/// The offer goes away when skipping would save less than this.
+const SKIP_SAVES_S: f64 = 2.0;
+/// The outro is offered this long after the last note ends, once its
+/// syllable has been seen to finish.
+const OUTRO_AFTER_S: f64 = 1.0;
+
+/// Where a skip goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SkipTo {
+    /// Past the intro, to this time: `LEAD_IN_S` before the first note, so
+    /// singers see it coming.
+    Notes(f64),
+    /// Past the outro: the song is over.
+    End,
+}
+
+/// A skip on offer at some time.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Skip {
+    pub to: SkipTo,
+    /// How long it has been on offer, and how long it stays, in seconds.
+    pub shown_s: f64,
+    pub left_s: f64,
+}
+
+/// What can be skipped at `t`. `start_s` is where singing starts (`#START`
+/// or 0), `end_s` where the song ends; all three in note time.
+pub fn skip_at(song: &Song, start_s: f64, end_s: f64, t: f64) -> Option<Skip> {
+    if let Some(first) = first_note_s(song, start_s)
+        && first - start_s >= SKIP_GAP_S
+    {
+        let to = first - LEAD_IN_S;
+        let until = to - SKIP_SAVES_S;
+        if t >= start_s && t < until {
+            return Some(Skip {
+                to: SkipTo::Notes(to),
+                shown_s: t - start_s,
+                left_s: until - t,
+            });
+        }
+    }
+    let last = last_note_end_s(song);
+    let (from, until) = (last + OUTRO_AFTER_S, end_s - SKIP_SAVES_S);
+    if end_s - last >= SKIP_GAP_S && t >= from && t < until {
+        return Some(Skip {
+            to: SkipTo::End,
+            shown_s: t - from,
+            left_s: until - t,
+        });
+    }
+    None
+}
+
 /// Where the preview in the song list starts: `#PREVIEWSTART`, else the medley
 /// start, else a quarter into the song. Pass the audio's length if known.
 pub fn preview_start_s(song: &Song, audio_length_s: Option<f64>) -> f64 {
@@ -139,6 +195,43 @@ mod tests {
         // P2's note at beat 10 is at 0.5 s.
         assert_eq!(first_note_s(&duet, 0.0), Some(0.5));
         assert!((lead_in_s(&duet, 0.0) - 2.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn long_intros_and_outros_can_be_skipped_but_not_breaks() {
+        // Notes from 12 s to 13 s and 30 s to 31 s; the song ends at 50 s.
+        let text = "#TITLE:T\n#ARTIST:A\n#MP3:a.mp3\n#BPM:300\n#GAP:12000\n\
+                    : 0 20 0 a\n- 30\n: 360 20 0 b\nE\n";
+        let song = song(text);
+        let at = |t: f64| skip_at(&song, 0.0, 50.0, t);
+        // The intro: to 3 s before the first note, offered until 2 s before that.
+        let intro = at(0.0).expect("intro");
+        assert_eq!(intro.to, SkipTo::Notes(9.0));
+        assert_eq!((intro.shown_s, intro.left_s), (0.0, 7.0));
+        assert!(at(6.9).is_some());
+        assert_eq!(at(7.0), None);
+        // A break of 17 s in the middle: nothing.
+        assert_eq!(at(20.0), None);
+        // The outro: from a second after the last note to 2 s before the end.
+        assert_eq!(at(31.9), None);
+        let outro = at(32.0).expect("outro");
+        assert_eq!(outro.to, SkipTo::End);
+        assert!(at(47.9).is_some());
+        assert_eq!(at(48.0), None);
+    }
+
+    #[test]
+    fn short_intros_and_outros_are_not_offered() {
+        // 9 s of intro, 9 s of outro.
+        let text = "#TITLE:T\n#ARTIST:A\n#MP3:a.mp3\n#BPM:300\n#GAP:9000\n: 0 20 0 a\nE\n";
+        let song = song(text);
+        for t in [0.0, 5.0, 11.0, 15.0] {
+            assert_eq!(skip_at(&song, 0.0, 19.0, t), None, "{t}");
+        }
+        // With #START at 2 s the intro counts from there: 7 s.
+        assert_eq!(skip_at(&song, 2.0, 30.0, 3.0), None);
+        // A song cut by #END before its last note has no outro.
+        assert_eq!(skip_at(&song, 0.0, 9.5, 9.6), None);
     }
 
     #[test]

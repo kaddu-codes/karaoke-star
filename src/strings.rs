@@ -46,6 +46,9 @@ fn pick(en: String, de: impl FnOnce() -> String) -> String {
 
 pub const TOGETHER: &str = "Together";
 pub const PAUSED: &str = "Paused";
+/// On a button while a long intro or outro plays.
+pub const SKIP_INTRO: &str = "Skip intro";
+pub const SKIP_OUTRO: &str = "Skip outro";
 
 /// The tag for a duet part without a singer's name in the file.
 pub fn part(number: u8) -> String {

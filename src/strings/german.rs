@@ -8,6 +8,8 @@ pub fn word(en: &str) -> Option<&'static str> {
         // Singing.
         "Together" => "Zusammen",
         "Paused" => "Pausiert",
+        "Skip intro" => "Intro überspringen",
+        "Skip outro" => "Outro überspringen",
         "Background: video" => "Hintergrund: Video",
         "Background: picture" => "Hintergrund: Bild",
         "Background: plain" => "Hintergrund: schlicht",
