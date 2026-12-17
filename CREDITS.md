@@ -33,8 +33,6 @@ The animals are from Microsoft's [Fluent Emoji](https://github.com/microsoft/flu
 - [UltraStar Deluxe](https://github.com/UltraStar-Deluxe/USDX), [Performous](https://performous.org) and [Vocaluxe](https://github.com/Vocaluxe/Vocaluxe), the karaoke games that came first and showed the way.
 - Everyone who writes UltraStar songs and shares them.
 
-The songs in the screenshots are public-domain tunes with lyrics from before 1930. Their notes, backing tracks and covers were made for the screenshots.
-
 ## Building and packaging
 
 - [Rust](https://www.rust-lang.org) and its tools.

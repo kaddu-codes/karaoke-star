@@ -19,18 +19,16 @@ A lightweight karaoke game that plays your [UltraStar](https://usdx.eu/format/) 
 
 ## Screenshots
 
-The songs are public-domain tunes; their notes, backing tracks and covers were made for these pictures.
-
 | | |
 |---|---|
 | ![The song list in the Jukebox theme, records peeking out from behind the covers](docs/screenshots/jukebox-songs.png) | ![Singing Daisy Bell in the Jukebox theme](docs/screenshots/jukebox-singing.png) |
 | Jukebox: the song list | Jukebox: singing |
-| ![The results: the winner's card wears a crown](docs/screenshots/jukebox-results.png) | ![The song list in the Clean theme](docs/screenshots/clean-songs.png) |
+| ![The results: the singer's score, stars and highlight](docs/screenshots/jukebox-results.png) | ![The song list in the Clean theme](docs/screenshots/clean-songs.png) |
 | Jukebox: results | Clean: the song list |
 | ![A duet of Scarborough Fair in the Clean theme](docs/screenshots/clean-singing.png) | ![The Arcade theme's start screen with a city skyline at sunset](docs/screenshots/arcade-start.png) |
 | Clean: a duet | Arcade: the start screen |
-| ![Singing さくら さくら in the Arcade theme](docs/screenshots/arcade-singing.png) | |
-| Arcade: lyrics in Japanese | |
+| ![Singing さくら さくら in the Arcade theme](docs/screenshots/arcade-singing.png) | ![Choosing singers for a duet in the Jukebox theme: each player picks a profile, a part and a difficulty](docs/screenshots/jukebox-players.png) |
+| Arcade: lyrics in Japanese | Jukebox: who's singing |
 
 ## Install
 
