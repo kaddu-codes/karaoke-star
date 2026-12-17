@@ -157,6 +157,12 @@ pub fn word(en: &str) -> Option<&'static str> {
         "Controller symbols" => "Controller-Symbole",
         "Auto: the last one used" => "Auto: der zuletzt benutzte",
         "Swap A and B" => "A und B tauschen",
+        "Sensor bar" => "Sensorleiste",
+        "Where it sits, for pointing with a Wii Remote" => {
+            "Wo sie steht, zum Zeigen mit der Wii-Fernbedienung"
+        }
+        "Above the screen" => "Über dem Bild",
+        "Below the screen" => "Unter dem Bild",
         "Confirm and back trade places" => "Bestätigen und Zurück tauschen die Plätze",
         "Plain is easiest on slow computers" => "Schlicht schont langsame Computer",
         "Makes lyrics easier to read" => "Macht den Text leichter lesbar",

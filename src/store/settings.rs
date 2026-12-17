@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
+use crate::input::aim::Calibration;
 use crate::input::glyphs::{PadKind, SymbolSetting};
 use crate::scoring::Difficulty;
 use crate::screens::sing::background::Mode;
@@ -269,6 +270,7 @@ pub enum Symbols {
     PlayStation,
     Nintendo,
     Steam,
+    Wii,
 }
 
 impl Symbols {
@@ -279,6 +281,37 @@ impl Symbols {
             Symbols::PlayStation => SymbolSetting::Fixed(PadKind::PlayStation),
             Symbols::Nintendo => SymbolSetting::Fixed(PadKind::Nintendo),
             Symbols::Steam => SymbolSetting::Fixed(PadKind::Steam),
+            Symbols::Wii => SymbolSetting::Fixed(PadKind::Wii),
+        }
+    }
+}
+
+/// The Wii Remotes' setup: how their aim maps to the window
+/// (`Calibration`), from the setup screen.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PointerSetup {
+    pub x_scale: f32,
+    pub x_offset: f32,
+    pub y_scale: f32,
+    pub y_offset: f32,
+}
+
+impl PointerSetup {
+    pub fn calibration(self) -> Calibration {
+        Calibration {
+            x_scale: self.x_scale,
+            x_offset: self.x_offset,
+            y_scale: self.y_scale,
+            y_offset: self.y_offset,
+        }
+    }
+
+    pub fn from_calibration(c: Calibration) -> PointerSetup {
+        PointerSetup {
+            x_scale: c.x_scale,
+            x_offset: c.x_offset,
+            y_scale: c.y_scale,
+            y_offset: c.y_offset,
         }
     }
 }
@@ -288,7 +321,17 @@ impl Symbols {
 pub struct Controls {
     pub symbols: Symbols,
     pub swap_ab: bool,
+    /// `None` until the Wii Remotes were set up.
+    pub pointer: Option<PointerSetup>,
     pub language: Language,
+}
+
+impl Controls {
+    pub fn calibration(&self) -> Calibration {
+        self.pointer
+            .map(PointerSetup::calibration)
+            .unwrap_or_default()
+    }
 }
 
 /// A percent setting as a volume from 0 to 1.
@@ -485,6 +528,12 @@ mod tests {
         all.singing.guest_difficulty = Difficulty::Hard;
         all.controls.symbols = Symbols::PlayStation;
         all.controls.swap_ab = true;
+        all.controls.pointer = Some(PointerSetup {
+            x_scale: 0.25,
+            x_offset: 0.45,
+            y_scale: 0.5,
+            y_offset: 0.6,
+        });
         all.controls.language = Language::German;
         all.mics.delay_ms = 90;
         all.mics.swap = true;

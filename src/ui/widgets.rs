@@ -407,13 +407,9 @@ pub fn segmented(
     }
     let well = Shape::rounded(ui.well, w.control_radius);
     list.rect(rect.x, rect.y, rect.w, rect.h, &well);
-    let gaps = w.segment_gap * labels.len().saturating_sub(1) as f32;
-    let room = rect.w - 2.0 * w.segment_padding - gaps;
-    let widths = segment_widths(room, &labels.iter().map(|l| l.width).collect::<Vec<_>>());
-    let mut x = rect.x + w.segment_padding;
-    let inner_h = rect.h - 2.0 * w.segment_padding;
-    for (i, (label, width)) in labels.iter().zip(widths).enumerate() {
-        let option = Rect::new(x, rect.y + w.segment_padding, width, inner_h);
+    let widths: Vec<f32> = labels.iter().map(|l| l.width).collect();
+    let options = segment_rects(theme, rect, &widths);
+    for (i, (label, option)) in labels.iter().zip(options).enumerate() {
         let ink = if i == selected {
             let fill = Shape::rounded(ui.accent, w.segment_radius);
             list.rect(option.x, option.y, option.w, option.h, &fill);
@@ -422,8 +418,25 @@ pub fn segmented(
             ui.text
         };
         centred(list, text, label, option, ink);
-        x += width + w.segment_gap;
     }
+}
+
+/// Where each option of a segmented control is, from its labels' widths:
+/// for drawing, and for pointing at one.
+pub fn segment_rects(theme: &Theme, rect: Rect, label_widths: &[f32]) -> Vec<Rect> {
+    let w = &theme.widgets;
+    let gaps = w.segment_gap * label_widths.len().saturating_sub(1) as f32;
+    let room = rect.w - 2.0 * w.segment_padding - gaps;
+    let mut x = rect.x + w.segment_padding;
+    let inner_h = rect.h - 2.0 * w.segment_padding;
+    segment_widths(room, label_widths)
+        .into_iter()
+        .map(|width| {
+            let option = Rect::new(x, rect.y + w.segment_padding, width, inner_h);
+            x += width + w.segment_gap;
+            option
+        })
+        .collect()
 }
 
 /// On or off. `rect` is the switch itself; Confirm toggles it.

@@ -162,6 +162,18 @@ impl NameDialog {
         DialogEvent::Stay
     }
 
+    /// A pointer at `at`: the key under it takes focus. Returns what a
+    /// click there presses.
+    pub fn point(&mut self, at: (f32, f32), theme: &Theme, area: (f32, f32)) -> Vec<Action> {
+        match key_rects(theme, area).iter().position(|r| r.contains(at)) {
+            Some(key) => {
+                self.key = key;
+                vec![Action::Confirm]
+            }
+            None => Vec::new(),
+        }
+    }
+
     /// Dims everything above `area`'s bottom and draws the dialog there.
     /// The keys that have a button of their own show it, in `symbols`.
     pub fn draw(

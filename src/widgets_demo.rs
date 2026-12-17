@@ -99,6 +99,7 @@ fn defaults(section: usize) -> Vec<Row> {
                         SYMBOLS_PLAYSTATION,
                         SYMBOLS_NINTENDO,
                         SYMBOLS_STEAM,
+                        SYMBOLS_WII,
                     ],
                     0,
                 ),
@@ -190,6 +191,7 @@ impl WidgetsScreen {
         for press in presses {
             let device = match device {
                 Device::Keyboard => strings::KEYBOARD.to_owned(),
+                Device::Mouse => strings::MOUSE.to_owned(),
                 Device::Pad { name, .. } => name.clone(),
             };
             let held = if press.repeat {
@@ -230,6 +232,7 @@ impl WidgetsScreen {
             Some(Control::Choice(_, 2)) => SymbolSetting::Fixed(PadKind::PlayStation),
             Some(Control::Choice(_, 3)) => SymbolSetting::Fixed(PadKind::Nintendo),
             Some(Control::Choice(_, 4)) => SymbolSetting::Fixed(PadKind::Steam),
+            Some(Control::Choice(_, 5)) => SymbolSetting::Fixed(PadKind::Wii),
             _ => SymbolSetting::Auto,
         };
         let swap = matches!(self.value(RowId::Swap), Some(Control::Switch(true)));

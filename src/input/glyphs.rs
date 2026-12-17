@@ -10,15 +10,23 @@ pub enum PadKind {
     PlayStation,
     Nintendo,
     Steam,
+    /// The Wii Remote: A, B, 1, 2, minus, plus and Home.
+    Wii,
 }
 
 impl PadKind {
     /// From the name SDL gives a controller, for those its type doesn't
-    /// cover: Steam's own hardware reports itself as an Xbox pad.
+    /// cover: Steam's own hardware reports itself as an Xbox pad, and
+    /// Wii controllers as a standard one, though SDL puts their A on the
+    /// right like other Nintendo pads.
     pub fn from_name(name: &str, reported: PadKind) -> PadKind {
         let name = name.to_lowercase();
         if name.contains("steam deck") || name.contains("steam controller") {
             PadKind::Steam
+        } else if name.contains("wii remote") && !name.contains("pro controller") {
+            PadKind::Wii
+        } else if name.contains("wii") {
+            PadKind::Nintendo
         } else {
             reported
         }
@@ -27,7 +35,7 @@ impl PadKind {
     /// Nintendo prints A on the right button, where others have B. Confirm
     /// and Back follow the print (SPEC section 11).
     pub fn confirm_is_east(self) -> bool {
-        self == PadKind::Nintendo
+        matches!(self, PadKind::Nintendo | PadKind::Wii)
     }
 }
 
@@ -113,7 +121,8 @@ pub fn icon(text: &str) -> Option<Icon> {
     }
 }
 
-/// The text inside a hint's key cap.
+/// The text inside a hint's key cap. Empty: the controller has no button
+/// for it (a bare Wii Remote has no triggers), and the hint is left out.
 pub fn glyph(glyph: Glyph, symbols: Symbols) -> &'static str {
     let Some(pad) = symbols.pad else {
         return key(glyph);
@@ -127,6 +136,7 @@ pub fn glyph(glyph: Glyph, symbols: Symbols) -> &'static str {
                 PadKind::Xbox => "LB RB",
                 PadKind::PlayStation | PadKind::Steam => "L1 R1",
                 PadKind::Nintendo => "L R",
+                PadKind::Wii => "− +",
             };
         }
         Glyph::Letters => {
@@ -134,6 +144,7 @@ pub fn glyph(glyph: Glyph, symbols: Symbols) -> &'static str {
                 PadKind::Xbox => "LT RT",
                 PadKind::PlayStation | PadKind::Steam => "L2 R2",
                 PadKind::Nintendo => "ZL ZR",
+                PadKind::Wii => "",
             };
         }
         Glyph::LeftRight => return "← →",
@@ -147,20 +158,25 @@ pub fn glyph(glyph: Glyph, symbols: Symbols) -> &'static str {
         (Action::Back, _) => "B",
         (Action::Search, PlayStation) => "□",
         (Action::Search, Nintendo) => "Y",
+        (Action::Search, Wii) => "1",
         (Action::Search, _) => "X",
         (Action::Random, PlayStation) => "△",
         (Action::Random, Nintendo) => "X",
+        (Action::Random, Wii) => "2",
         (Action::Random, _) => "Y",
         (Action::PreviousTab, Xbox) => "LB",
         (Action::NextTab, Xbox) => "RB",
         (Action::PreviousTab, Nintendo) => "L",
         (Action::NextTab, Nintendo) => "R",
+        (Action::PreviousTab, Wii) => "−",
+        (Action::NextTab, Wii) => "+",
         (Action::PreviousTab, _) => "L1",
         (Action::NextTab, _) => "R1",
         (Action::PreviousLetter, Xbox) => "LT",
         (Action::NextLetter, Xbox) => "RT",
         (Action::PreviousLetter, Nintendo) => "ZL",
         (Action::NextLetter, Nintendo) => "ZR",
+        (Action::PreviousLetter | Action::NextLetter, Wii) => "",
         (Action::PreviousLetter, _) => "L2",
         (Action::NextLetter, _) => "R2",
         // Three lines on the Menu button since the Xbox One.
@@ -168,6 +184,7 @@ pub fn glyph(glyph: Glyph, symbols: Symbols) -> &'static str {
         (Action::Pause, PlayStation) => "Options",
         (Action::Pause, Nintendo) => "+",
         (Action::Pause, Steam) => "☰",
+        (Action::Pause, Wii) => "Home",
         (Action::Up, _) => "↑",
         (Action::Down, _) => "↓",
         (Action::Left, _) => "←",
@@ -321,5 +338,37 @@ mod tests {
             PadKind::from_name("Steam Virtual Gamepad", PadKind::PlayStation),
             PadKind::PlayStation
         );
+    }
+
+    #[test]
+    fn wii_controllers_are_known_by_name() {
+        assert_eq!(
+            PadKind::from_name("Nintendo Wii Remote", PadKind::Xbox),
+            PadKind::Wii
+        );
+        assert_eq!(
+            PadKind::from_name("Nintendo Wii U Pro Controller", PadKind::Xbox),
+            PadKind::Nintendo
+        );
+        // The Linux kernel's name for one.
+        assert_eq!(
+            PadKind::from_name("Nintendo Wii Remote Pro Controller", PadKind::Xbox),
+            PadKind::Nintendo
+        );
+        assert!(PadKind::Wii.confirm_is_east());
+    }
+
+    #[test]
+    fn the_wii_remote_shows_its_own_buttons() {
+        let wii = Symbols {
+            pad: Some(PadKind::Wii),
+            swap: false,
+        };
+        assert_eq!(glyph(Glyph::Action(Action::Search), wii), "1");
+        assert_eq!(glyph(Glyph::Action(Action::Random), wii), "2");
+        assert_eq!(glyph(Glyph::Tabs, wii), "− +");
+        assert_eq!(glyph(Glyph::Action(Action::Pause), wii), "Home");
+        // No triggers: the hint is left out.
+        assert_eq!(glyph(Glyph::Letters, wii), "");
     }
 }

@@ -32,6 +32,8 @@ pub struct PictureGrid {
     top_row: usize,
     cache: TextCache,
     appear: Appear,
+    /// Where each picture shown was drawn, for pointing.
+    tiles: Vec<(usize, Rect)>,
 }
 
 impl PictureGrid {
@@ -44,6 +46,7 @@ impl PictureGrid {
             top_row: 0,
             cache: TextCache::default(),
             appear: Appear::starting(),
+            tiles: Vec::new(),
         };
         grid.scroll_to_focus(theme);
         grid
@@ -73,6 +76,18 @@ impl PictureGrid {
         };
         self.scroll_to_focus(theme);
         GridEvent::Stay
+    }
+
+    /// A pointer at `at`: the picture under it takes focus. Returns what a
+    /// click there presses.
+    pub fn point(&mut self, at: (f32, f32)) -> Vec<Action> {
+        match crate::ui::hit(&self.tiles, at) {
+            Some(i) => {
+                self.focused = i;
+                vec![Action::Confirm]
+            }
+            None => Vec::new(),
+        }
     }
 
     fn scroll_to_focus(&mut self, theme: &Theme) {
@@ -124,6 +139,7 @@ impl PictureGrid {
         let mut uploads = Vec::new();
         let first = self.top_row * columns;
         let last = (first + rows_shown * columns).min(self.choices.len());
+        self.tiles.clear();
         for i in first..last {
             let (col, row) = (i % columns, i / columns - self.top_row);
             let tile = Rect::new(
@@ -132,6 +148,7 @@ impl PictureGrid {
                 w.picker_tile,
                 w.picker_tile,
             );
+            self.tiles.push((i, tile));
             if i == self.focused {
                 widgets::focus_ring(list, theme, tile, w.picker_radius, 1.0);
             }

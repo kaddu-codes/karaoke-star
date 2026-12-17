@@ -6,17 +6,22 @@
 //! own timing (`repeat`). It also remembers which controller was used last,
 //! so hint bars can show its symbols (`glyphs`).
 
+pub mod aim;
 pub mod glyphs;
+pub mod pointing;
 pub mod repeat;
+pub mod wiimote;
 
 use std::time::Instant;
 
 use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button, GamepadType};
 use sdl3::keyboard::{Keycode, Mod};
+use sdl3::mouse::MouseButton;
 use tracing::{debug, info, warn};
 
 use glyphs::{PadKind, SymbolSetting, Symbols};
+use pointing::Pointing;
 use repeat::{Direction, Echoes, Repeat};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,7 +93,12 @@ enum Held {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Device {
     Keyboard,
-    Pad { kind: PadKind, name: String },
+    /// Clicks and the wheel. Shows keys, like the keyboard.
+    Mouse,
+    Pad {
+        kind: PadKind,
+        name: String,
+    },
 }
 
 struct Pad {
@@ -97,6 +107,8 @@ struct Pad {
     id: u32,
     kind: PadKind,
     name: String,
+    /// Its device, as SDL names it: tells which Wii Remote pressed.
+    path: Option<String>,
     stick: (f32, f32),
     pointing: Option<Direction>,
     triggers: [bool; 2],
@@ -119,12 +131,17 @@ pub struct Input {
     /// The "Controller symbols" and "Swap A and B" settings.
     pub symbols: SymbolSetting,
     pub swap_confirm: bool,
+    /// Wii Remotes and the mouse.
+    pub pointing: Pointing,
 }
 
 impl Input {
     pub fn new(sdl: &sdl3::Sdl) -> Input {
         let subsystem = match sdl.gamepad() {
-            Ok(subsystem) => Some(subsystem),
+            Ok(subsystem) => {
+                add_mappings(&subsystem);
+                Some(subsystem)
+            }
             Err(error) => {
                 warn!("controllers unavailable: {error}");
                 None
@@ -142,6 +159,11 @@ impl Input {
             lost: None,
             symbols: SymbolSetting::Auto,
             swap_confirm: false,
+            pointing: {
+                let pointing = Pointing::new();
+                pointing.look_for_remotes();
+                pointing
+            },
         }
     }
 
@@ -169,11 +191,42 @@ impl Input {
             }
             Event::GamepadAdded { which, .. } => {
                 self.open(which);
+                self.pointing.look_for_remotes();
                 None
             }
             Event::JoyDeviceAdded { which, .. } => {
                 self.report_unknown(which);
                 None
+            }
+            Event::MouseMotion { x, y, .. } => {
+                self.pointing.mouse_moved(x, y);
+                None
+            }
+            Event::Window {
+                win_event: sdl3::event::WindowEvent::MouseLeave,
+                ..
+            } => {
+                self.pointing.hide_mouse();
+                None
+            }
+            // Left clicks point; the screen turns them into presses.
+            Event::MouseButtonDown {
+                mouse_btn, x, y, ..
+            } => match mouse_btn {
+                MouseButton::Left => {
+                    self.last = Device::Mouse;
+                    self.pointing.mouse_clicked(x, y);
+                    None
+                }
+                MouseButton::Right => {
+                    self.last = Device::Mouse;
+                    Some(Press::new(Action::Back))
+                }
+                _ => None,
+            },
+            Event::MouseWheel { y, .. } if y != 0.0 => {
+                self.last = Device::Mouse;
+                Some(Press::new(if y > 0.0 { Action::Up } else { Action::Down }))
             }
             Event::GamepadRemoved { which, .. } => {
                 let id = which.raw();
@@ -210,6 +263,7 @@ impl Input {
                 }
                 let action = from_key(key, keymod)?;
                 self.last = Device::Keyboard;
+                self.pointing.hide_mouse();
                 if action.direction().is_some() {
                     self.repeat.press(Held::Key(key), action, now);
                 }
@@ -233,7 +287,7 @@ impl Input {
                 let id = which.raw();
                 debug!("controller {id}: {button:?}");
                 let pad = self.pads.iter().find(|p| p.id == id)?;
-                let action = from_button(button, pad.kind.confirm_is_east() ^ self.swap_confirm)?;
+                let action = from_button(button, pad.kind, self.swap_confirm)?;
                 let device = Device::Pad {
                     kind: pad.kind,
                     name: pad.name.clone(),
@@ -241,7 +295,21 @@ impl Input {
                 if !self.echoes.is_new(id, action, now) {
                     return None;
                 }
+                // A Wii Remote points; others hide the mouse's cursor.
+                let pointing_remote = (pad.kind == PadKind::Wii)
+                    .then(|| pad.path.clone())
+                    .flatten();
+                if pad.kind != PadKind::Wii {
+                    self.pointing.hide_mouse();
+                }
                 self.last = device;
+                // A on a remote pointing at the window clicks there.
+                if action == Action::Confirm
+                    && let Some(path) = pointing_remote
+                    && self.pointing.remote_clicked(&path)
+                {
+                    return None;
+                }
                 if action.direction().is_some() {
                     self.repeat.press(Held::Button(id, button), action, now);
                 }
@@ -301,6 +369,9 @@ impl Input {
         if !self.echoes.is_new(id, action, now) {
             return None;
         }
+        if kind != PadKind::Wii {
+            self.pointing.hide_mouse();
+        }
         self.last = Device::Pad { kind, name };
         Some(Press::new(action))
     }
@@ -334,7 +405,7 @@ impl Input {
         let pad = match (self.symbols, &self.last) {
             (SymbolSetting::Fixed(kind), _) => Some(kind),
             (SymbolSetting::Auto, Device::Pad { kind, .. }) => Some(*kind),
-            (SymbolSetting::Auto, Device::Keyboard) => None,
+            (SymbolSetting::Auto, Device::Keyboard | Device::Mouse) => None,
         };
         Symbols {
             pad,
@@ -353,6 +424,11 @@ impl Input {
             return;
         }
         match joysticks.open(which) {
+            // The kernel shows a Wii Remote's camera, motion sensors and
+            // extensions as devices of their own; we read those ourselves.
+            Ok(joystick) if joystick.name().starts_with("Nintendo Wii Remote ") => {
+                debug!("Wii Remote part: {}", joystick.name());
+            }
             Ok(joystick) => warn!(
                 "controller not usable: {} (GUID {}): SDL doesn't know its buttons",
                 joystick.name(),
@@ -388,17 +464,36 @@ impl Input {
                     subsystem.guid_for_id(which),
                     gamepad.mapping()
                 );
+                let path = gamepad.path();
                 self.pads.push(Pad {
                     _gamepad: gamepad,
                     id: which.raw(),
                     kind,
                     name,
+                    path,
                     stick: (0.0, 0.0),
                     pointing: None,
                     triggers: [false; 2],
                 });
             }
             Err(error) => warn!("could not open a controller: {error}"),
+        }
+    }
+}
+
+/// Button layouts SDL gets wrong. The Wii Remote Plus has the Wii U Pro
+/// Controller's product number, so SDL gives it the Pro Controller's
+/// layout, where its D-pad does nothing. Through the Linux kernel's Wii
+/// driver it has the buttons of the first Wii Remote; `crc:60be` is its
+/// name, "Nintendo Wii Remote", so a real Pro Controller keeps its own.
+const MAPPINGS: [&str; 1] = [
+    "050000007e0500003003000001000000,Nintendo Wii Remote,crc:60be,a:b1,b:b0,back:b4,dpdown:b8,dpleft:b6,dpright:b7,dpup:b5,guide:b2,start:b3,x:b9,y:b10,platform:Linux,",
+];
+
+fn add_mappings(subsystem: &sdl3::GamepadSubsystem) {
+    for mapping in MAPPINGS {
+        if let Err(error) = subsystem.add_mapping(mapping) {
+            warn!("a controller layout was refused: {error}");
         }
     }
 }
@@ -429,17 +524,24 @@ fn from_key(key: Keycode, keymod: Mod) -> Option<Action> {
 /// ✕ on PlayStation. Confirm and Back follow the printed letter, so on
 /// Nintendo (A on the right) they swap, and the "swap A and B" setting
 /// swaps them again. The other buttons follow the position.
-fn from_button(button: Button, confirm_is_east: bool) -> Option<Action> {
-    let (south, east) = if confirm_is_east {
+///
+/// A Wii Remote has no shoulder buttons: minus and plus (SDL's Back and
+/// Start) change tabs, and Home (Guide) pauses.
+fn from_button(button: Button, kind: PadKind, swap: bool) -> Option<Action> {
+    let (south, east) = if kind.confirm_is_east() ^ swap {
         (Action::Back, Action::Confirm)
     } else {
         (Action::Confirm, Action::Back)
     };
+    let wii = kind == PadKind::Wii;
     Some(match button {
         Button::South => south,
         Button::East => east,
         Button::West => Action::Search,
         Button::North => Action::Random,
+        Button::Back if wii => Action::PreviousTab,
+        Button::Start if wii => Action::NextTab,
+        Button::Guide if wii => Action::Pause,
         Button::LeftShoulder => Action::PreviousTab,
         Button::RightShoulder => Action::NextTab,
         Button::Start => Action::Pause,
@@ -457,15 +559,53 @@ mod tests {
 
     #[test]
     fn confirm_follows_the_printed_letter() {
-        assert_eq!(from_button(Button::South, false), Some(Action::Confirm));
-        assert_eq!(from_button(Button::East, false), Some(Action::Back));
+        use PadKind::*;
+        assert_eq!(
+            from_button(Button::South, Xbox, false),
+            Some(Action::Confirm)
+        );
+        assert_eq!(from_button(Button::East, Xbox, false), Some(Action::Back));
         // Nintendo, or the swap setting: A is on the right.
-        assert_eq!(from_button(Button::East, true), Some(Action::Confirm));
-        assert_eq!(from_button(Button::South, true), Some(Action::Back));
+        assert_eq!(
+            from_button(Button::East, Nintendo, false),
+            Some(Action::Confirm)
+        );
+        assert_eq!(
+            from_button(Button::South, Nintendo, false),
+            Some(Action::Back)
+        );
+        assert_eq!(from_button(Button::East, Xbox, true), Some(Action::Confirm));
+        assert_eq!(
+            from_button(Button::East, Nintendo, true),
+            Some(Action::Back)
+        );
         // The others follow the position either way.
-        for swapped in [false, true] {
-            assert_eq!(from_button(Button::West, swapped), Some(Action::Search));
-            assert_eq!(from_button(Button::North, swapped), Some(Action::Random));
+        for swap in [false, true] {
+            assert_eq!(
+                from_button(Button::West, Nintendo, swap),
+                Some(Action::Search)
+            );
+            assert_eq!(from_button(Button::North, Xbox, swap), Some(Action::Random));
         }
+    }
+
+    #[test]
+    fn the_wii_remote_changes_tabs_with_minus_and_plus() {
+        use PadKind::*;
+        // The big A button arrives as East, the trigger B as South.
+        assert_eq!(from_button(Button::East, Wii, false), Some(Action::Confirm));
+        assert_eq!(from_button(Button::South, Wii, false), Some(Action::Back));
+        assert_eq!(
+            from_button(Button::Back, Wii, false),
+            Some(Action::PreviousTab)
+        );
+        assert_eq!(
+            from_button(Button::Start, Wii, false),
+            Some(Action::NextTab)
+        );
+        assert_eq!(from_button(Button::Guide, Wii, false), Some(Action::Pause));
+        // Other controllers keep Start as Pause.
+        assert_eq!(from_button(Button::Start, Xbox, false), Some(Action::Pause));
+        assert_eq!(from_button(Button::Back, Xbox, false), None);
     }
 }

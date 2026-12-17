@@ -355,6 +355,11 @@ impl StartScreen {
     }
 
     /// `back_down`: a key or button for Back is held now.
+    /// A pointer: a click anywhere continues, like A.
+    pub fn point(&mut self, _at: (f32, f32)) -> Vec<Action> {
+        vec![Action::Confirm]
+    }
+
     pub fn update(&mut self, presses: &[Press], back_down: bool, dt: f64) -> StartNext {
         // Long frames (a stall, a hidden window) don't jump the melody.
         let dt = dt.min(0.1);

@@ -927,6 +927,21 @@ pub struct Widgets {
     /// how big, and their lines.
     pub key_icon_size: f32,
     pub key_icon_line: f32,
+    /// The pointers' arrows (SPEC section 11, Pointing): how tall, and the
+    /// edge around them. A Wii Remote's is its player's colour, the
+    /// mouse's `ui.text`.
+    pub pointer_size: f32,
+    pub pointer_edge: Rgba,
+    pub pointer_edge_width: f32,
+    pub pointer_radius: f32,
+    /// How deep the bands at a long list's top and bottom are, in which a
+    /// Wii Remote's pointer scrolls it.
+    pub edge_scroll_band: f32,
+    /// The Wii Remote setup screen: the camera's view, the bar's lights in
+    /// it, and the targets to point at.
+    pub setup_camera_width: f32,
+    pub setup_dot_size: f32,
+    pub setup_target_size: f32,
 }
 
 /// The song list. Designs `02` and `03`.

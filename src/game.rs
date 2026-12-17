@@ -23,6 +23,7 @@ use crate::crown::Crown;
 use crate::devshot::DevShot;
 use crate::gpu::draw::DrawList;
 use crate::gpu::text::Text;
+use crate::input::pointing::Pointer;
 use crate::input::{Action, Device, Input, Press};
 use crate::library::files::{Lookup, find_file};
 use crate::library::thumbs::{Picture, Thumbs};
@@ -38,6 +39,7 @@ use crate::screens::sing::singers::default_part;
 use crate::screens::sing::{Next, Results, SingScreen, SingSettings, SingerSetup};
 use crate::screens::songs::{SongsNext, SongsScreen};
 use crate::screens::start::{NowPlaying, StartNext, StartScreen};
+use crate::screens::wii_setup::{SetupNext, WiiSetup};
 use crate::sing::{MicChoice, SingOptions, chosen};
 use crate::song::identity::identity;
 use crate::song::{self, Song};
@@ -49,10 +51,13 @@ use crate::store::writer::{self, Write, Writer};
 use crate::strings;
 use crate::theme::{Rgba, Theme};
 use crate::tune::Tune;
-use crate::ui::{motion, neon};
+use crate::ui::edge_scroll::EdgeScroll;
+use crate::ui::{Rect, motion, neon};
 
 /// While nothing moves, wake up this often anyway.
 const IDLE_WAIT: Duration = Duration::from_millis(250);
+/// With a Wii Remote connected: its pointer appears without a delay.
+const POINTER_WAIT: Duration = Duration::from_millis(15);
 /// SPEC section 8: idle this long in the song list, back to the start.
 const BACK_TO_START_AFTER: Duration = Duration::from_secs(5 * 60);
 /// How long the preview takes to fade in to its volume.
@@ -75,6 +80,9 @@ enum Showing {
     Singing(Box<SingScreen>),
     /// The results, holding the mics (and their slots) for what comes next.
     Results(Box<ResultsScreen>, Vec<(usize, Mic)>),
+    /// The Wii Remote pointer's setup, opened from the settings, which it
+    /// goes back to.
+    WiiSetup(Box<WiiSetup>, Box<SettingsScreen>),
 }
 
 /// A song ready to sing: its notes, files and identity.
@@ -293,6 +301,13 @@ pub fn run(start: Start) -> Result<()> {
     let mut input = Input::new(&app.sdl);
     input.symbols = settings.controls.symbols.setting();
     input.swap_confirm = settings.controls.swap_ab;
+    input.pointing.calibration = settings.controls.calibration();
+    // We draw the pointers ourselves (SPEC section 11, Pointing).
+    app.sdl.mouse().show_cursor(false);
+    let mut pointers_drawn: Vec<Pointer> = Vec::new();
+    // Each Wii Remote's scrolling by pointing at a list's edge, by slot.
+    let mut edge_scrolls: HashMap<usize, EdgeScroll> = HashMap::new();
+    let pointing_clock = Instant::now();
     let mut text = fonts
         .join()
         .map_err(|_| anyhow!("the font loader stopped unexpectedly"))?;
@@ -411,10 +426,18 @@ pub fn run(start: Start) -> Result<()> {
                 Showing::Players(p) => p.is_animating() || covers.is_loading() || preview.is_some(),
                 Showing::Singing(s) => s.is_animating(),
                 Showing::Results(r, _) => r.is_animating() || covers.is_loading(),
+                // The camera's view changes all the time.
+                Showing::WiiSetup(..) => true,
             };
         let mut events: Vec<Event> = Vec::new();
         if !animating && !redraw && !input.is_holding() && shot.is_none() {
-            events.extend(app.events.wait_event_timeout(IDLE_WAIT));
+            // Wii Remotes report all the time, not as SDL events.
+            let wait = if input.pointing.is_active() {
+                POINTER_WAIT
+            } else {
+                IDLE_WAIT
+            };
+            events.extend(app.events.wait_event_timeout(wait));
         }
         events.extend(app.events.poll_iter());
 
@@ -457,8 +480,70 @@ pub fn run(start: Start) -> Result<()> {
         presses.extend(input.repeats());
         if let Some(shot) = &mut shot {
             presses.extend(shot.presses(Instant::now()));
+            let (w, h) = app.window.size();
+            input.pointing.fake_remote = shot.remote();
+            for (x, y, click) in shot.take_mouse() {
+                let (x, y) = (x * w as f32, y * h as f32);
+                if click {
+                    input.pointing.mouse_clicked(x, y);
+                } else {
+                    input.pointing.mouse_moved(x, y);
+                }
+            }
             redraw = true;
         }
+        // Pointing: a click, or A on a remote pointing at the window,
+        // presses what is under it; passing over something only
+        // highlights it. Not while singing, nor while a screen slides in.
+        let (window_w, window_h) = app.window.size();
+        input.pointing.set_window(window_w as f32, window_h as f32);
+        let mut pointed = input.pointing.frame();
+        let fade = f64::from(session.theme.widgets.screen_fade);
+        if !points_at(&screen) {
+            pointed.shown.clear();
+        } else if since_change >= fade {
+            let (pixel_w, pixel_h) = app.window.size_in_pixels();
+            let padding = menu_padding(&screen, &session.theme);
+            let to_screen = |at| design_point(at, (pixel_w, pixel_h), padding);
+            // A remote pointing at a long list's top or bottom edge
+            // scrolls it, a row at a time (SPEC section 11, Pointing).
+            let area = scroll_area(&screen, &songs);
+            let band = session.theme.widgets.edge_scroll_band;
+            let now = pointing_clock.elapsed().as_secs_f64();
+            edge_scrolls.retain(|slot, _| pointed.shown.iter().any(|p| p.slot == Some(*slot)));
+            for pointer in &pointed.shown {
+                let Some(slot) = pointer.slot else { continue };
+                let scroll = edge_scrolls.entry(slot).or_default();
+                let Some(area) = area else {
+                    scroll.stop();
+                    continue;
+                };
+                if let Some(step) = scroll.tick(area, to_screen(pointer.at), band, now) {
+                    scroll_screen(&mut screen, &mut songs, step > 0);
+                    redraw = true;
+                }
+            }
+            // A pointer that moves highlights what it is over, as focus
+            // does; only a click acts on it. Not while it scrolls.
+            for pointer in &pointed.moved {
+                let scrolling = pointer
+                    .slot
+                    .and_then(|slot| edge_scrolls.get(&slot))
+                    .is_some_and(EdgeScroll::is_held);
+                if !scrolling {
+                    point_screen(&mut screen, &mut songs, to_screen(pointer.at));
+                }
+            }
+            for at in &pointed.clicks {
+                let clicked = point_screen(&mut screen, &mut songs, to_screen(*at));
+                presses.extend(clicked.into_iter().map(Press::new));
+            }
+        }
+        if pointed.shown != pointers_drawn {
+            pointers_drawn = pointed.shown.clone();
+            redraw = true;
+        }
+        redraw |= !pointed.moved.is_empty();
         redraw |= !presses.is_empty() || !typed.is_empty();
         // SPEC section 8: losing the controller used last pauses the song.
         if let Some(name) = input.take_lost()
@@ -693,6 +778,9 @@ pub fn run(start: Start) -> Result<()> {
                         }
                         Showing::Settings(settings)
                     }
+                    SettingsNext::WiiSetup => {
+                        Showing::WiiSetup(Box::new(WiiSetup::new(session.theme.clone())), settings)
+                    }
                     SettingsNext::PickFolder => {
                         pick_folder(&app, &session.settings, picked_folders.clone());
                         Showing::Settings(settings)
@@ -768,6 +856,21 @@ pub fn run(start: Start) -> Result<()> {
                     }
                 }
             }
+            Showing::WiiSetup(mut setup, mut settings) => {
+                setup.set_views(input.pointing.remote_views());
+                match setup.update(&presses) {
+                    SetupNext::Stay => Showing::WiiSetup(setup, settings),
+                    SetupNext::Set(calibration) => {
+                        input.pointing.calibration = calibration;
+                        let saved = settings::PointerSetup::from_calibration(calibration);
+                        session.settings.controls.pointer = Some(saved);
+                        settings.set_pointer(saved);
+                        session.save_settings();
+                        Showing::WiiSetup(setup, settings)
+                    }
+                    SetupNext::Leave => Showing::Settings(settings),
+                }
+            }
             Showing::Results(mut results, mics) => {
                 // The song just sung plays on, from its preview.
                 let music = (session.current.as_ref())
@@ -820,7 +923,7 @@ pub fn run(start: Start) -> Result<()> {
                 SparkleLevel::Off => 0.0,
             };
         let frame_target = match (&screen, &session.theme.frame) {
-            (_, None) | (Showing::Start(_), _) => 0.0,
+            (_, None) | (Showing::Start(_) | Showing::WiiSetup(..), _) => 0.0,
             (Showing::Singing(s), Some(f)) if s.golden_hit() => f.singing_golden,
             (Showing::Singing(_), Some(f)) => f.singing_idle,
             _ => 1.0,
@@ -846,6 +949,7 @@ pub fn run(start: Start) -> Result<()> {
         let quiet = match &screen {
             Showing::Singing(s) => !s.menu_open(),
             Showing::Settings(s) => s.is_testing(),
+            Showing::WiiSetup(..) => false,
             _ => false,
         };
         let mut cues = sound::take();
@@ -867,6 +971,8 @@ pub fn run(start: Start) -> Result<()> {
                 Showing::Players(p) => p.is_animating() || covers.is_loading() || preview.is_some(),
                 Showing::Singing(s) => s.is_animating(),
                 Showing::Results(r, _) => r.is_animating() || covers.is_loading(),
+                // The camera's view changes all the time.
+                Showing::WiiSetup(..) => true,
             };
         if redraw || animating {
             let (width, height) = app.window.size_in_pixels();
@@ -877,13 +983,7 @@ pub fn run(start: Start) -> Result<()> {
             motion::begin_frame(dt, since_change == 0.0);
             neon::set_flow(neon::flow(&session.theme, flow_s));
             // Menus sit inside the neon frame: drawn smaller, then moved in.
-            let padding = match &screen {
-                Showing::Songs
-                | Showing::Settings(_)
-                | Showing::Players(_)
-                | Showing::Results(..) => neon::menu_padding(&session.theme),
-                Showing::Start(_) | Showing::Singing(_) => [0.0; 4],
-            };
+            let padding = menu_padding(&screen, &session.theme);
             let [pad_top, pad_right, pad_bottom, pad_left] = padding;
             let full = (list.width, list.height);
             list.width -= pad_left + pad_right;
@@ -897,6 +997,7 @@ pub fn run(start: Start) -> Result<()> {
                 }
                 Showing::Singing(s) => s.draw(&mut list, &mut text, symbols, &mut covers),
                 Showing::Results(r, _) => r.draw(&mut list, &mut text, symbols, &mut covers),
+                Showing::WiiSetup(s, _) => s.draw(&mut list, &mut text, symbols),
             }
             (list.width, list.height) = full;
             if padding != [0.0; 4] {
@@ -917,6 +1018,9 @@ pub fn run(start: Start) -> Result<()> {
                 let flow = neon::flow(&session.theme, flow_s);
                 neon::draw_frame(&mut list, &session.theme, frame, flow, frame_alpha);
             }
+            for pointer in &pointers_drawn {
+                draw_pointer(&mut list, &session.theme, pointer);
+            }
             if let Some(shot) = &shot
                 && shot.ready(Instant::now())
             {
@@ -933,6 +1037,93 @@ pub fn run(start: Start) -> Result<()> {
     session.save_settings();
     info!("bye");
     Ok(())
+}
+
+/// Screens that can be pointed at: menus, and the pause menu over a song.
+fn points_at(screen: &Showing) -> bool {
+    match screen {
+        Showing::Singing(s) => s.menu_open(),
+        _ => true,
+    }
+}
+
+/// A pointer's place, as a fraction of the window, in the screen's own
+/// units: menus sit inside the neon frame's padding.
+fn design_point(
+    (fx, fy): (f32, f32),
+    (pixel_w, pixel_h): (u32, u32),
+    [top, _, _, left]: [f32; 4],
+) -> (f32, f32) {
+    let list = DrawList::new(pixel_w, pixel_h, Rgba::TRANSPARENT);
+    (fx * list.width - left, fy * list.height - top)
+}
+
+/// The neon frame's padding around a screen: top, right, bottom, left.
+fn menu_padding(screen: &Showing, theme: &Theme) -> [f32; 4] {
+    match screen {
+        Showing::Songs | Showing::Settings(_) | Showing::Players(_) | Showing::Results(..) => {
+            neon::menu_padding(theme)
+        }
+        // The setup's targets are at fractions of the whole window.
+        Showing::Start(_) | Showing::Singing(_) | Showing::WiiSetup(..) => [0.0; 4],
+    }
+}
+
+/// Tells the screen showing where a pointer is. Returns what a click there
+/// presses.
+/// The long list on `screen` that pointing at its edges scrolls, in its
+/// design units.
+fn scroll_area(screen: &Showing, songs: &SongsScreen) -> Option<Rect> {
+    match screen {
+        Showing::Songs => songs.scroll_area(),
+        Showing::Settings(s) => s.scroll_area(),
+        _ => None,
+    }
+}
+
+fn scroll_screen(screen: &mut Showing, songs: &mut SongsScreen, down: bool) {
+    match screen {
+        Showing::Songs => songs.scroll_step(down),
+        Showing::Settings(s) => s.scroll_step(down),
+        _ => {}
+    }
+}
+
+fn point_screen(screen: &mut Showing, songs: &mut SongsScreen, at: (f32, f32)) -> Vec<Action> {
+    match screen {
+        Showing::Settings(s) => s.point(at),
+        Showing::Songs => songs.point(at),
+        Showing::Start(s) => s.point(at),
+        Showing::Players(p) => p.point(at),
+        Showing::Singing(s) => s.point(at),
+        Showing::Results(r, _) => r.point(at),
+        Showing::WiiSetup(s, _) => s.point(at),
+    }
+}
+
+/// An arrow with its tip at the pointer: a Wii Remote's in its player's
+/// colour (rule 8), the mouse's in the theme's text colour.
+fn draw_pointer(list: &mut DrawList, theme: &Theme, pointer: &Pointer) {
+    let w = &theme.widgets;
+    let color = match pointer.slot {
+        Some(slot) => theme.players.colors[slot % 4],
+        None => theme.ui.text,
+    };
+    let (x, y) = (pointer.at.0 * list.width, pointer.at.1 * list.height);
+    let size = w.pointer_size;
+    // A slim rounded triangle on a dark edge, its tip at the point and
+    // its middle leaning right of straight down, like an arrow's head.
+    let (r, edge) = (w.pointer_radius, w.pointer_edge_width);
+    let (lean_sin, lean_cos) = 0.45_f32.sin_cos();
+    let half_base = size * 0.28;
+    let base = (x + lean_sin * size, y + lean_cos * size);
+    let corners = [
+        (x, y),
+        (base.0 - lean_cos * half_base, base.1 + lean_sin * half_base),
+        (base.0 + lean_cos * half_base, base.1 - lean_sin * half_base),
+    ];
+    list.rounded_triangle(corners, r, edge, w.pointer_edge);
+    list.rounded_triangle(corners, r, 0.0, color);
 }
 
 fn folder_names(settings: &Settings) -> String {
@@ -1038,6 +1229,7 @@ fn apply_settings(
     if old.controls != new.controls {
         input.symbols = new.controls.symbols.setting();
         input.swap_confirm = new.controls.swap_ab;
+        input.pointing.calibration = new.controls.calibration();
     }
     if old.video.fullscreen != new.video.fullscreen || old.video.monitor != new.video.monitor {
         apply_window(app, new);
@@ -1484,7 +1676,7 @@ fn handle_mic_event(
     text: &mut Text,
 ) {
     let has_mic = |screen: &Showing, id: u32| match screen {
-        Showing::Start(_) | Showing::Songs | Showing::Settings(_) => true,
+        Showing::Start(_) | Showing::Songs | Showing::Settings(_) | Showing::WiiSetup(..) => true,
         Showing::Players(p) => p.has_mic(id),
         Showing::Singing(s) => s.has_mic(id),
         Showing::Results(_, mics) => mics.iter().any(|(_, m)| m.info.id == id),
@@ -1534,7 +1726,10 @@ fn handle_mic_event(
                                 mics.push((slot, opened));
                             }
                         }
-                        Showing::Start(_) | Showing::Songs | Showing::Settings(_) => {}
+                        Showing::Start(_)
+                        | Showing::Songs
+                        | Showing::Settings(_)
+                        | Showing::WiiSetup(..) => {}
                     }
                 }
                 Err(error) => warn!("{error:#}"),
@@ -1823,5 +2018,6 @@ fn flow_step(screen: &Showing) -> u8 {
         Showing::Settings(_) | Showing::Players(_) => 2,
         Showing::Singing(_) => 3,
         Showing::Results(_, _) => 4,
+        Showing::WiiSetup(..) => 3,
     }
 }

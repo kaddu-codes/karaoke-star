@@ -155,6 +155,8 @@ pub struct ResultsScreen {
     /// Naming a guest: which player.
     dialog: Option<(usize, NameDialog)>,
     from_keyboard: bool,
+    /// Where the footer's buttons were drawn, for pointing.
+    button_rects: Vec<Rect>,
     /// The last frame's size, for the dialog's keys.
     area: (f32, f32),
     /// A save asked for, until the game takes it.
@@ -295,6 +297,7 @@ impl ResultsScreen {
                 && (info.song_record || info.players.iter().any(|p| p.personal_best)),
             theme,
             dialog: None,
+            button_rects: Vec::new(),
             from_keyboard: false,
             area: (1280.0, 720.0),
             save: None,
@@ -404,6 +407,26 @@ impl ResultsScreen {
             if self.record {
                 sound::cue(Cue::Best);
             }
+        }
+    }
+
+    /// A pointer at `at` (SPEC section 11, Pointing): the button under it
+    /// takes focus. Returns what a click there presses: during the count,
+    /// a click anywhere skips it, like A.
+    pub fn point(&mut self, at: (f32, f32)) -> Vec<Action> {
+        let area = self.area;
+        if let Some((_, dialog)) = &mut self.dialog {
+            return dialog.point(at, &self.theme, area);
+        }
+        if self.t < OPEN {
+            return vec![Action::Confirm];
+        }
+        match self.button_rects.iter().position(|r| r.contains(at)) {
+            Some(i) if i < self.buttons_shown.len() => {
+                self.focus = i;
+                vec![Action::Confirm]
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -619,7 +642,8 @@ impl ResultsScreen {
         }
     }
 
-    fn draw_footer(&self, list: &mut DrawList, text: &mut Text) {
+    fn draw_footer(&mut self, list: &mut DrawList, text: &mut Text) {
+        self.button_rects = self.footer_rects(list);
         let theme = &self.theme;
         let r = &theme.results;
         let ui = &theme.ui;
@@ -627,14 +651,30 @@ impl ResultsScreen {
         list.rect(0.0, y, list.width, list.height - y, &Shape::filled(ui.bar));
         let ready = self.t >= OPEN;
         let alpha = if ready { 1.0 } else { FOOTER_WAITING };
-        let buttons = &self.buttons_shown;
-        let label = |i: usize| -> &TextBlock {
-            if buttons[i] == Button::NoteList && self.list_open {
-                &self.hide_list
+        for (i, rect) in self.button_rects.iter().enumerate() {
+            let kind = if self.buttons_shown[i] == Button::NextSong {
+                ButtonKind::Primary
             } else {
-                &self.buttons[i]
-            }
-        };
+                ButtonKind::Secondary
+            };
+            let focused = ready && i == self.focus;
+            let label = self.label(i);
+            widgets::button(list, text, theme, *rect, label, kind, focused, alpha);
+        }
+    }
+
+    fn label(&self, i: usize) -> &TextBlock {
+        if self.buttons_shown[i] == Button::NoteList && self.list_open {
+            &self.hide_list
+        } else {
+            &self.buttons[i]
+        }
+    }
+
+    /// The footer's buttons, centred in a row.
+    fn footer_rects(&self, list: &DrawList) -> Vec<Rect> {
+        let r = &self.theme.results;
+        let buttons = &self.buttons_shown;
         let widths: Vec<f32> = (0..buttons.len())
             .map(|i| {
                 let padding = if buttons[i] == Button::NextSong {
@@ -642,23 +682,22 @@ impl ResultsScreen {
                 } else {
                     r.button_padding
                 };
-                label(i).width + 2.0 * padding
+                self.label(i).width + 2.0 * padding
             })
             .collect();
-        let total: f32 = widths.iter().sum::<f32>() + r.button_gap * (widths.len() - 1) as f32;
+        let total: f32 =
+            widths.iter().sum::<f32>() + r.button_gap * widths.len().saturating_sub(1) as f32;
         let mut x = (list.width - total) / 2.0;
+        let y = list.height - r.footer_height;
         let button_y = y + (r.footer_height - r.button_height) / 2.0;
-        for (i, &w) in widths.iter().enumerate() {
-            let kind = if buttons[i] == Button::NextSong {
-                ButtonKind::Primary
-            } else {
-                ButtonKind::Secondary
-            };
-            let rect = Rect::new(x, button_y, w, r.button_height);
-            let focused = ready && i == self.focus;
-            widgets::button(list, text, theme, rect, label(i), kind, focused, alpha);
-            x += w + r.button_gap;
-        }
+        widths
+            .iter()
+            .map(|&w| {
+                let rect = Rect::new(x, button_y, w, r.button_height);
+                x += w + r.button_gap;
+                rect
+            })
+            .collect()
     }
 }
 

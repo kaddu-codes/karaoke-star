@@ -632,6 +632,38 @@ impl PlayersScreen {
         (name_y, note_y, rows_y)
     }
 
+    /// A pointer at `at` (SPEC section 11, Pointing): what is under it
+    /// takes focus. Returns what a click there presses: on a card's row,
+    /// its left or right end steps it.
+    pub fn point(&mut self, at: (f32, f32)) -> Vec<Action> {
+        let area = self.dialog_area();
+        if let Some(dialog) = &mut self.dialog {
+            return dialog.keys.point(at, &self.theme, area);
+        }
+        let targets = self.targets();
+        let Some(focus) = crate::ui::hit(&targets, at) else {
+            return Vec::new();
+        };
+        self.focus = focus;
+        match focus {
+            Focus::Back | Focus::Start => vec![Action::Confirm],
+            Focus::Card(..) => {
+                let rect = targets
+                    .iter()
+                    .find(|(f, _)| *f == focus)
+                    .map_or(Rect::default(), |(_, r)| *r);
+                let third = rect.w / 3.0;
+                if at.0 < rect.x + third {
+                    vec![Action::Left]
+                } else if at.0 > rect.x + rect.w - third {
+                    vec![Action::Right]
+                } else {
+                    Vec::new()
+                }
+            }
+        }
+    }
+
     /// Every control that can have focus, with its rect.
     fn targets(&self) -> Vec<(Focus, Rect)> {
         let l = &self.theme.lineup;

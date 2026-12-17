@@ -15,7 +15,7 @@ A karaoke game for people who already have UltraStar songs and find the existing
 
 **Not in version 1:** song editor, online features, accounts, phone app, vocal separation, macOS builds.
 
-**Designed for:** a library of about 250 songs and growing, with English, German, Japanese, Korean and Cyrillic titles. Two separate USB microphones of the same model. PlayStation, Xbox, Nintendo and Steam controllers.
+**Designed for:** a library of about 250 songs and growing, with English, German, Japanese, Korean and Cyrillic titles. Two separate USB microphones of the same model. PlayStation, Xbox, Nintendo and Steam controllers, and Wii Remotes with a sensor bar.
 
 ## 2. Technology
 
@@ -414,7 +414,7 @@ Changes apply at once. Each section has its own reset. Look and Video show a liv
 - **Sound:** output (System, or a named one; an unplugged one stays on the list and plays on the system's), music, original singer, same loudness (on/off), preview on/off and volume, sound effects volume (default 70%, 0 is off)
 - **Microphones:** the mics are open while this section shows, off ones too. First what is for all mics: "Test mics" (section 6), and, only when two mics have the same name, "Swap the two identical mics". Then a card per mic, in the order the system lists them (so a card doesn't move while you change it), with a stripe of its player colour, soft for a mic that is off: "P1 · " and its name, a level meter in the player's colour (-60 dB to 0 dB) with a mark for how loud a voice must be, and a sensitivity slider (60% is the pitch detector's -40 dB; each 20% more hears 10 dB quieter). Sensitivity is kept by mic name. Under it, **Player**: P1 to P4 or Off, kept by mic name. Choosing a player that another mic has gives that mic this one's old player; Off means never used (a laptop's own mic, a webcam's), even when plugged in later. A mic with no player chosen takes the first one free, in the order the system lists them. Under that, the mic's delay, 0–500 ms in 5 ms steps, default 120, with what the last "Test mics" found for it in place of the help ("Not tested yet" before).
 - **Singing:** scoring, scroll speed, difficulty for guests. Scoring off: no live scores, nothing saved, and the results show "Thanks for singing!" with names only
-- **Library and controls:** song folders (each with its song count and Remove), "Add a song folder" (opens the system's folder window, used with the mouse; SDL's folder dialog), "Look for new songs", controller symbols, swap A and B, language (English, Deutsch: applies at once; its reset keeps the language). Changed folders are scanned again when the screen closes
+- **Library and controls:** song folders (each with its song count and Remove), "Add a song folder" (opens the system's folder window, used with the mouse; SDL's folder dialog), "Look for new songs", controller symbols (Auto, Xbox, PlayStation, Nintendo, Steam, Wii), swap A and B, "Wii Remote pointer: Set up" (opens its setup screen, below), language (English, Deutsch: applies at once; its reset keeps the language). Changed folders are scanned again when the screen closes
 - **Profiles:** settings rows rather than the design's chip list and editor card, so it works like every other section with a controller. Profile (Left and Right go through them; the help shows its stars: whole stars of its best on each song, gold for Hard, silver for Medium, bronze for Easy), Name (Rename: the name dialog), Picture (the 18 animals, then the files in `~/.local/share/karaoke-star/pictures/`; Left and Right step through them, and Confirm opens a grid of them all, six to a row, on the current one, with the focused one's name below: Confirm picks, Back leaves it as it was), difficulty, "Delete profile" (asks "Delete this profile and all its scores?", Cancel or Delete), "New profile", and "Your own pictures" (Open folder: shows the folder in the system's file browser with `xdg-open`, making it first). The chosen profile's picture is shown beside the rows. No reset.
 
 All interface text is in `strings.rs`, in English; `strings::tr` gives the German (`strings/german.rs`, looked up by the English text) when German is chosen, and sentence-building functions check the language themselves. The developer screens (`widgets`, the results demo) stay English.
@@ -456,15 +456,15 @@ Profiles, scores and lyric timing are read once at start (by the library thread,
 
 Screens receive actions. Symbols follow the controller used last, or show keyboard keys.
 
-| Action | Keyboard | Xbox | PlayStation | Nintendo | Steam |
-|---|---|---|---|---|---|
-| Confirm | Enter | A | ✕ | A (right) | A |
-| Back | Esc | B | ○ | B (bottom) | B |
-| Search | `/` | X | □ | Y (left) | X |
-| Random | F5 | Y | △ | X (top) | Y |
-| Previous, next tab | Page Up, Down | LB RB | L1 R1 | L R | L1 R1 |
-| Previous, next letter | Ctrl + Page Up, Down | LT RT | L2 R2 | ZL ZR | L2 R2 |
-| Pause, settings | F10 | ☰ | Options | + | ☰ |
+| Action | Keyboard | Xbox | PlayStation | Nintendo | Steam | Wii Remote |
+|---|---|---|---|---|---|---|
+| Confirm | Enter | A | ✕ | A (right) | A | A |
+| Back | Esc | B | ○ | B (bottom) | B | B (trigger) |
+| Search | `/` | X | □ | Y (left) | X | 1 |
+| Random | F5 | Y | △ | X (top) | Y | 2 |
+| Previous, next tab | Page Up, Down | LB RB | L1 R1 | L R | L1 R1 | − + |
+| Previous, next letter | Ctrl + Page Up, Down | LT RT | L2 R2 | ZL ZR | L2 R2 | none |
+| Pause, settings | F10 | ☰ | Options | + | ☰ | Home |
 
 - Confirm and Back follow the **printed** letter, the other two follow the **position**. "Swap A and B" swaps Confirm and Back again, on every controller (not the keyboard).
 - D-pad, arrow keys and left stick move. Holding repeats after 350 ms, then every 90 ms, on our own timing (the system's key repeat is ignored). A repeat is marked as one: a held move adjusts a control to its end and stops there; only a new press moves focus out of it.
@@ -472,10 +472,24 @@ Screens receive actions. Symbols follow the controller used last, or show keyboa
 - Focus moves to the nearest element in that direction: centre to centre, sideways distance costing 2.5 times as much as distance ahead, and only elements whose centre lies past the current one's edge. A settings row counts as one element, its whole width, so rows form a straight column. Each screen remembers its focus.
 - Elements with a button of their own show it, as a key cap like the hint bar's: X on the search field while the keyboard is closed, B before "Clear", A on Sing, Y on Surprise me, B and Menu on the players screen's footer buttons, and X, B and Menu on the keyboards' Space, Delete and Done.
 - PlayStation's ✕ ○ □ △, the Xbox and Steam ☰, the arrows and ⌫ are drawn as shapes in the cap's ink (sizes from the theme), as the fonts don't all have them; a cap with one symbol is round. So is the ♪ before the start screen's song.
-- Every menu screen shows the available buttons in a hint bar. Symbols follow the controller used last, or keys after the keyboard; the "controller symbols" setting (Auto, Xbox, PlayStation, Nintendo, Steam) can fix them. Steam Deck and Steam Controller are known by name; other types come from SDL.
+- Every menu screen shows the available buttons in a hint bar. Symbols follow the controller used last, or keys after the keyboard; the "controller symbols" setting (Auto, Xbox, PlayStation, Nintendo, Steam, Wii) can fix them. Steam Deck and Steam Controller are known by name, and so are Wii controllers: SDL reports them as standard pads but puts A on the right, so the Wii Remote has symbols of its own and the Wii U Pro Controller is Nintendo. Other types come from SDL. A hint whose button the controller lacks (letters on a bare Wii Remote) is left out.
+- The Wii Remote Plus has the Wii U Pro Controller's product number, so SDL gives it the Pro Controller's layout, where its D-pad does nothing. We add the first Wii Remote's layout for it, for the kernel's name "Nintendo Wii Remote" only (`crc:60be` in the mapping), so a real Pro Controller keeps its own.
 - A controller SDL finds but has no button layout for can't be used. The log names it with its GUID ("controller not usable"), which is what a mapping for it needs.
 - If Steam runs in the background, one controller may appear twice, or with the wrong type. The same action from another controller within 40 ms is ignored as a duplicate, and the symbol setting fixes a wrong type.
 - `karaoke-star widgets` is a test screen laid out like the settings: every shared widget, a "Last button" line that names each press and its controller, and working Controls rows (symbols, swap A and B).
+
+### Pointing: Wii Remotes and the mouse
+
+Menus can also be used by pointing, with a Wii Remote and a sensor bar as on the Wii, or with a mouse. Buttons keep working as above; pointing is an extra, never needed.
+
+- **Wii Remotes** are read through the Linux kernel's Wii driver, which shows each remote as several input devices next to its buttons: "Nintendo Wii Remote IR" (the camera's view of the bar's lights; opening it turns the camera on), "Nintendo Wii Remote Accelerometer" and "Nintendo Wii Remote Motion Plus" (the gyro, if the remote has one). A worker thread per device reads it as a file and sends readings to the main thread; with a remote connected, the main loop waits at most 15 ms for events, so its pointer appears at once. No new dependency, no `unsafe`. Linux only; on Windows only the mouse points.
+- **Aiming** is pure and unit-tested. The bar's two lights give two dots in the camera's 1024x768 image (x right, y up: turning right moves them left, tilting up moves them down). Their midpoint, mirrored, is where the remote points; their angle, with the accelerometer to tell up from down, undoes twisting the remote. Aim is measured in bar widths (the distance between the dots), so it holds at any distance from the screen, and a straight-line map per axis (the calibration) turns it into a place in the window. Before any setup the window is taken as five bar widths wide with the bar below it. With Motion Plus, the gyro moves the pointer between camera readings and smooths it, and for up to 1 s after the dots go out of view; without it, light smoothing only. The gyro's zero is learned whenever the remote is still for 1 s (no axis moving more than 400 units); 0.12 camera pixels per unit and second, for turning and tilting alike, was measured on a Wii Remote Plus. No dots for longer: that remote's pointer hides. Up to 10% of the window past an edge it stays at the edge; further out it hides.
+- **Scrolling:** a remote's pointer held in the band at the top or bottom of a long list (the song grid; a settings section whose rows don't all fit), 70 design units deep (theme), steps the focus a row up or down, and the list scrolls with it. It waits 0.35 s first, so passing through doesn't scroll; then a step every 0.4 s at the band's inner side down to every 0.07 s at the list's edge. Once scrolling, it carries on with the pointer up to a band's depth past the list's edge, and through gaps of up to 0.25 s out of the band, since a remote held near an edge trembles across it; it never starts out there, where there are buttons. It never leaves the list. While a pointer scrolls it highlights nothing. The mouse scrolls with its wheel instead.
+- **Setup screen** (Settings › Library and controls › Wii Remote pointer › Set up): full window, without the neon frame. It shows what the camera sees, as dots in a picture of its view, and says whether the remote sees both of the bar's lights, one or none: that shows why a pointer falters near an edge. Then "Point at the target in the top left and press A", at 12% and 15% of the window, and the same in the bottom right at 88% and 85%. The two aims give the calibration, used at once and saved in the settings for all remotes. Aims that don't make sense (the same for both, or the wrong way round) are refused: "That didn't work", and A starts over. X starts over at any time; B goes back to the settings. The first remote that sees the bar is the one measured. The section's reset forgets the setup.
+- **Cursors** are drawn by us, with sizes from the theme: a slim triangle with rounded corners on a dark edge, its tip at the point and leaning like an arrow; the system cursor is hidden over the window. Each remote's cursor has the player colour of its order of connection (first red, then blue, green, purple); the mouse's uses the theme's ink. Nothing points while singing; the pause menu does.
+- **Hiding:** the mouse cursor shows when the mouse moves, and hides on a key or on a button of any controller that isn't a Wii Remote. A remote's cursor shows while it points at the screen; its own buttons don't hide it.
+- **Using it:** each screen knows where its focusable elements are, as last drawn. A pointer moving onto one highlights it, as focus does (one resting, moving less than 0.4% of the window, doesn't take focus back from the buttons), but nothing is chosen by passing over it: a click does, and so does A on a Wii Remote while its pointer is on the window, at that pointer (each remote's A at its own). With its pointer off the window, a remote's A is Confirm as on any controller. The mouse: right click is Back, the wheel is Up and Down. A click on a song selects it, a second click sings it; on a choice it picks the option clicked, on a slider or stepper it steps towards the side clicked; anywhere on the start screen, or during the results' count, it is A. The mouse's clicks count as their own device, showing keyboard keys.
+- **Rule 5:** a remote that disconnects, a bar that is off, or an IR device the user isn't allowed to open just means no pointer. The last is logged once; the README gives a udev rule. On Fedora the remote's devices are readable without one.
 
 ## 12. Budgets
 
@@ -511,6 +525,7 @@ The game was built in this order. Each milestone ended with something to try.
 | 10b | Settings: Microphones, Profiles (with "Save to a profile" on the results), German | Everything else in section 8 can be changed and survives a restart |
 | 11 | Arcade theme, start screen, travelling crown, polish | Themes switch live. Budgets are met |
 | 12 | Packaging | Installs with an icon and menu entry: Fedora, Arch, Debian, AppImage and Windows, built by GitHub Actions (section 2, Packaging) |
+| 13 | Pointing: Wii Remote with sensor bar, and the mouse (section 11) | Every menu screen can be used by pointing, with a remote or a mouse |
 
 Milestones 2 to 4 carried the most risk, sync and video, so they came before the menus.
 

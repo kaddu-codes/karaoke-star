@@ -31,7 +31,7 @@ use crate::scoring::Difficulty;
 use crate::screens::covers::Covers;
 use crate::screens::picture_grid::{GridEvent, PictureGrid};
 use crate::screens::sing::background::Mode;
-use crate::screens::sing::pause::draw_ask;
+use crate::screens::sing::pause::{draw_ask, point_ask};
 use crate::screens::sing::view::ScrollSpeed;
 use crate::store::records::{Avatar, Profile, ProfileId, Records};
 use crate::store::settings::{
@@ -61,6 +61,9 @@ pub enum SettingsNext {
     OpenPictures,
     /// Play `Facts::mic_test_file` and hand it to `start_mic_test`.
     PlayMicTest,
+    /// The Wii Remote pointer's setup screen; it comes back through
+    /// `set_pointer`.
+    WiiSetup,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,6 +124,7 @@ enum RowId {
     Rescan,
     Symbols,
     Swap,
+    WiiSetup,
     Language,
     /// The sensitivity of mic `k` (in `Facts::mics`).
     Mic(usize),
@@ -312,12 +316,13 @@ const LANGUAGES: [(Language, &str); 2] = [
     (Language::English, strings::ENGLISH),
     (Language::German, strings::GERMAN),
 ];
-const SYMBOL_SETS: [(Symbols, &str); 5] = [
+const SYMBOL_SETS: [(Symbols, &str); 6] = [
     (Symbols::Auto, strings::SYMBOLS_AUTO),
     (Symbols::Xbox, strings::SYMBOLS_XBOX),
     (Symbols::PlayStation, strings::SYMBOLS_PLAYSTATION),
     (Symbols::Nintendo, strings::SYMBOLS_NINTENDO),
     (Symbols::Steam, strings::SYMBOLS_STEAM),
+    (Symbols::Wii, strings::SYMBOLS_WII),
 ];
 
 /// A list choice: "Any" or "System" first, then the names. A saved name
@@ -508,6 +513,12 @@ fn rows(section: Section, s: &Settings, facts: &Facts) -> Vec<Row> {
                 SWAP_AB,
                 SWAP_AB_SETTING_HELP,
                 Control::Switch(s.controls.swap_ab),
+            ));
+            out.push(row(
+                RowId::WiiSetup,
+                WII_POINTER,
+                WII_POINTER_HELP,
+                Control::Button(SET_UP),
             ));
             out.push(row(
                 RowId::Language,
@@ -726,6 +737,7 @@ fn store(s: &mut Settings, facts: &Facts, id: RowId, control: &Control) {
         RowId::Folder(_)
         | RowId::AddFolder
         | RowId::Rescan
+        | RowId::WiiSetup
         | RowId::NoMics
         | RowId::TestMics
         | RowId::Profile
@@ -865,6 +877,8 @@ pub struct SettingsScreen {
     mic_test: Option<MicTest>,
     /// The first row shown: a long section scrolls to keep focus in view.
     first_row: usize,
+    /// Where the question's Cancel and Delete were drawn, for pointing.
+    ask_buttons: [Rect; 2],
 }
 
 /// "Test mics" under way.
@@ -915,6 +929,7 @@ impl SettingsScreen {
             page_appear: Appear::default(),
             mic_test: None,
             first_row: 0,
+            ask_buttons: [Rect::default(); 2],
         };
         screen.list_pictures();
         screen.set_hints();
@@ -1144,6 +1159,45 @@ impl SettingsScreen {
     }
 
     /// The folder picked in the system's window.
+    /// The section's rows, when they don't all fit: for scrolling by
+    /// pointing at their edges. Not under a dialog or the picture picker.
+    pub fn scroll_area(&self) -> Option<Rect> {
+        let (width, height) = self.size;
+        let shown = self.rows_shown(height);
+        if self.dialog.is_some() || self.ask.is_some() || self.picker.is_some() {
+            return None;
+        }
+        if self.rows.len() <= shown {
+            return None;
+        }
+        let w = &self.theme.widgets;
+        let first = self.row_rect(self.first_row, width);
+        Some(Rect::new(
+            first.x,
+            first.y,
+            first.w,
+            shown as f32 * w.row_height,
+        ))
+    }
+
+    /// A row up or down, from pointing at the rows' edge; never out of
+    /// them.
+    pub fn scroll_step(&mut self, down: bool) {
+        let last = self.rows.len().saturating_sub(1);
+        self.focus = Target::Row(match self.focus {
+            Target::Row(i) if down => (i + 1).min(last),
+            Target::Row(i) => i.saturating_sub(1),
+            _ if down => (self.first_row + self.rows_shown(self.size.1)).min(last),
+            _ => self.first_row.saturating_sub(1),
+        });
+        self.stale = true;
+    }
+
+    /// The Wii Remotes were set up.
+    pub fn set_pointer(&mut self, setup: settings::PointerSetup) {
+        self.settings.controls.pointer = Some(setup);
+    }
+
     pub fn add_folder(&mut self, folder: PathBuf) {
         if self.settings.add_folder(folder) {
             self.refresh();
@@ -1452,6 +1506,7 @@ impl SettingsScreen {
                         }
                         RowId::AddFolder => return SettingsNext::PickFolder,
                         RowId::Rescan => return SettingsNext::Rescan,
+                        RowId::WiiSetup => return SettingsNext::WiiSetup,
                         RowId::TestMics => {
                             if self.mic_test.is_some() {
                                 self.stop_mic_test();
@@ -1521,6 +1576,87 @@ impl SettingsScreen {
             }
         }
         SettingsNext::Stay
+    }
+
+    /// A pointer at `at` (SPEC section 11, Pointing): what is under it
+    /// takes focus. Returns what a click there presses: on a control, a
+    /// step towards the side clicked, or straight to the option.
+    pub fn point(&mut self, at: (f32, f32)) -> Vec<Action> {
+        let area = self.size;
+        if let Some((_, dialog)) = &mut self.dialog {
+            return dialog.point(at, &self.theme, area);
+        }
+        if self.ask.is_some() {
+            return match point_ask(&self.ask_buttons, at) {
+                Some(yes) => {
+                    self.ask = Some(yes);
+                    vec![Action::Confirm]
+                }
+                None => Vec::new(),
+            };
+        }
+        if let Some(picker) = &mut self.picker {
+            return picker.point(at);
+        }
+        let shown = self.first_row..self.first_row + self.rows_shown(area.1);
+        let targets: Vec<(Target, Rect)> = self
+            .targets(area.0, area.1)
+            .into_iter()
+            .filter(|(t, _)| !matches!(t, Target::Row(i) if !shown.contains(i)))
+            .collect();
+        let Some(target) = ui::hit(&targets, at) else {
+            return Vec::new();
+        };
+        self.focus = target;
+        match target {
+            // Pointing at a section shows it; there is nothing to click.
+            Target::Nav(i) => {
+                self.show(i);
+                Vec::new()
+            }
+            Target::Reset | Target::Close => vec![Action::Confirm],
+            Target::Row(i) => self.click_row(i, at),
+        }
+    }
+
+    fn click_row(&self, i: usize, at: (f32, f32)) -> Vec<Action> {
+        let Some(row) = self.rows.get(i) else {
+            return Vec::new();
+        };
+        let control = self.control_rect(i, self.size.0);
+        if !control.contains(at) {
+            return match row.control {
+                Control::Switch(_) | Control::Button(_) => vec![Action::Confirm],
+                _ => Vec::new(),
+            };
+        }
+        match &row.control {
+            Control::Choice(_, value) => {
+                let widths: Vec<f32> = (self.laid.as_ref())
+                    .and_then(|l| l.rows.get(i))
+                    .map(|r| r.2.iter().map(|b| b.width).collect())
+                    .unwrap_or_default();
+                widgets::segment_rects(&self.theme, control, &widths)
+                    .iter()
+                    .position(|r| r.contains(at))
+                    .map(|to| ui::steps_to(*value, to))
+                    .unwrap_or_default()
+            }
+            Control::Percent(..) | Control::Millis(..) => vec![ui::click_side(control, at.0)],
+            // The arrows step; the middle confirms (opens the pictures).
+            Control::Cycle(..) => {
+                let third = control.w / 3.0;
+                if at.0 < control.x + third {
+                    vec![Action::Left]
+                } else if at.0 > control.x + control.w - third {
+                    vec![Action::Right]
+                } else {
+                    vec![Action::Confirm]
+                }
+            }
+            Control::Switch(_) | Control::Button(_) => vec![Action::Confirm],
+            Control::Text(_) => Vec::new(),
+        }
     }
 
     /// A control changed: a setting, or a profile.
@@ -2022,7 +2158,7 @@ impl SettingsScreen {
                     style(p.ask_button_size, p.ask_button_weight),
                 ),
             );
-            draw_ask(
+            self.ask_buttons = draw_ask(
                 theme,
                 list,
                 text,

@@ -656,6 +656,15 @@ impl SingScreen {
         }
     }
 
+    /// A pointer at `at`, over the pause menu (SPEC section 11, Pointing).
+    /// Returns what a click there presses. Nothing points while singing.
+    pub fn point(&mut self, at: (f32, f32)) -> Vec<Action> {
+        match &mut self.menu {
+            Some(menu) => menu.point(at),
+            None => Vec::new(),
+        }
+    }
+
     /// The pause menu shows: sounds may play.
     pub fn menu_open(&self) -> bool {
         self.menu.is_some()

@@ -10,3 +10,4 @@ pub mod sing;
 pub mod songs;
 pub mod sparkles;
 pub mod start;
+pub mod wii_setup;

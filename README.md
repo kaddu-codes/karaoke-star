@@ -9,7 +9,7 @@ A lightweight karaoke game that plays your [UltraStar](https://usdx.eu/format/) 
 - **Plays UltraStar songs** (`.txt` with audio, cover, background and video), with notes and lyrics locked to the music.
 - **Up to four singers**, each with their own mic, colour and difficulty (Easy, Medium or Hard). Duets give each part its own lane.
 - **Scores the singing** from the pitch you hit, with golden notes, stars, highlights and a crown for the winner. Profiles keep personal bests and each song's record.
-- **Controller first.** Every screen works with a PlayStation, Xbox, Nintendo or Steam controller, and the buttons on screen look like the ones in your hands. A keyboard works too.
+- **Controller first.** Every screen works with a PlayStation, Xbox, Nintendo, Steam or Wii controller, and the buttons on screen look like the ones in your hands. A keyboard works too.
 - **Finds songs in any script.** Type Latin letters to find Japanese, Korean or Cyrillic titles.
 - **Three looks:** Clean, Arcade and Jukebox.
 - **Kind to your library.** It never writes to song folders. A song's lyric timing can be fixed in the game, and the fix is stored in the game's own database.
@@ -71,6 +71,14 @@ Karaoke Star doesn't come with songs. UltraStar songs are plain text files next 
 | Move | D-pad or left stick | Arrow keys |
 
 The settings can swap A and B, as on Nintendo controllers.
+
+**Wii Remote and mouse.** On Linux, a Wii Remote connected over Bluetooth works as a controller, and with a sensor bar it points at the menus as on the Wii: point at something and press A. Pointing highlights; only pressing chooses. 1 and 2 search and surprise, minus and plus change tabs, and Home pauses. A Wii Remote Plus (or one with Motion Plus) points more smoothly. To scroll a long list, hold the pointer near its top or bottom edge: the nearer the edge, the faster. If the pointer doesn't reach the edges of your screen, set it up under Settings › Library and controls › Wii Remote pointer: point at two targets and press A at each. That screen also shows whether the remote sees the bar's lights. The mouse points too: click to choose, right-click to go back, and scroll to move.
+
+If the pointer never shows and the log says "not allowed to read", your system doesn't let you read the remote's camera. A udev rule fixes that, for example `/etc/udev/rules.d/70-wiimote.rules` with:
+
+```
+SUBSYSTEM=="input", ATTRS{name}=="Nintendo Wii Remote*", TAG+="uaccess"
+```
 
 ## Building from source
 

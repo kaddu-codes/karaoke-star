@@ -130,6 +130,8 @@ pub struct PauseMenu {
     stale: bool,
     /// The last frame's width and top offset: focus moves on that layout.
     size: (f32, f32),
+    /// Where the question's buttons were drawn, for pointing.
+    ask_buttons: [Rect; 2],
 }
 
 impl PauseMenu {
@@ -167,6 +169,7 @@ impl PauseMenu {
             laid: None,
             stale: false,
             size: (1280.0, 0.0),
+            ask_buttons: [Rect::default(); 2],
         }
     }
 
@@ -178,6 +181,55 @@ impl PauseMenu {
     pub fn set_lost(&mut self, lost: String) {
         self.lost = Some(lost);
         self.stale = true;
+    }
+
+    /// A pointer at `at` (SPEC section 11, Pointing): what is under it
+    /// takes focus. Returns what a click there presses: on a control, a
+    /// step towards the side clicked, or straight to the option.
+    pub fn point(&mut self, at: (f32, f32)) -> Vec<Action> {
+        if let Some(ask) = &mut self.ask {
+            return match point_ask(&self.ask_buttons, at) {
+                Some(yes) => {
+                    ask.yes = yes;
+                    vec![Action::Confirm]
+                }
+                None => Vec::new(),
+            };
+        }
+        let (width, top) = self.size;
+        let targets = self.targets(width, top);
+        let Some((focus, rect)) = targets.iter().rev().find(|(_, r)| r.contains(at)).copied()
+        else {
+            return Vec::new();
+        };
+        if focus != self.focus {
+            self.focus = focus;
+            self.stale = true;
+        }
+        let Some(laid) = &self.laid else {
+            return Vec::new();
+        };
+        let v = &self.values;
+        let segments = |labels: &[TextBlock], from: usize| {
+            let widths: Vec<f32> = labels.iter().map(|l| l.width).collect();
+            widgets::segment_rects(&self.theme, rect, &widths)
+                .iter()
+                .position(|r| r.contains(at))
+                .map(|to| ui::steps_to(from, to))
+                .unwrap_or_default()
+        };
+        match focus {
+            Focus::Button(_) => vec![Action::Confirm],
+            Focus::Control(Control::Background) => {
+                let from = BACKGROUNDS.iter().position(|m| *m == v.background);
+                segments(&laid.backgrounds, from.unwrap_or(0))
+            }
+            Focus::Control(Control::Sparkles) => {
+                let from = SPARKLES.iter().position(|m| *m == v.sparkles);
+                segments(&laid.sparkles, from.unwrap_or(0))
+            }
+            Focus::Control(_) => vec![ui::click_side(rect, at.0)],
+        }
     }
 
     pub fn update(&mut self, press: Press) -> Outcome {
@@ -606,7 +658,8 @@ impl PauseMenu {
                 appear: Appear::default(),
             });
             let blocks = (title, said, cancel, yes);
-            draw_ask(&self.theme, list, text, blocks, (ask.yes, &ask.appear));
+            let buttons = draw_ask(&self.theme, list, text, blocks, (ask.yes, &ask.appear));
+            self.ask_buttons = buttons;
         }
     }
 
@@ -657,7 +710,7 @@ pub fn draw_ask(
     text: &mut Text,
     (title, said, cancel, yes): (&TextBlock, &TextBlock, &TextBlock, &TextBlock),
     (yes_focused, appear): (bool, &Appear),
-) {
+) -> [Rect; 2] {
     let p = &theme.pause;
     let ui = &theme.ui;
     let top = list.top_offset();
@@ -696,6 +749,7 @@ pub fn draw_ask(
     });
     ty += said.height + p.ask_buttons_gap * 2.0;
     let bw = (inner - p.ask_buttons_gap) / 2.0;
+    let mut buttons = [Rect::default(); 2];
     for (i, label) in [cancel, yes].into_iter().enumerate() {
         let focused = (i == 1) == yes_focused;
         let (fill, ink) = if focused {
@@ -705,6 +759,7 @@ pub fn draw_ask(
         };
         let bx = x + p.ask_padding + i as f32 * (bw + p.ask_buttons_gap);
         let rect = Rect::new(bx, ty, bw, p.ask_button_height);
+        buttons[i] = rect;
         list.rect(
             rect.x,
             rect.y,
@@ -715,6 +770,13 @@ pub fn draw_ask(
         widgets::centred(list, text, label, rect, ink);
     }
     motion::come_in(list, mark, appear, theme);
+    buttons
+}
+
+/// A pointer at `at` over a question's buttons, as `draw_ask` returned
+/// them: whether it is on Yes, and what a click presses. Pure.
+pub fn point_ask(buttons: &[Rect; 2], at: (f32, f32)) -> Option<bool> {
+    buttons.iter().position(|r| r.contains(at)).map(|i| i == 1)
 }
 
 /// The options that decide which buttons and controls the menu has.

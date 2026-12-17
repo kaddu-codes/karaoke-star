@@ -7,6 +7,7 @@
 //! as `Rect`s, and uses the same rects for drawing and for `focus::nearest`.
 //! Every colour and size comes from the theme (rule 7).
 
+pub mod edge_scroll;
 pub mod focus;
 pub mod hints;
 pub mod key_caps;
@@ -16,6 +17,8 @@ pub mod neon;
 pub mod records;
 pub mod text_cache;
 pub mod widgets;
+
+use crate::input::Action;
 
 /// A rectangle in design units.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -35,6 +38,10 @@ impl Rect {
         (self.x + self.w / 2.0, self.y + self.h / 2.0)
     }
 
+    pub fn contains(&self, (x, y): (f32, f32)) -> bool {
+        x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h
+    }
+
     /// Larger by `by` on every side.
     pub fn grown(&self, by: f32) -> Rect {
         Rect::new(
@@ -43,6 +50,35 @@ impl Rect {
             self.w + 2.0 * by,
             self.h + 2.0 * by,
         )
+    }
+}
+
+/// The element under a pointer at `at`, of a screen's focusable ones: the
+/// last listed wins where they overlap, as it is drawn on top. Pure.
+pub fn hit<T: Copy>(targets: &[(T, Rect)], at: (f32, f32)) -> Option<T> {
+    targets
+        .iter()
+        .rev()
+        .find(|(_, r)| r.contains(at))
+        .map(|(t, _)| *t)
+}
+
+/// What a click on a control that Left and Right adjust means: a step
+/// towards the side clicked. Pure.
+pub fn click_side(rect: Rect, x: f32) -> Action {
+    if x < rect.x + rect.w / 2.0 {
+        Action::Left
+    } else {
+        Action::Right
+    }
+}
+
+/// The presses that move a choice from `from` to option `to`. Pure.
+pub fn steps_to(from: usize, to: usize) -> Vec<Action> {
+    if to >= from {
+        vec![Action::Right; to - from]
+    } else {
+        vec![Action::Left; from - to]
     }
 }
 
@@ -57,6 +93,27 @@ pub fn step(value: i32, direction: i32, step: i32, min: i32, max: i32) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_top_element_is_hit() {
+        let targets = [
+            (1, Rect::new(0.0, 0.0, 100.0, 100.0)),
+            (2, Rect::new(50.0, 50.0, 10.0, 10.0)),
+        ];
+        assert_eq!(hit(&targets, (55.0, 55.0)), Some(2));
+        assert_eq!(hit(&targets, (5.0, 5.0)), Some(1));
+        assert_eq!(hit(&targets, (100.0, 5.0)), None);
+    }
+
+    #[test]
+    fn clicks_on_a_choice_step_to_it() {
+        assert_eq!(steps_to(1, 3), vec![Action::Right, Action::Right]);
+        assert_eq!(steps_to(2, 0), vec![Action::Left, Action::Left]);
+        assert!(steps_to(1, 1).is_empty());
+        let rect = Rect::new(0.0, 0.0, 100.0, 10.0);
+        assert_eq!(click_side(rect, 20.0), Action::Left);
+        assert_eq!(click_side(rect, 70.0), Action::Right);
+    }
 
     #[test]
     fn steps_stop_at_the_ends() {

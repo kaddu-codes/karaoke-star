@@ -68,6 +68,16 @@ enum Focus {
     Key(usize),
 }
 
+/// What a pointer can be on: as drawn last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hit {
+    Focus(Focus),
+    /// A song, by its index into `spots`.
+    Song(usize),
+    Sing,
+    Surprise,
+}
+
 /// Fixed text, laid out once per theme.
 struct Laid {
     title: TextBlock,
@@ -138,6 +148,8 @@ pub struct SongsScreen {
     /// The selected record should turn: its preview plays, or previews
     /// are off.
     turning: bool,
+    /// Where everything that can be pointed at was drawn last.
+    hits: Vec<(Hit, Rect)>,
 }
 
 impl SongsScreen {
@@ -158,6 +170,7 @@ impl SongsScreen {
             columns: 1,
             selected: 0,
             focus: Focus::Grid,
+            hits: Vec::new(),
             scroll: 0.0,
             since: 0.0,
             keys_ok: [true; KEY_COUNT],
@@ -984,14 +997,65 @@ impl SongsScreen {
         self.lay_out_changing(text);
         self.caps.prepare(text, &self.theme, symbols);
 
+        self.hits.clear();
         self.draw_backdrop(list, covers);
         self.draw_grid(list, text, &grid, covers);
         self.draw_strip(list, text);
+        let mut hits = Vec::new();
         if self.keyboard {
-            self.draw_keyboard(list, text);
+            self.draw_keyboard(list, text, &mut hits);
         }
-        self.draw_header(list, text);
+        self.draw_header(list, text, &mut hits);
+        self.hits.append(&mut hits);
         self.draw_footer(list, text, symbols, covers);
+    }
+
+    /// The song grid, for scrolling by pointing at its edges.
+    pub fn scroll_area(&self) -> Option<Rect> {
+        let s = &self.theme.songs;
+        let (top, bottom) = (self.view_top(), self.view_bottom());
+        let left = self.grid_left();
+        (!self.spots.is_empty())
+            .then(|| Rect::new(left, top, self.size.0 - s.padding - left, bottom - top))
+    }
+
+    /// A row up or down the grid, from pointing at its edge; never out of
+    /// it.
+    pub fn scroll_step(&mut self, down: bool) {
+        self.focus = Focus::Grid;
+        if let Some(at) = list::vertical(&self.spots, self.selected, down) {
+            self.select(at);
+        }
+    }
+
+    /// A pointer at `at` (SPEC section 11, Pointing): what is under it
+    /// takes focus, a song is selected. Returns what a click there
+    /// presses: a click on the selected song sings it.
+    pub fn point(&mut self, at: (f32, f32)) -> Vec<Action> {
+        let Some(hit) = crate::ui::hit(&self.hits, at) else {
+            return Vec::new();
+        };
+        match hit {
+            Hit::Focus(focus) => {
+                self.focus = focus;
+                vec![Action::Confirm]
+            }
+            Hit::Song(i) => {
+                let was = self.focus == Focus::Grid && self.selected == i;
+                self.focus = Focus::Grid;
+                self.select(i);
+                if was {
+                    vec![Action::Confirm]
+                } else {
+                    Vec::new()
+                }
+            }
+            Hit::Sing => {
+                self.focus = Focus::Grid;
+                vec![Action::Confirm]
+            }
+            Hit::Surprise => vec![Action::Random],
+        }
     }
 
     fn draw_backdrop(&mut self, list: &mut DrawList, covers: &mut Covers) {
@@ -1046,6 +1110,7 @@ impl SongsScreen {
             laid,
             slides,
             spin,
+            hits,
             ..
         } = self;
         let angle = spin.angle;
@@ -1084,6 +1149,12 @@ impl SongsScreen {
                 continue;
             };
             let x = left + grid.x(spot.column);
+            // What shows of it, under the header and above the footer.
+            let (shown_top, shown_bottom) = (y.max(clip_top), (y + row_h).min(bottom));
+            if shown_bottom > shown_top {
+                let rect = Rect::new(x, shown_top, grid.cover, shown_bottom - shown_top);
+                hits.push((Hit::Song(at), rect));
+            }
             let song = &entries[e].song;
             let selected = at == selected_at;
             let slot = song
@@ -1216,7 +1287,7 @@ impl SongsScreen {
         }
     }
 
-    fn draw_keyboard(&self, list: &mut DrawList, text: &mut Text) {
+    fn draw_keyboard(&self, list: &mut DrawList, text: &mut Text, hits: &mut Vec<(Hit, Rect)>) {
         let theme = &self.theme;
         let s = &theme.songs;
         let ui = &theme.ui;
@@ -1227,6 +1298,9 @@ impl SongsScreen {
         let amount = self.keyboard_appear.amount(w.motion_in);
         for (k, rect) in self.key_rects().into_iter().enumerate() {
             let ok = self.keys_ok[k];
+            if ok {
+                hits.push((Hit::Focus(Focus::Key(k)), rect));
+            }
             let focused = self.focus == Focus::Key(k);
             if focused {
                 widgets::focus_ring(list, theme, rect, s.key_radius, 1.0);
@@ -1262,7 +1336,7 @@ impl SongsScreen {
         motion::arrive(list, mark, amount, (-w.motion_distance, 0.0));
     }
 
-    fn draw_header(&self, list: &mut DrawList, text: &mut Text) {
+    fn draw_header(&self, list: &mut DrawList, text: &mut Text, hits: &mut Vec<(Hit, Rect)>) {
         let theme = &self.theme;
         let s = &theme.songs;
         let ui = &theme.ui;
@@ -1287,6 +1361,7 @@ impl SongsScreen {
             button,
             button,
         );
+        hits.push((Hit::Focus(Focus::SettingsButton), settings));
         if self.focus == Focus::SettingsButton {
             widgets::focus_ring(list, theme, settings, s.pill_radius, 1.0);
         }
@@ -1313,6 +1388,7 @@ impl SongsScreen {
         for (c, (label, w)) in laid.chips.iter().zip(&chip_ws).enumerate() {
             let rect = Rect::new(chip_x, chip_y, *w, s.chip_height);
             let on = FILTERS[c] == self.filter;
+            hits.push((Hit::Focus(Focus::Chip(c)), rect));
             if self.focus == Focus::Chip(c) {
                 widgets::focus_ring(list, theme, rect, s.pill_radius, 1.0);
             }
@@ -1334,6 +1410,7 @@ impl SongsScreen {
 
         // The search field: icon, text or placeholder, "Clear", keyboard button.
         let field = Rect::new(search_x, y, search_w, h);
+        hits.push((Hit::Focus(Focus::Search), field));
         if self.focus == Focus::Search {
             widgets::focus_ring(list, theme, field, s.pill_radius, 1.0);
         }
@@ -1395,6 +1472,7 @@ impl SongsScreen {
                 );
             }
         }
+        hits.push((Hit::Focus(Focus::KeysButton), keys_rect));
         if self.focus == Focus::KeysButton {
             widgets::focus_ring(list, theme, keys_rect, s.pill_radius, 1.0);
         }
@@ -1507,6 +1585,10 @@ impl SongsScreen {
                 s.button_height,
             );
             let alpha = if self.spots.is_empty() { 0.4 } else { 1.0 };
+            if !self.spots.is_empty() {
+                self.hits.push((Hit::Surprise, surprise));
+                self.hits.push((Hit::Sing, sing));
+            }
             widgets::keyed_button(
                 list,
                 text,

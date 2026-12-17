@@ -357,6 +357,24 @@ impl DrawList {
         });
     }
 
+    /// A triangle with these corners, rounded by `radius`, grown by `grow`
+    /// all round (for an outline drawn under it). Made of a smaller
+    /// triangle and round-ended lines along its sides.
+    pub fn rounded_triangle(
+        &mut self,
+        corners: [(f32, f32); 3],
+        radius: f32,
+        grow: f32,
+        color: Rgba,
+    ) {
+        let inner = inset(corners, radius);
+        self.triangle(inner, color);
+        let width = 2.0 * (radius + grow);
+        for i in 0..3 {
+            self.segment(inner[i], inner[(i + 1) % 3], width, color);
+        }
+    }
+
     /// A filled triangle with these corners, in design units.
     pub fn triangle(&mut self, corners: [(f32, f32); 3], color: Rgba) {
         if color.a <= 0.0 {
@@ -713,9 +731,48 @@ impl DrawList {
     }
 }
 
+/// The triangle `by` inside `corners` on every side: scaled towards the
+/// centre of its inscribed circle. A point if it is too small for that.
+pub fn inset(corners: [(f32, f32); 3], by: f32) -> [(f32, f32); 3] {
+    let [a, b, c] = corners;
+    let len = |p: (f32, f32), q: (f32, f32)| (p.0 - q.0).hypot(p.1 - q.1);
+    let (la, lb, lc) = (len(b, c), len(c, a), len(a, b));
+    let perimeter = la + lb + lc;
+    let area = ((b.0 - a.0) * (c.1 - a.1) - (c.0 - a.0) * (b.1 - a.1)).abs() / 2.0;
+    if perimeter <= 0.0 || area <= 0.0 {
+        return corners;
+    }
+    let centre = (
+        (la * a.0 + lb * b.0 + lc * c.0) / perimeter,
+        (la * a.1 + lb * b.1 + lc * c.1) / perimeter,
+    );
+    let inradius = 2.0 * area / perimeter;
+    let keep = (1.0 - by / inradius).max(0.0);
+    corners.map(|p| {
+        (
+            centre.0 + (p.0 - centre.0) * keep,
+            centre.1 + (p.1 - centre.1) * keep,
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inset_moves_every_side_in_by_the_same() {
+        // A right triangle with legs 3 and 4: inradius 1, centre (1, 1).
+        let t = inset([(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)], 0.5);
+        // The legs on the axes move in by 0.5.
+        assert!((t[0].0 - 0.5).abs() < 1e-5 && (t[0].1 - 0.5).abs() < 1e-5);
+        assert!((t[1].1 - 0.5).abs() < 1e-5 && (t[2].0 - 0.5).abs() < 1e-5);
+        // Too far in: the centre.
+        assert_eq!(
+            inset([(0.0, 0.0), (4.0, 0.0), (0.0, 3.0)], 5.0)[0],
+            (1.0, 1.0)
+        );
+    }
 
     const WHITE: Rgba = Rgba {
         r: 1.0,

@@ -113,6 +113,7 @@ impl HintBar {
             let hints = self
                 .items
                 .iter()
+                .filter(|(g, _)| !glyphs::glyph(*g, symbols).is_empty())
                 .map(|(g, words)| {
                     (
                         text.layout(glyphs::glyph(*g, symbols), key),

@@ -1,6 +1,8 @@
 //! Screenshots for developing: `KS_SHOT=out.ppm` saves one frame and
 //! quits. `KS_KEYS` presses actions first, to reach a screen, as a comma
-//! separated list: action names (`Confirm`, `Down`, ...) and `wait:<seconds>`.
+//! separated list: action names (`Confirm`, `Down`, ...), `wait:<seconds>`,
+//! and the mouse: `point:<x>/<y>` moves it and `click:<x>/<y>` clicks, at
+//! fractions of the window.
 //! Each action comes a quarter of a second after the one before, and the
 //! picture is taken a second after the last, so screens can settle.
 //!
@@ -21,6 +23,10 @@ const SETTLE: Duration = Duration::from_secs(1);
 pub enum Step {
     Press(Action),
     Wait(f64),
+    /// The mouse at fractions of the window; `true` clicks there.
+    Mouse(f32, f32, bool),
+    /// A stand-in for a Wii Remote's pointer, held there from now on.
+    Remote(f32, f32),
 }
 
 pub struct DevShot {
@@ -28,6 +34,8 @@ pub struct DevShot {
     steps: Vec<Step>,
     next: usize,
     due: Instant,
+    mouse: Vec<(f32, f32, bool)>,
+    remote: Option<(f32, f32)>,
 }
 
 impl DevShot {
@@ -47,6 +55,8 @@ impl DevShot {
             steps,
             next: 0,
             due: Instant::now() + SETTLE,
+            mouse: Vec::new(),
+            remote: None,
         })
     }
 
@@ -60,6 +70,14 @@ impl DevShot {
                     self.due = now + BETWEEN;
                 }
                 Step::Wait(s) => self.due = now + Duration::from_secs_f64(s.max(0.0)),
+                Step::Mouse(x, y, click) => {
+                    self.mouse.push((x, y, click));
+                    self.due = now + BETWEEN;
+                }
+                Step::Remote(x, y) => {
+                    self.remote = Some((x, y));
+                    self.due = now + BETWEEN;
+                }
             }
             self.next += 1;
             if self.next == self.steps.len() {
@@ -67,6 +85,16 @@ impl DevShot {
             }
         }
         out
+    }
+
+    /// The mouse's steps due, taken with the presses.
+    pub fn take_mouse(&mut self) -> Vec<(f32, f32, bool)> {
+        std::mem::take(&mut self.mouse)
+    }
+
+    /// Where the stand-in remote points, once a step put it there.
+    pub fn remote(&self) -> Option<(f32, f32)> {
+        self.remote
     }
 
     /// Time to take the picture: every step done and settled.
@@ -87,6 +115,17 @@ pub fn parse(keys: &str) -> Result<Vec<Step>, String> {
         .map(|s| {
             if let Some(seconds) = s.strip_prefix("wait:") {
                 return seconds.parse().map(Step::Wait).map_err(|_| s.to_owned());
+            }
+            for prefix in ["point:", "click:", "remote:"] {
+                if let Some(at) = s.strip_prefix(prefix) {
+                    let (x, y) = at.split_once('/').ok_or_else(|| s.to_owned())?;
+                    let x = x.parse().map_err(|_| s.to_owned())?;
+                    let y = y.parse().map_err(|_| s.to_owned())?;
+                    return Ok(match prefix {
+                        "remote:" => Step::Remote(x, y),
+                        _ => Step::Mouse(x, y, prefix == "click:"),
+                    });
+                }
             }
             action(s).map(Step::Press).ok_or_else(|| s.to_owned())
         })
@@ -136,6 +175,13 @@ mod tests {
         );
         assert_eq!(parse(""), Ok(vec![]));
         assert_eq!(parse("Down,Jump"), Err("Jump".to_owned()));
+        assert_eq!(
+            parse("point:0.5/0.25,click:1/0"),
+            Ok(vec![
+                Step::Mouse(0.5, 0.25, false),
+                Step::Mouse(1.0, 0.0, true)
+            ])
+        );
     }
 
     #[test]
@@ -146,6 +192,8 @@ mod tests {
             steps: vec![Step::Press(Action::Down), Step::Press(Action::Up)],
             next: 0,
             due: start,
+            mouse: Vec::new(),
+            remote: None,
         };
         assert_eq!(shot.presses(start).len(), 1);
         assert!(shot.presses(start).is_empty());
