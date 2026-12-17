@@ -678,6 +678,7 @@ pub fn run(start: Start) -> Result<()> {
                                 &audio,
                                 &[track],
                                 (0.0, None),
+                                0.0,
                                 session.origin,
                                 session.settings.sound.output.as_deref(),
                             )
@@ -1201,10 +1202,13 @@ fn start_singing(
         .ok_or_else(|| anyhow!("no song to sing"))?;
     let song = &prepared.song;
     let start_s = song.start_s.unwrap_or(0.0);
+    // Songs that start singing at once get a moment of silence first.
+    let lead_s = crate::song::timing::lead_in_s(song, start_s);
     let playback = Playback::start_on(
         audio,
         &prepared.tracks,
         (start_s, song.end_s),
+        lead_s,
         session.origin,
         session.settings.sound.output.as_deref(),
     )?;
@@ -1541,7 +1545,7 @@ fn update_preview(
                 path: path.clone(),
                 role: Role::Music,
             };
-            match Playback::start_on(audio, &[track], (from_s, None), session.origin, output) {
+            match Playback::start_on(audio, &[track], (from_s, None), 0.0, session.origin, output) {
                 Ok(playback) => {
                     playback.set_volume(Role::Music, 0.0);
                     *preview = Some(Preview {

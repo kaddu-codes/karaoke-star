@@ -456,7 +456,8 @@ impl SingScreen {
             menu: None,
             has_vocals,
             state: State::Playing,
-            position_s: start_s,
+            // Below the start during the lead-in (`timing::lead_in_s`).
+            position_s: start_s - playback.lead_s(),
             syllables: TextCache::default(),
             title,
             paused,
@@ -516,6 +517,11 @@ impl SingScreen {
 
     /// Handles this frame's presses. `dt` is the frame time, used only for
     /// notices, sparkles and noticing a jump.
+    /// Where the video is. During the lead-in it holds its first frame.
+    fn video_s(&self) -> f64 {
+        video_time(&self.song, self.position_s.max(self.start_s))
+    }
+
     pub fn update(&mut self, presses: &[Press], dt: f64) -> Next {
         for &press in presses {
             if let Some(next) = self.handle(press) {
@@ -563,9 +569,7 @@ impl SingScreen {
         if self.state == State::Playing && self.playback.is_finished() {
             return Next::Results;
         }
-        self.backdrop = self
-            .background
-            .backdrop_at(video_time(&self.song, self.position_s));
+        self.backdrop = self.background.backdrop_at(self.video_s());
 
         if let Some(notice) = &mut self.notice {
             notice.left_s -= dt;
@@ -611,8 +615,7 @@ impl SingScreen {
             (State::Playing, Action::Pause | Action::Back) => self.pause(None),
             (State::Countdown(_), Action::Pause | Action::Back) => self.pause(None),
             (_, Action::Background) => {
-                self.background
-                    .cycle(video_time(&self.song, self.position_s));
+                self.background.cycle(self.video_s());
                 self.settings.background = self.background.mode();
                 self.changed = true;
             }
@@ -652,7 +655,10 @@ impl SingScreen {
             self.theme.clone(),
             self.values(),
             &self.song.title,
-            strings::time_of(self.position_s - self.start_s, end_s - self.start_s),
+            strings::time_of(
+                (self.position_s - self.start_s).max(0.0),
+                end_s - self.start_s,
+            ),
             options,
         ));
     }
@@ -679,11 +685,11 @@ impl SingScreen {
 
     /// The pause menu changed something: it takes effect at once.
     fn apply(&mut self, values: Values) {
+        let video_s = self.video_s();
         let s = &mut self.settings;
         if values.background != s.background {
             s.background = values.background;
-            self.background
-                .set_mode(values.background, video_time(&self.song, self.position_s));
+            self.background.set_mode(values.background, video_s);
         }
         if values.sparkles != s.sparkles {
             s.sparkles = values.sparkles;
@@ -701,9 +707,7 @@ impl SingScreen {
             self.jumped(self.playback.now_s());
         }
         // The backdrop of the new mode, while paused.
-        self.backdrop = self
-            .background
-            .backdrop_at(video_time(&self.song, self.position_s));
+        self.backdrop = self.background.backdrop_at(self.video_s());
     }
 
     /// The settings, once the pause menu (or `V`) changed them: to save.

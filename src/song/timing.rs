@@ -42,6 +42,27 @@ pub fn last_note_end_s(song: &Song) -> f64 {
     beat_to_seconds(song, f64::from(last_beat))
 }
 
+/// The first note is always at least this long after singing starts, so
+/// singers see it coming. SPEC section 5, "Lead-in".
+pub const LEAD_IN_S: f64 = 3.0;
+
+/// Start of the first note of any voice at or after `from_s`, in seconds.
+pub fn first_note_s(song: &Song, from_s: f64) -> Option<f64> {
+    song.voices
+        .iter()
+        .flat_map(|voice| &voice.lines)
+        .flat_map(|line| &line.notes)
+        .map(|note| beat_to_seconds(song, f64::from(note.start_beat)))
+        .filter(|&s| s >= from_s)
+        .min_by(f64::total_cmp)
+}
+
+/// How much silence to play before `start_s` (`#START` or 0), so the first
+/// note comes `LEAD_IN_S` after singing starts. 0 when it already does.
+pub fn lead_in_s(song: &Song, start_s: f64) -> f64 {
+    first_note_s(song, start_s).map_or(0.0, |first| (LEAD_IN_S - (first - start_s)).max(0.0))
+}
+
 /// Where the preview in the song list starts: `#PREVIEWSTART`, else the medley
 /// start, else a quarter into the song. Pass the audio's length if known.
 pub fn preview_start_s(song: &Song, audio_length_s: Option<f64>) -> f64 {
@@ -85,6 +106,39 @@ mod tests {
         assert_eq!(video_time(&song, 10.0), 11.5);
         song.video_gap_s = -3.0;
         assert!(video_time(&song, 2.0) < 0.0);
+    }
+
+    #[test]
+    fn songs_that_start_singing_at_once_get_a_lead_in() {
+        // The first note at 2 s: one more second makes three.
+        let mut song = song(BASIC);
+        assert!((lead_in_s(&song, 0.0) - 1.0).abs() < 1e-9);
+        // At 0.2 s, like Freedom Call's "Farewell": 2.8 s.
+        song.gap_s = 0.2;
+        assert!((lead_in_s(&song, 0.0) - 2.8).abs() < 1e-9);
+        // Three seconds or more in: none.
+        song.gap_s = 3.0;
+        assert_eq!(lead_in_s(&song, 0.0), 0.0);
+        song.gap_s = 20.0;
+        assert_eq!(lead_in_s(&song, 0.0), 0.0);
+        // From #START: notes before it don't count. With the gap at 2 s the
+        // notes are at 2 s and 7 s; from 6 s the next is 1 s away.
+        song.gap_s = 2.0;
+        assert!((lead_in_s(&song, 6.0) - 2.0).abs() < 1e-9);
+        assert_eq!(first_note_s(&song, 6.0), Some(7.0));
+        // No notes after the start: nothing to wait for.
+        assert_eq!(lead_in_s(&song, 100.0), 0.0);
+    }
+
+    #[test]
+    fn the_earlier_part_of_a_duet_counts() {
+        let duet = song(
+            "#TITLE:T\n#ARTIST:A\n#MP3:a.mp3\n#BPM:300\n#GAP:0\n\
+             P1\n: 40 4 0 a\nP2\n: 10 4 0 b\nE\n",
+        );
+        // P2's note at beat 10 is at 0.5 s.
+        assert_eq!(first_note_s(&duet, 0.0), Some(0.5));
+        assert!((lead_in_s(&duet, 0.0) - 2.5).abs() < 1e-9);
     }
 
     #[test]

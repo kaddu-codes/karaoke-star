@@ -50,6 +50,9 @@ struct Track {
 pub struct Settings {
     pub start_s: f64,
     pub end_s: Option<f64>,
+    /// Seconds of silence before `start_s`. The frames the callback counts
+    /// run this far ahead of song time (`Playback::start_on`).
+    pub lead_s: f64,
     /// Where the first track's beat goes, each time it is found again.
     pub beats: Sender<Beat>,
 }
@@ -94,7 +97,7 @@ pub fn run(
                 decoder.duration_s().unwrap_or(0.0)
             );
         }
-        start_at(track, settings.start_s);
+        start_at(track, settings.start_s, settings.lead_s);
     }
     let longest_s = tracks
         .iter()
@@ -106,7 +109,7 @@ pub fn run(
 
     loop {
         match commands.try_recv() {
-            Ok(Command::Seek(seconds)) => seek(&mut tracks, &shared, seconds),
+            Ok(Command::Seek(seconds)) => seek(&mut tracks, &shared, seconds, settings.lead_s),
             Ok(Command::Stop) | Err(TryRecvError::Disconnected) => return,
             Err(TryRecvError::Empty) => {}
         }
@@ -120,7 +123,9 @@ pub fn run(
 
         if !busy {
             match commands.recv_timeout(IDLE_WAIT) {
-                Ok(Command::Seek(seconds)) => seek(&mut tracks, &shared, seconds),
+                Ok(Command::Seek(seconds)) => {
+                    seek(&mut tracks, &shared, seconds, settings.lead_s);
+                }
                 Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -132,10 +137,15 @@ fn seconds_to_frame(seconds: f64) -> u64 {
     (seconds.max(0.0) * f64::from(OUTPUT_RATE)).round() as u64
 }
 
-/// Positions a track's decoder, without talking to the callback. Used at the
-/// start, and inside `seek` once the callback has let go of the old samples.
-fn start_at(track: &mut Track, seconds: f64) {
+/// Positions a track's decoder at `seconds`, after `silence_s` of silence,
+/// without talking to the callback. Used at the start, and inside `seek`
+/// once the callback has let go of the old samples.
+fn start_at(track: &mut Track, seconds: f64, silence_s: f64) {
+    // The silence goes in the ring like decoded samples, ahead of them.
     track.pending.clear();
+    track
+        .pending
+        .resize(seconds_to_frame(silence_s) as usize * OUTPUT_CHANNELS, 0.0);
     track.pending_start = 0;
     track.next_frame = seconds_to_frame(seconds);
     track.source_done = track.decoder.is_none();
@@ -151,7 +161,8 @@ fn start_at(track: &mut Track, seconds: f64) {
     }
 }
 
-fn seek(tracks: &mut [Track], shared: &Shared, seconds: f64) {
+/// `seconds` may be before 0, down to `-lead_s`: that part is silence.
+fn seek(tracks: &mut [Track], shared: &Shared, seconds: f64, lead_s: f64) {
     // Tracks are no longer "ended" once we jump back; say so first, so the
     // mixer never sees an empty, ended ring and stops the song.
     for flag in &shared.track_ended {
@@ -159,7 +170,7 @@ fn seek(tracks: &mut [Track], shared: &Shared, seconds: f64) {
     }
     shared
         .seek_frame
-        .store(seconds_to_frame(seconds), Ordering::Release);
+        .store(seconds_to_frame(seconds + lead_s), Ordering::Release);
     let request = shared.seek_request.load(Ordering::Acquire).wrapping_add(1);
     shared.seek_request.store(request, Ordering::Release);
 
@@ -174,7 +185,7 @@ fn seek(tracks: &mut [Track], shared: &Shared, seconds: f64) {
     }
 
     for track in tracks {
-        start_at(track, seconds);
+        start_at(track, seconds.max(0.0), -seconds);
     }
 }
 

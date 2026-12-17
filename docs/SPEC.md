@@ -203,6 +203,8 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 
 **Background modes:** Video, Picture (`#BACKGROUND`, else a blurred cover), Plain (theme colour). Unless Video is on, the video file is not opened at all, except when it supplies the sound. `V` cycles Video, Picture and Plain during a song, skipping a mode the song has no files for. The choice can be remembered per song.
 
+**Lead-in:** the first note always comes at least 3 s after singing starts, so singers see it coming. A song whose first note (of any part, at or after `#START`) is sooner gets silence first: the mixer plays it like the music and the clock runs from below the start, so notes, lyrics, mics and scoring follow the audio clock as always. The video holds its first frame until the music begins. "Restart song" gives the lead-in again. The song list's preview and `play` have none.
+
 **Resume after pause:** count down 3, 2, 1 with the song still paused, then play on from exactly where it was paused. No rewind, so nothing is sung twice. The count runs on frame time because song time doesn't move during it.
 
 ## 6. Microphones and pitch

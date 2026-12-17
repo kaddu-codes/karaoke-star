@@ -71,6 +71,10 @@ pub struct Playback {
     /// The music's beat, found by the decoder as it goes.
     beats: Receiver<beats::Beat>,
     beat: Option<beats::Beat>,
+    /// Seconds of silence played before `start_s` (the lead-in). The frames
+    /// the mixer counts run this far ahead of song time, so they never go
+    /// below zero.
+    lead_s: f64,
 }
 
 impl Playback {
@@ -95,19 +99,26 @@ impl Playback {
         end_s: Option<f64>,
         origin: std::time::Instant,
     ) -> Result<Self> {
-        Playback::start_on(audio, tracks, (start_s, end_s), origin, None)
+        Playback::start_on(audio, tracks, (start_s, end_s), 0.0, origin, None)
     }
 
     /// Like `start_with_origin`, on the output named `output` (the
     /// "Output" setting). One that isn't there plays on the system's.
+    /// `lead_s` seconds of silence come first: the position starts at
+    /// `start_s - lead_s` and reaches `start_s` as the music begins.
     pub fn start_on(
         audio: &AudioSubsystem,
         tracks: &[TrackFile],
         (start_s, end_s): (f64, Option<f64>),
+        lead_s: f64,
         origin: std::time::Instant,
         output: Option<&str>,
     ) -> Result<Self> {
-        let start_frame = (start_s.max(0.0) * f64::from(OUTPUT_RATE)).round() as u64;
+        let start_s = start_s.max(0.0);
+        let lead_s = lead_s.max(0.0);
+        // Frames count from `lead_s` before song time 0, so the start in
+        // frames is `start_s - lead_s + lead_s`.
+        let start_frame = (start_s * f64::from(OUTPUT_RATE)).round() as u64;
         let shared = Arc::new(Shared::with_origin(tracks.len(), start_frame, origin));
 
         let ring_samples = (RING_SECONDS * f64::from(OUTPUT_RATE)) as usize * OUTPUT_CHANNELS;
@@ -169,6 +180,7 @@ impl Playback {
         let settings = Settings {
             start_s,
             end_s,
+            lead_s,
             beats: beat_sender,
         };
         let thread_shared = Arc::clone(&shared);
@@ -192,6 +204,7 @@ impl Playback {
             clock: SmoothClock::new(),
             beats,
             beat: None,
+            lead_s,
         })
     }
 
@@ -217,7 +230,12 @@ impl Playback {
     /// new samples, a few milliseconds later.
     pub fn seek(&mut self, seconds: f64) {
         debug!("seek to {seconds:.3} s");
-        let _ = self.commands.send(Command::Seek(seconds.max(0.0)));
+        let _ = self.commands.send(Command::Seek(seconds.max(-self.lead_s)));
+    }
+
+    /// The silence before the music, in seconds (`start_on`).
+    pub fn lead_s(&self) -> f64 {
+        self.lead_s
     }
 
     /// The song position in seconds. Call once per frame: it smooths the
@@ -225,7 +243,7 @@ impl Playback {
     pub fn position_s(&mut self) -> f64 {
         let now = self.shared.now_s();
         let report = self.shared.report();
-        let raw = raw_position_s(report, self.latency_frames, OUTPUT_RATE, now);
+        let raw = raw_position_s(report, self.latency_frames, OUTPUT_RATE, now) - self.lead_s;
         let running = !self.is_paused() && report.chunk_frames > 0;
         self.clock.update(raw, now, running)
     }

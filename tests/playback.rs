@@ -130,6 +130,56 @@ fn playback_on_the_dummy_driver() {
     assert!(!playback.is_finished());
     drop(playback);
 
+    // A lead-in: a second of silence, the clock running from -1 s into the
+    // music without a step back, and seeking into the silence again.
+    let mut playback = Playback::start_on(&audio, &tracks, (0.0, None), 1.0, Instant::now(), None)
+        .expect("starts");
+    let at_start = wait(&mut playback, Duration::from_millis(50));
+    println!("lead-in: started at {at_start:.3} s");
+    assert!((-1.05..-0.8).contains(&at_start), "started at {at_start}");
+    let (backwards, drift) = watch(&mut playback, Duration::from_millis(1500));
+    let after = playback.position_s();
+    println!(
+        "lead-in: at {after:.3} s after 1.5 s, drift {:+.1} ms",
+        drift * 1000.0
+    );
+    assert_eq!(backwards, 0.0, "the clock went backwards");
+    assert!(drift.abs() < DUMMY_DRIVER_DRIFT_S, "drift {drift}");
+    assert!(after > 0.4, "into the music at {after}");
+    assert_eq!(playback.underruns(), 0);
+    playback.seek(-0.5);
+    let landed = wait(&mut playback, Duration::from_millis(100));
+    assert!(
+        (-0.5..-0.35).contains(&landed),
+        "seek into the lead-in: {landed}"
+    );
+    // Below the lead-in it stops at its start.
+    playback.seek(-5.0);
+    let landed = wait(&mut playback, Duration::from_millis(100));
+    assert!(
+        (-1.0..-0.85).contains(&landed),
+        "seek before the lead-in: {landed}"
+    );
+    drop(playback);
+
+    // With #START, the silence comes before the start, not earlier music.
+    let mut playback = Playback::start_on(
+        &audio,
+        &tracks,
+        (25.0, Some(27.0)),
+        1.0,
+        Instant::now(),
+        None,
+    )
+    .expect("starts");
+    let at_start = wait(&mut playback, Duration::from_millis(50));
+    assert!((23.95..24.2).contains(&at_start), "started at {at_start}");
+    wait(&mut playback, Duration::from_millis(3300));
+    assert!(playback.is_finished(), "should have stopped at #END");
+    let at_end = playback.position_s();
+    assert!((at_end - 27.0).abs() < 0.03, "stopped at {at_end}");
+    drop(playback);
+
     // A missing file: no crash, the song just ends.
     let missing = [TrackFile {
         path: dir.join("missing.mp3"),
