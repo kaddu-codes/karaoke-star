@@ -24,3 +24,4 @@ install -Dm644 "$here/third-party-licenses.txt" "$licences/third-party-licenses.
 for licence in "$here"/../assets/fonts/*-OFL.txt; do
     install -Dm644 "$licence" "$share/licenses/karaoke-star/fonts/$(basename "$licence")"
 done
+install -Dm644 "$here/../assets/avatars/LICENSE" "$licences/fluent-emoji/LICENSE"

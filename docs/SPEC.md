@@ -72,7 +72,7 @@ GitHub Actions (`.github/workflows/build.yml`) builds every package. Run it by h
 src/
   main.rs            start-up, argument parsing, the `add-folder` command
   game.rs            the game loop: songs → players → singing → results → songs
-  avatars.rs         the built-in profile pictures, drawn from simple shapes (pure)
+  avatars.rs         the built-in profile pictures: Fluent Emoji animals on their backgrounds (pure)
   lib.rs             the modules below as a library, used by main.rs and tests
   check.rs           the `check` command
   play.rs            the `play` command: a song's audio and the clock, for testing
@@ -329,7 +329,7 @@ One card per connected mic: slot colour and shape, picture, name with arrows, be
 - The last line-up is preselected. Difficulty comes from the profile.
 - Default duet parts: two players take parts 1 and 2. With three or four, P1 and P2 take part 1, the others part 2. The part row shows the parts by their singers' names (`#P1`, `#P2` or `#DUETSINGERP1`, cut to fit), "Part 1" when the file names none. Hide the part row for normal songs. In a duet, each part that someone sings gets a lane.
 - Mics open when a song is picked, so the level bars move here. A mic sitting out stays open for the next song, ignored.
-- Y names a new singer for the focused card: a dialog with an on-screen keyboard (A to Z, Ä, Ö, Ü, ß, 0 to 9, dash, dot; Done stands out in the accent colour; A types, B deletes or closes, X space, Menu done; on a real keyboard Enter is done and Esc cancels). Names are unique, ignoring case. A new profile gets the next built-in picture (eight animals) and Medium. Changing a profile's difficulty here keeps it. Renaming, own pictures and deleting are in Settings › Profiles.
+- Y names a new singer for the focused card: a dialog with an on-screen keyboard (A to Z, Ä, Ö, Ü, ß, 0 to 9, dash, dot; Done stands out in the accent colour; A types, B deletes or closes, X space, Menu done; on a real keyboard Enter is done and Esc cancels). Names are unique, ignoring case. A new profile gets the next built-in picture (18 animals from Fluent Emoji, each on a background from where it lives) and Medium. Changing a profile's difficulty here keeps it. Renaming, own pictures and deleting are in Settings › Profiles.
 
 ### Singing (`05`)
 
@@ -412,7 +412,7 @@ Changes apply at once. Each section has its own reset. Look and Video show a liv
 - **Microphones:** the mics are open while this section shows. First what is for all mics: "Test mics" (section 6) and "Swap P1 and P2", which swaps the first two mics everywhere. Then a card per mic, P1 first, with a stripe of its player colour: its name, a level meter in the player's colour (-60 dB to 0 dB) with a mark for how loud a voice must be, and a sensitivity slider (60% is the pitch detector's -40 dB; each 20% more hears 10 dB quieter). Sensitivity is kept by mic name. Under it, the mic's delay, 0–500 ms in 5 ms steps, default 120, with what the last "Test mics" found for it in place of the help ("Not tested yet" before).
 - **Singing:** scoring, scroll speed, difficulty for guests. Scoring off: no live scores, nothing saved, and the results show "Thanks for singing!" with names only
 - **Library and controls:** song folders (each with its song count and Remove), "Add a song folder" (opens the system's folder window, used with the mouse; SDL's folder dialog), "Look for new songs", controller symbols, swap A and B, language (English, Deutsch: applies at once; its reset keeps the language). Changed folders are scanned again when the screen closes
-- **Profiles:** settings rows rather than the design's chip list and editor card, so it works like every other section with a controller. Profile (Left and Right go through them; the help shows its stars: whole stars of its best on each song, gold for Hard, silver for Medium, bronze for Easy), Name (Rename: the name dialog), Picture (the eight animals, then the files in `~/.local/share/karaoke-star/pictures/`), difficulty, "Delete profile" (asks "Delete this profile and all its scores?", Cancel or Delete), "New profile", and "Your own pictures" (Open folder: shows the folder in the system's file browser with `xdg-open`, making it first). The chosen profile's picture is shown beside the rows. No reset.
+- **Profiles:** settings rows rather than the design's chip list and editor card, so it works like every other section with a controller. Profile (Left and Right go through them; the help shows its stars: whole stars of its best on each song, gold for Hard, silver for Medium, bronze for Easy), Name (Rename: the name dialog), Picture (the 18 animals, then the files in `~/.local/share/karaoke-star/pictures/`), difficulty, "Delete profile" (asks "Delete this profile and all its scores?", Cancel or Delete), "New profile", and "Your own pictures" (Open folder: shows the folder in the system's file browser with `xdg-open`, making it first). The chosen profile's picture is shown beside the rows. No reset.
 
 All interface text is in `strings.rs`, in English; `strings::tr` gives the German (`strings/german.rs`, looked up by the English text) when German is chosen, and sentence-building functions check the language themselves. The developer screens (`widgets`, the results demo) stay English.
 

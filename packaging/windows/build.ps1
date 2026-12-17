@@ -28,7 +28,7 @@ $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"$' |
     Select-Object -First 1).Matches[0].Groups[1].Value
 $out = 'dist\Karaoke Star'
 Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
-New-Item -ItemType Directory -Force "$out\licenses\fonts", "$out\licenses\ffmpeg" | Out-Null
+New-Item -ItemType Directory -Force "$out\licenses\fonts", "$out\licenses\ffmpeg", "$out\licenses\fluent-emoji" | Out-Null
 Copy-Item target\release\karaoke-star.exe $out
 foreach ($name in 'avcodec', 'avformat', 'avutil', 'swresample', 'swscale') {
     Copy-Item "$ffmpeg\bin\$name-*.dll" $out
@@ -36,6 +36,7 @@ foreach ($name in 'avcodec', 'avformat', 'avutil', 'swresample', 'swscale') {
 Copy-Item packaging\icons\karaoke-star.ico $out
 Copy-Item LICENSE, CREDITS.md, packaging\third-party-licenses.txt "$out\licenses"
 Copy-Item assets\fonts\*-OFL.txt "$out\licenses\fonts"
+Copy-Item assets\avatars\LICENSE "$out\licenses\fluent-emoji"
 Copy-Item "$ffmpeg\LICENSE.txt" "$out\licenses\ffmpeg"
 
 Compress-Archive -Force -Path $out -DestinationPath "dist\Karaoke_Star-$version-windows-x64.zip"

@@ -17,6 +17,10 @@ Built into the program, each under the [SIL Open Font License 1.1](https://openf
 
 Every sound effect comes from the [Kaino Free SFX Library](https://kaino.dev/library/sfx), which dedicates its sounds to the public domain (CC0 1.0). No credit is needed, and they get one anyway. `assets/sounds/README.md` lists which sound is which.
 
+## Profile pictures
+
+The animals are from Microsoft's [Fluent Emoji](https://github.com/microsoft/fluentui-emoji), Flat style, under the MIT licence. `assets/avatars/README.md` lists which is which; the licence text is beside them.
+
 ## Libraries
 
 - [SDL 3](https://libsdl.org) (zlib licence) does the window, graphics, sound, microphones and controllers, including the controller database that makes so many pads work.
