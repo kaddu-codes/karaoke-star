@@ -855,6 +855,13 @@ pub struct Widgets {
     /// Profiles: the chosen profile's picture, right of the rows.
     pub portrait_size: f32,
     pub portrait_radius: f32,
+    /// Profiles › Picture: the grid of pictures to pick from, `picker_rows`
+    /// rows of `picker_columns` shown at once.
+    pub picker_columns: u32,
+    pub picker_rows: u32,
+    pub picker_tile: f32,
+    pub picker_gap: f32,
+    pub picker_radius: f32,
     pub title_size: f32,
     pub title_weight: u16,
     pub heading_size: f32,

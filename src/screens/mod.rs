@@ -2,6 +2,7 @@
 //! Milestone 3 has the first one; the stack of screens comes with the menus.
 
 pub mod covers;
+pub mod picture_grid;
 pub mod players;
 pub mod results;
 pub mod settings;

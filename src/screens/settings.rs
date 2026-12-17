@@ -29,6 +29,7 @@ use crate::library::thumbs::Picture;
 use crate::mictest::{self, Report, Step};
 use crate::scoring::Difficulty;
 use crate::screens::covers::Covers;
+use crate::screens::picture_grid::{GridEvent, PictureGrid};
 use crate::screens::sing::background::Mode;
 use crate::screens::sing::pause::draw_ask;
 use crate::screens::sing::view::ScrollSpeed;
@@ -830,6 +831,8 @@ pub struct SettingsScreen {
     from_keyboard: bool,
     /// "Delete this profile?": `true` when Delete is focused.
     ask: Option<bool>,
+    /// Picking the profile's picture from a grid.
+    picker: Option<PictureGrid>,
     /// The question coming in, and the section's page.
     ask_appear: Appear,
     page_appear: Appear,
@@ -881,6 +884,7 @@ impl SettingsScreen {
             dialog: None,
             from_keyboard: false,
             ask: None,
+            picker: None,
             ask_appear: Appear::default(),
             page_appear: Appear::default(),
             mic_test: None,
@@ -894,6 +898,14 @@ impl SettingsScreen {
     /// The hints for where focus is: Left and Right only on a control they
     /// change, and Back says where it leads.
     fn set_hints(&mut self) {
+        // The picture grid: pick one, or leave it as it was.
+        if self.picker.is_some() {
+            self.hints.set(&[
+                (Glyph::Action(Action::Confirm), strings::HINT_SELECT),
+                (Glyph::Action(Action::Back), strings::HINT_BACK),
+            ]);
+            return;
+        }
         let row = match self.focus {
             Target::Row(i) => self.rows.get(i),
             _ => None,
@@ -1213,6 +1225,27 @@ impl SettingsScreen {
         }
     }
 
+    /// Profiles › Picture: the grid of every picture, on the profile's.
+    fn open_picker(&mut self) {
+        let Some(person) = self.person() else {
+            return;
+        };
+        let choices = picture_choices(&self.facts.pictures, &person.profile.avatar);
+        let at = choices
+            .iter()
+            .position(|a| *a == person.profile.avatar)
+            .unwrap_or(0);
+        let named = choices
+            .into_iter()
+            .map(|a| {
+                let name = picture_name(&a);
+                (a, name)
+            })
+            .collect();
+        let title = strings::tr(strings::PROFILE_PICTURE);
+        self.picker = Some(PictureGrid::new(title, named, at, &self.theme));
+    }
+
     fn person(&self) -> Option<&Person> {
         self.facts.people.get(self.facts.person)
     }
@@ -1329,6 +1362,22 @@ impl SettingsScreen {
             self.on_ask(press, records, writer);
             return SettingsNext::Stay;
         }
+        if let Some(picker) = &mut self.picker {
+            match picker.handle(press.action, &self.theme) {
+                GridEvent::Stay => {}
+                GridEvent::Cancel => self.picker = None,
+                GridEvent::Picked(at) => {
+                    self.picker = None;
+                    self.change(
+                        RowId::Picture,
+                        &Control::Cycle(Vec::new(), at),
+                        records,
+                        writer,
+                    );
+                }
+            }
+            return SettingsNext::Stay;
+        }
         match press.action {
             // Back goes up a level: from a row to the sections, from the
             // sections to the songs.
@@ -1405,6 +1454,7 @@ impl SettingsScreen {
                             );
                             self.dialog = Some((None, dialog));
                         }
+                        RowId::Picture => self.open_picker(),
                         RowId::DeleteProfile => {
                             self.ask = Some(false);
                             self.ask_appear.restart();
@@ -1906,6 +1956,9 @@ impl SettingsScreen {
 
         if let Some((_, dialog)) = &mut self.dialog {
             dialog.draw(list, text, theme, symbols, (list.width, list.height));
+        }
+        if let Some(picker) = &mut self.picker {
+            picker.draw(list, text, theme, covers, (list.width, list.height));
         }
         if let Some(yes) = self.ask {
             let p = &theme.pause;
