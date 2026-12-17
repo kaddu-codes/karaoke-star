@@ -473,6 +473,7 @@ Screens receive actions. Symbols follow the controller used last, or show keyboa
 - Elements with a button of their own show it, as a key cap like the hint bar's: X on the search field while the keyboard is closed, B before "Clear", A on Sing, Y on Surprise me, B and Menu on the players screen's footer buttons, and X, B and Menu on the keyboards' Space, Delete and Done.
 - PlayStation's ✕ ○ □ △, the Xbox and Steam ☰, the arrows and ⌫ are drawn as shapes in the cap's ink (sizes from the theme), as the fonts don't all have them; a cap with one symbol is round. So is the ♪ before the start screen's song.
 - Every menu screen shows the available buttons in a hint bar. Symbols follow the controller used last, or keys after the keyboard; the "controller symbols" setting (Auto, Xbox, PlayStation, Nintendo, Steam) can fix them. Steam Deck and Steam Controller are known by name; other types come from SDL.
+- A controller SDL finds but has no button layout for can't be used. The log names it with its GUID ("controller not usable"), which is what a mapping for it needs.
 - If Steam runs in the background, one controller may appear twice, or with the wrong type. The same action from another controller within 40 ms is ignored as a duplicate, and the symbol setting fixes a wrong type.
 - `karaoke-star widgets` is a test screen laid out like the settings: every shared widget, a "Last button" line that names each press and its controller, and working Controls rows (symbols, swap A and B).
 

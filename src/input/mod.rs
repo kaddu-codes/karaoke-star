@@ -14,7 +14,7 @@ use std::time::Instant;
 use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button, GamepadType};
 use sdl3::keyboard::{Keycode, Mod};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use glyphs::{PadKind, SymbolSetting, Symbols};
 use repeat::{Direction, Echoes, Repeat};
@@ -104,6 +104,8 @@ struct Pad {
 
 pub struct Input {
     subsystem: Option<sdl3::GamepadSubsystem>,
+    /// To name a device SDL sees but has no button layout for.
+    joysticks: Option<sdl3::JoystickSubsystem>,
     pads: Vec<Pad>,
     repeat: Repeat<Held>,
     /// Keys and buttons down now, with their actions: for holds that
@@ -130,6 +132,7 @@ impl Input {
         };
         Input {
             subsystem,
+            joysticks: sdl.joystick().ok(),
             pads: Vec::new(),
             repeat: Repeat::default(),
             down: Vec::new(),
@@ -166,6 +169,10 @@ impl Input {
             }
             Event::GamepadAdded { which, .. } => {
                 self.open(which);
+                None
+            }
+            Event::JoyDeviceAdded { which, .. } => {
+                self.report_unknown(which);
                 None
             }
             Event::GamepadRemoved { which, .. } => {
@@ -216,8 +223,15 @@ impl Input {
                 self.down.retain(|(held, _)| *held != Held::Key(key));
                 None
             }
+            Event::JoyButtonDown {
+                which, button_idx, ..
+            } => {
+                debug!("joystick {which}: raw button {button_idx}");
+                None
+            }
             Event::GamepadButtonDown { which, button, .. } => {
                 let id = which.raw();
+                debug!("controller {id}: {button:?}");
                 let pad = self.pads.iter().find(|p| p.id == id)?;
                 let action = from_button(button, pad.kind.confirm_is_east() ^ self.swap_confirm)?;
                 let device = Device::Pad {
@@ -328,6 +342,26 @@ impl Input {
         }
     }
 
+    /// Every controller arrives as a joystick first; one SDL knows the
+    /// buttons of arrives as a gamepad too. One it doesn't can't be used:
+    /// say so, with what a mapping for it needs.
+    fn report_unknown(&self, which: sdl3::joystick::JoystickId) {
+        let (Some(gamepads), Some(joysticks)) = (&self.subsystem, &self.joysticks) else {
+            return;
+        };
+        if gamepads.is_gamepad(which) {
+            return;
+        }
+        match joysticks.open(which) {
+            Ok(joystick) => warn!(
+                "controller not usable: {} (GUID {}): SDL doesn't know its buttons",
+                joystick.name(),
+                joystick.guid()
+            ),
+            Err(error) => warn!("a controller was found but could not be opened: {error}"),
+        }
+    }
+
     fn open(&mut self, which: sdl3::joystick::JoystickId) {
         let Some(subsystem) = &self.subsystem else {
             return;
@@ -348,6 +382,12 @@ impl Input {
                 };
                 let kind = PadKind::from_name(&name, reported);
                 info!("controller connected: {name} ({kind:?} symbols)");
+                // What a controller that connects but does nothing needs.
+                debug!(
+                    "controller {name}: GUID {}, mapping {:?}",
+                    subsystem.guid_for_id(which),
+                    gamepad.mapping()
+                );
                 self.pads.push(Pad {
                     _gamepad: gamepad,
                     id: which.raw(),
