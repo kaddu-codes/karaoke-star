@@ -2433,20 +2433,16 @@ fn draw_preview(
     // The lyrics: the sung word in P1's colour.
     let lyric = TextStyle::new(theme.lyrics.size * k, theme.lyrics.weight);
     let next = TextStyle::new(theme.lyrics.next_size * k, sing.next_weight);
-    let sung_w = cache
-        .get(text, strings::tr(strings::PREVIEW_LYRIC_SUNG), lyric)
-        .width;
-    let rest_w = cache
-        .get(text, strings::tr(strings::PREVIEW_LYRIC), lyric)
-        .width;
+    let sung_w = cache.get(text, strings::PREVIEW_LYRIC_SUNG, lyric).width;
+    let rest_w = cache.get(text, strings::PREVIEW_LYRIC, lyric).width;
     let line_x = rect.x + (rect.w - sung_w - rest_w) / 2.0;
     let line_y = rect.y + sing.line_y * k;
     let p1 = theme.players.colors[0];
-    let sung = cache.get(text, strings::tr(strings::PREVIEW_LYRIC_SUNG), lyric);
+    let sung = cache.get(text, strings::PREVIEW_LYRIC_SUNG, lyric);
     text.draw(list, sung, line_x, line_y, |_| p1);
-    let rest = cache.get(text, strings::tr(strings::PREVIEW_LYRIC), lyric);
+    let rest = cache.get(text, strings::PREVIEW_LYRIC, lyric);
     text.draw(list, rest, line_x + sung_w, line_y, |_| theme.ui.text);
-    let next_block = cache.get(text, strings::tr(strings::PREVIEW_NEXT), next);
+    let next_block = cache.get(text, strings::PREVIEW_NEXT, next);
     let next_x = rect.x + (rect.w - next_block.width) / 2.0;
     text.draw(list, next_block, next_x, rect.y + sing.next_y * k, |_| {
         theme.ui.text_soft

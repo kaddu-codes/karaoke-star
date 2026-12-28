@@ -482,6 +482,7 @@ pub const HINT_REMOVE: &str = "Remove";
 pub const NO_FOLDERS: &str = "No song folders yet";
 pub const FOLDER_MISSING: &str = "This folder can't be found";
 pub const PREVIEW_TITLE: &str = "Windows of Gold";
+// A made-up song, never translated: "Hold" is also a button hint.
 pub const PREVIEW_LYRIC_SUNG: &str = "Hold";
 pub const PREVIEW_LYRIC: &str = " the night a little longer";
 pub const PREVIEW_NEXT: &str = "Every window turns to gold";
