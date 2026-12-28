@@ -586,7 +586,10 @@ pub struct Players {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Notes {
+    /// A bar's height when a semitone is `sing.semitone`, and the least it
+    /// shrinks to in a song with a wide range.
     pub bar_height: f32,
+    pub min_bar_height: f32,
     pub bar_radius: f32,
     pub outline: f32,
     pub track: Rgba,
@@ -595,6 +598,10 @@ pub struct Notes {
     pub gold_track: Rgba,
     pub glow_radius: f32,
     pub lane_background: Rgba,
+    /// Over the lane only when a video, picture or the visualiser is
+    /// behind it, and how far its edges fade out.
+    pub lane_shade: Rgba,
+    pub lane_shade_edge: f32,
     pub pitch_line: Rgba,
     pub phrase_line: Rgba,
     pub now_line: Rgba,
@@ -727,11 +734,14 @@ pub struct Defaults {
     pub syllables_on_notes: bool,
     /// "Text and bars: Large" makes lyrics and note bars this much bigger.
     pub large_scale: f32,
-    /// The syllables above note bars, and how far above.
+    /// The syllables on note bars, the least they shrink to in fast
+    /// passages, and the edge around their letters.
     pub syllable_size: f32,
+    pub syllable_min_size: f32,
     pub syllable_weight: u16,
-    pub syllable_gap: f32,
     pub syllable: Rgba,
+    pub syllable_edge: Rgba,
+    pub syllable_edge_width: f32,
 }
 
 /// The visualiser behind the notes of songs without a video.
@@ -1145,9 +1155,11 @@ impl Theme {
         sing.crown_width *= k;
         self.notes.marker_ring *= k;
         self.notes.bar_height *= k;
+        self.notes.min_bar_height *= k;
         self.notes.bar_radius *= k;
         self.notes.marker_size *= k;
         self.defaults.syllable_size *= k;
+        self.defaults.syllable_min_size *= k;
         self
     }
 

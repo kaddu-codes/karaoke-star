@@ -155,7 +155,7 @@ pub fn word(en: &str) -> Option<&'static str> {
         "Normal" => "Normal",
         "Large" => "Groß",
         "Syllables on the notes" => "Silben auf den Noten",
-        "Small words above each bar" => "Kleine Wörter über jedem Balken",
+        "Each word on its bar" => "Jedes Wort auf seinem Balken",
         "Controller symbols" => "Controller-Symbole",
         "Auto: the last one used" => "Auto: der zuletzt benutzte",
         "Swap A and B" => "A und B tauschen",

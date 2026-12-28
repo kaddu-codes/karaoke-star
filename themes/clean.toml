@@ -27,8 +27,9 @@ label = ["#ff9a94", "#8fceff", "#9fe3b4", "#d5bfff"]
 on_color = "#0b1a28"
 
 [notes]
-bar_height = 14
-bar_radius = 7
+bar_height = 26
+min_bar_height = 18       # in songs with a wide range
+bar_radius = 13
 outline = 1.5
 track = "#ffffff33"
 edge = "#ffffff61"
@@ -36,11 +37,13 @@ gold = "#ffdf8a"
 gold_track = "#ffdf8a3d"
 glow_radius = 18
 lane_background = "#00000000"
+lane_shade = "#070d1673"   # only with a video, picture or the visualiser behind
+lane_shade_edge = 36
 pitch_line = "#ffffff17"
 phrase_line = "#ffffff47"
 now_line = "#ffffff73"
 now_line_width = 2
-marker_size = 18
+marker_size = 24
 marker = "#ffffff"
 marker_glow = 22
 marker_ring = 0
@@ -71,10 +74,12 @@ glow_radius = 10
 video_dim = 50
 syllables_on_notes = false
 large_scale = 1.25
-syllable_size = 11
+syllable_size = 20
+syllable_min_size = 13    # in fast passages
 syllable_weight = 600
-syllable_gap = 3
-syllable = "#ffffffb3"
+syllable = "#ffffff"
+syllable_edge = "#070d16"
+syllable_edge_width = 1.5
 
 # The singing screen, SPEC section 8. Positions are from the top-left of the
 # 1280x720 design; other window shapes extend the width and centre the height.
@@ -94,7 +99,7 @@ label_gap = 12
 lane_top = 108
 lane_bottom = 486
 lane_gap = 42             # between two lanes
-semitone = 12             # one semitone at most; smaller if the song's range needs it
+semitone = 20             # one semitone at most; smaller if the song's range needs it
 min_semitone = 5
 pitch_line_every = 2      # semitones between the horizontal lines
 note_gap = 5              # space between notes that touch

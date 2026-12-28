@@ -214,7 +214,7 @@ struct Lane {
     notes: TimedVoice,
     view: PitchView,
     /// Note bars' height and corner radius in this lane: the theme's,
-    /// shrunk with the semitone when the song's range needs it.
+    /// smaller when the song's range needs it.
     bar: f32,
     bar_radius: f32,
     color: Rgba,
@@ -344,7 +344,7 @@ pub struct SingScreen {
     has_vocals: bool,
     state: State,
     position_s: f64,
-    /// Syllables above the note bars.
+    /// Syllables on the note bars.
     syllables: TextCache,
     /// "Skip intro" and "Skip outro", and the button that does it.
     skip_labels: TextCache,
@@ -1085,6 +1085,20 @@ impl SingScreen {
                 let rule = Shape::filled(lane.color).faded(alpha);
                 list.rect(0.0, lane_top, list.width, sing.lane_rule, &rule);
             }
+            // The sung blocks, the words on them, then the markers.
+            let mut hitting_gold = [false; 4];
+            for &index in &lane.singers {
+                if let Some(singer) = self.singers.get(index) {
+                    hitting_gold[singer.slot.min(3)] = draw_blocks(
+                        list,
+                        theme,
+                        lane,
+                        (index, singer),
+                        &geometry,
+                        &mut self.blocks,
+                    );
+                }
+            }
             if self.settings.syllables {
                 draw_syllables(
                     list,
@@ -1100,14 +1114,8 @@ impl SingScreen {
                 let Some(singer) = self.singers.get(index) else {
                     continue;
                 };
-                let golden = draw_singer(
-                    list,
-                    theme,
-                    lane,
-                    (index, singer),
-                    &geometry,
-                    &mut self.blocks,
-                );
+                let golden = draw_marker(list, theme, lane, singer, &geometry)
+                    .filter(|_| hitting_gold[singer.slot.min(3)]);
                 if self.state != State::Playing {
                     continue;
                 }
@@ -1442,19 +1450,25 @@ fn voice_name(song: &Song, index: usize) -> String {
         .unwrap_or_else(|| strings::part(voice.number))
 }
 
-/// Height of each lane in design units.
-/// How tall a semitone is in a lane `height` high, for notes spanning
-/// `range` semitones: the theme's size, or smaller so the whole range fits
-/// without the view moving, but never below the theme's minimum. The bars
-/// shrink in step, and half a bar is kept free at the top and bottom:
-/// `height = range * semitone + bar`.
-fn semitone_for(theme: &Theme, height: f32, range: i32) -> f32 {
+/// How tall a semitone and a note bar are in a lane `height` high, for
+/// notes spanning `range` semitones: the theme's sizes, or smaller so the
+/// whole range fits without the view moving, but never below the theme's
+/// least. The bars shrink in step down to their own least, and half a bar
+/// is kept free at the top and bottom: `height = range * semitone + bar`.
+fn note_sizes(theme: &Theme, height: f32, range: i32) -> (f32, f32) {
     let sing = &theme.sing;
-    let bar_per_semitone = theme.notes.bar_height / sing.semitone;
-    let fits = height / (range.max(0) as f32 + bar_per_semitone);
-    fits.clamp(sing.min_semitone.min(sing.semitone), sing.semitone)
+    let most = theme.notes.bar_height;
+    let least = theme.notes.min_bar_height.min(most);
+    let range = range.max(0) as f32;
+    let mut semitone = height / (range + most / sing.semitone);
+    if semitone * most / sing.semitone < least {
+        semitone = (height - least) / range.max(1.0);
+    }
+    let semitone = semitone.clamp(sing.min_semitone.min(sing.semitone), sing.semitone);
+    (semitone, (semitone * most / sing.semitone).max(least))
 }
 
+/// Height of each lane in design units.
 fn lane_height(theme: &Theme, lanes: usize) -> f32 {
     let sing = &theme.sing;
     let total = sing.lane_bottom - sing.lane_top;
@@ -1528,17 +1542,17 @@ fn lane_y(lane: &Lane, g: &LaneGeometry, pitch: f64) -> f32 {
     g.top + bar / 2.0 + (1.0 - height) * usable
 }
 
-/// A singer's blocks and, while they are heard, their marker on the "now"
-/// line. Colours and shapes by slot (rule 8). Singers who share a lane each
-/// get their part of the bar's height (SPEC section 8).
-fn draw_singer(
+/// A singer's blocks, in their slot's colour (rule 8). Singers who share a
+/// lane each get their part of the bar's height (SPEC section 8). True
+/// while a golden note is being hit.
+fn draw_blocks(
     list: &mut DrawList,
     theme: &Theme,
     lane: &Lane,
     (index, singer): (usize, &Singer),
     g: &LaneGeometry,
     blocks: &mut Vec<SungBlock>,
-) -> Option<(f32, f32)> {
+) -> bool {
     let notes = &theme.notes;
     let gap = theme.sing.note_gap;
     let slot = singer.slot.min(3);
@@ -1572,6 +1586,25 @@ fn draw_singer(
         let shape = Shape::rounded(fill, radius.min((end_x - x) / 2.0));
         list.rect(x, top, end_x - x, height, &shape);
     }
+    // The newest block reaches the tip.
+    blocks
+        .last()
+        .is_some_and(|b| b.golden && b.on_note && tip_s - b.end_s < GOLD_STREAM_GAP_S)
+}
+
+/// A singer's marker on the "now" line while they are heard, and where it
+/// is. Its shape and colour go by slot (rule 8).
+fn draw_marker(
+    list: &mut DrawList,
+    theme: &Theme,
+    lane: &Lane,
+    singer: &Singer,
+    g: &LaneGeometry,
+) -> Option<(f32, f32)> {
+    let notes = &theme.notes;
+    let slot = singer.slot.min(3);
+    let color = theme.players.colors[slot];
+    let tip_s = g.time_s - singer.delay_s - singer.lag_s;
     let pitch = singer.sung.marker_at(tip_s)?;
     let y = lane_y(lane, g, pitch);
     let shape = MarkerShape::for_slot(slot);
@@ -1588,11 +1621,7 @@ fn draw_singer(
         let inner = (notes.marker_size - 2.0 * notes.marker_ring).max(0.0);
         list.marker((g.now_x, y), inner, shape, color, 0.0, color);
     }
-    // A golden note being hit right now: the newest block reaches the tip.
-    let hitting_gold = blocks
-        .last()
-        .is_some_and(|b| b.golden && b.on_note && tip_s - b.end_s < GOLD_STREAM_GAP_S);
-    hitting_gold.then_some((g.now_x, y))
+    Some((g.now_x, y))
 }
 
 /// A golden note of this lane that has just ended and that `singer` hit as
@@ -1676,16 +1705,14 @@ fn build_lanes(theme: &Theme, song: &Song, parts: &[usize], text: &mut Text) -> 
             let label = song
                 .is_duet()
                 .then(|| text.layout(&voice_name(song, spec.voice), label_style));
-            let semitone = semitone_for(theme, height, timed.pitch_range());
-            let scale = semitone / sing.semitone;
-            let bar = theme.notes.bar_height * scale;
+            let (semitone, bar) = note_sizes(theme, height, timed.pitch_range());
             let span = f64::from((height - bar) / semitone);
             Some(Lane {
                 voice: spec.voice,
                 singers: spec.singers,
                 view: PitchView::new(&timed, span),
                 bar,
-                bar_radius: theme.notes.bar_radius * scale,
+                bar_radius: theme.notes.bar_radius * bar / theme.notes.bar_height,
                 notes: timed,
                 color: theme.players.colors[spec.voice.min(3)],
                 label,
@@ -1699,6 +1726,14 @@ fn draw_lane(list: &mut DrawList, theme: &Theme, lane: &Lane, g: &LaneGeometry, 
     let notes = &theme.notes;
     let bar = lane.bar;
     let y_of = |pitch: f64| lane_y(lane, g, pitch);
+    // Over a video, picture or the visualiser: a shade with soft edges.
+    if list.backdrop.is_some() && notes.lane_shade.a > 0.0 {
+        let soft = notes.lane_shade_edge;
+        let shade = Shape::filled(notes.lane_shade).with_glow(soft, notes.lane_shade);
+        // Its ends are outside the window.
+        let width = list.width + 2.0 * soft;
+        list.rect(-soft, g.top, width, g.height, &shade.faded(alpha));
+    }
     if notes.lane_background.a > 0.0 {
         list.rect(
             0.0,
@@ -1738,7 +1773,8 @@ fn draw_lane(list: &mut DrawList, theme: &Theme, lane: &Lane, g: &LaneGeometry, 
             break;
         }
         let width = ((note.end_s - note.start_s) * g.pps) as f32 - sing.note_gap;
-        let width = width.max(bar);
+        // A very short note stays visible, without covering the next.
+        let width = width.max(bar / 2.0);
         if x + width < 0.0 {
             continue;
         }
@@ -1748,7 +1784,8 @@ fn draw_lane(list: &mut DrawList, theme: &Theme, lane: &Lane, g: &LaneGeometry, 
         } else {
             (notes.track, notes.edge)
         };
-        let mut shape = Shape::rounded(track, lane.bar_radius).with_outline(notes.outline, edge);
+        let mut shape = Shape::rounded(track, lane.bar_radius.min(width / 2.0))
+            .with_outline(notes.outline, edge);
         match note.kind {
             NoteKind::Rap | NoteKind::GoldenRap => shape = shape.with_hatch(sing.hatch_spacing),
             // Freestyle is never scored: hatched and fainter.
@@ -1762,7 +1799,8 @@ fn draw_lane(list: &mut DrawList, theme: &Theme, lane: &Lane, g: &LaneGeometry, 
     }
 }
 
-/// "Syllables on the notes": each bar's syllable just above it.
+/// "Syllables on the notes": each bar's syllable inside it. One longer than
+/// its bar goes on past the end, smaller if it would reach the next note.
 fn draw_syllables(
     list: &mut DrawList,
     text: &mut Text,
@@ -1773,20 +1811,57 @@ fn draw_syllables(
     cache: &mut TextCache,
 ) {
     let d = &theme.defaults;
-    let style = TextStyle::new(d.syllable_size, d.syllable_weight);
-    for (note, syllable) in lane.notes.notes.iter().zip(&lane.notes.syllables) {
+    let gap = theme.sing.note_gap;
+    let notes = &lane.notes.notes;
+    for (i, (note, syllable)) in notes.iter().zip(&lane.notes.syllables).enumerate() {
         let x = g.x_of(note.start_s);
         if x > list.width {
             break;
         }
-        if syllable.is_empty() || g.x_of(note.end_s) < 0.0 {
+        let bar_width = g.x_of(note.end_s) - gap - x;
+        let room = notes
+            .get(i + 1)
+            .map_or(f32::INFINITY, |next| g.x_of(next.start_s) - gap - x);
+        // Off the left edge, even if it goes on past its bar.
+        if syllable.is_empty() || x + bar_width.max(room.min(list.width)) < 0.0 {
             continue;
         }
-        let block = cache.get(text, syllable, style);
-        let y =
-            lane_y(lane, g, f64::from(note.pitch)) - lane.bar / 2.0 - d.syllable_gap - block.height;
+        let full = TextStyle::new(d.syllable_size, d.syllable_weight);
+        let width = cache.get(text, syllable, full).width;
+        let size = syllable_size(d.syllable_size, d.syllable_min_size, width, room);
+        let block = cache.get(text, syllable, TextStyle::new(size, d.syllable_weight));
+        let x = x + ((bar_width - block.width) / 2.0).max(0.0);
+        let y = lane_y(lane, g, f64::from(note.pitch)) - block.height / 2.0;
+        // A dark edge, so it reads on any bar, fill and background.
+        let edge = d.syllable_edge.faded(alpha);
+        let out = d.syllable_edge_width;
+        for (dx, dy) in EDGE_AROUND {
+            text.draw(list, block, x + dx * out, y + dy * out, |_| edge);
+        }
         text.draw(list, block, x, y, |_| d.syllable.faded(alpha));
     }
+}
+
+/// Where the copies that make a syllable's edge go, in edge widths.
+const EDGE_AROUND: [(f32, f32); 8] = [
+    (1.0, 0.0),
+    (-1.0, 0.0),
+    (0.0, 1.0),
+    (0.0, -1.0),
+    (0.7, 0.7),
+    (-0.7, 0.7),
+    (0.7, -0.7),
+    (-0.7, -0.7),
+];
+
+/// The size for a syllable `width` wide at `full` size, with `room` until
+/// the next note: smaller to fit, but never below `least`. In half steps,
+/// so few sizes are laid out.
+fn syllable_size(full: f32, least: f32, width: f32, room: f32) -> f32 {
+    if width <= room {
+        return full;
+    }
+    ((full * room / width) * 2.0).floor().max(least * 2.0) / 2.0
 }
 
 #[cfg(test)]
@@ -1794,22 +1869,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn semitones_shrink_so_the_range_fits() {
-        let theme = Theme::clean();
-        let sing = &theme.sing;
-        let bar_per_semitone = theme.notes.bar_height / sing.semitone;
-        let fill = |height: f32, range: i32| {
-            let semitone = semitone_for(&theme, height, range);
-            range as f32 * semitone + bar_per_semitone * semitone
-        };
-        // A narrow song keeps the theme's size.
-        assert_eq!(semitone_for(&theme, 378.0, 10), sing.semitone);
-        // A wide one shrinks to fill the lane exactly.
-        let semitone = semitone_for(&theme, 168.0, 20);
-        assert!(semitone < sing.semitone);
-        assert!((fill(168.0, 20) - 168.0).abs() < 1e-3);
-        // But not below the minimum: then the view glides as before.
-        assert_eq!(semitone_for(&theme, 168.0, 40), sing.min_semitone);
+    fn notes_shrink_so_the_range_fits() {
+        for theme in [Theme::clean(), Theme::arcade(), Theme::jukebox()] {
+            let (sing, notes) = (&theme.sing, &theme.notes);
+            // A narrow song gets the theme's sizes.
+            let sizes = note_sizes(&theme, 378.0, 8);
+            assert_eq!(sizes, (sing.semitone, notes.bar_height));
+            // A wider one fills the lane exactly, bars shrinking in step
+            // and then staying at their least.
+            for (height, range) in [(400.0, 24), (168.0, 12), (168.0, 20)] {
+                let (semitone, bar) = note_sizes(&theme, height, range);
+                assert!(semitone < sing.semitone);
+                assert!(bar >= notes.min_bar_height && bar < notes.bar_height);
+                assert!((range as f32 * semitone + bar - height).abs() < 1e-3);
+            }
+            // But not below the minimum: then the view glides.
+            let (semitone, _) = note_sizes(&theme, 168.0, 40);
+            assert_eq!(semitone, sing.min_semitone);
+        }
+    }
+
+    #[test]
+    fn long_syllables_shrink_to_their_room() {
+        assert_eq!(syllable_size(20.0, 13.0, 40.0, f32::INFINITY), 20.0);
+        assert_eq!(syllable_size(20.0, 13.0, 40.0, 40.0), 20.0);
+        assert_eq!(syllable_size(20.0, 13.0, 40.0, 33.0), 16.5);
+        assert_eq!(syllable_size(20.0, 13.0, 40.0, 5.0), 13.0);
     }
 
     #[test]
@@ -1824,8 +1909,7 @@ mod tests {
         let song = crate::song::parse(text.as_bytes()).expect("parses").song;
         let timed = TimedVoice::new(&song, &song.voices[0]);
         let height = lane_height(&theme, 2);
-        let semitone = semitone_for(&theme, height, timed.pitch_range());
-        let bar = theme.notes.bar_height * semitone / theme.sing.semitone;
+        let (semitone, bar) = note_sizes(&theme, height, timed.pitch_range());
         let view = PitchView::new(&timed, f64::from((height - bar) / semitone));
         for t in [0.0, 3.0, 6.0, 9.0] {
             assert!(

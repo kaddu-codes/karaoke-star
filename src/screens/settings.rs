@@ -2365,9 +2365,11 @@ fn draw_preview(
         .syllables_on_notes
         .unwrap_or(facts.theme_syllables);
     let syllable_style = TextStyle::new(
-        theme.defaults.syllable_size * k * 2.0,
+        theme.defaults.syllable_size * k * 1.4,
         theme.defaults.syllable_weight,
     );
+    // Drawn over the sung blocks.
+    let mut words: Vec<(f32, f32, &str)> = Vec::new();
     for lane in 0..2 {
         let top = rect.y + sing.lane_top * k + lane as f32 * (lane_h + sing.lane_gap * k);
         let y_of = |step: i32| top + lane_h - (step as f32 + 1.0) * lane_h / 8.0;
@@ -2384,9 +2386,7 @@ fn draw_preview(
             let shape = Shape::rounded(track, bar / 2.0).with_outline(notes.outline * k, edge);
             list.rect(x, y - bar / 2.0, width, bar, &shape);
             if syllables && let Some(word) = strings::PREVIEW_SYLLABLES.get(n) {
-                let block = cache.get(text, word, syllable_style);
-                let ink = theme.defaults.syllable;
-                text.draw(list, block, x, y - bar / 2.0 - block.height, |_| ink);
+                words.push((x, y, *word));
             }
         }
         // The singer: a block on the note being hit and the marker.
@@ -2429,6 +2429,11 @@ fn draw_preview(
                 list.rect(sx - spark / 2.0, sy - spark / 2.0, spark, spark, &shape);
             }
         }
+    }
+    for (x, y, word) in words {
+        let block = cache.get(text, word, syllable_style);
+        let ink = theme.defaults.syllable;
+        text.draw(list, block, x + bar / 4.0, y - block.height / 2.0, |_| ink);
     }
     list.rect(
         now_x - notes.now_line_width * k / 2.0,

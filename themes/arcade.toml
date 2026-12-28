@@ -27,8 +27,9 @@ label = ["#ff5252", "#3fb6ff", "#3fe07a", "#cfa4ff"]
 on_color = "#1a0738"
 
 [notes]
-bar_height = 22
-bar_radius = 8
+bar_height = 34
+min_bar_height = 22       # in songs with a wide range
+bar_radius = 12
 outline = 3
 track = "#4a2a8c"
 edge = "#b79cf0"
@@ -36,11 +37,13 @@ gold = "#ffd42e"
 gold_track = "#6b4a1c"
 glow_radius = 0
 lane_background = "#1a0738db"
+lane_shade = "#00000000"   # only with a video, picture or the visualiser behind
+lane_shade_edge = 36
 pitch_line = "#ffffff1f"
 phrase_line = "#ffffff4d"
 now_line = "#ffffff"
 now_line_width = 6
-marker_size = 32
+marker_size = 36
 marker = "#ffffff"
 marker_glow = 0
 marker_ring = 5
@@ -71,10 +74,12 @@ glow_radius = 10
 video_dim = 0
 syllables_on_notes = true
 large_scale = 1.25
-syllable_size = 11
+syllable_size = 20
+syllable_min_size = 13    # in fast passages
 syllable_weight = 400
-syllable_gap = 3
-syllable = "#ffffffcc"
+syllable = "#ffffff"
+syllable_edge = "#1a0738"
+syllable_edge_width = 1.5
 
 # The singing screen, design 05-singing-arcade.
 [sing]
@@ -93,7 +98,7 @@ label_gap = 12
 lane_top = 86
 lane_bottom = 494
 lane_gap = 44
-semitone = 12
+semitone = 20
 min_semitone = 5
 pitch_line_every = 2
 note_gap = 5
