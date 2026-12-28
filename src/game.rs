@@ -1801,67 +1801,6 @@ fn update_preview(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::scoring::Outcome;
-    use crate::screens::sing::PlayerResult;
-
-    fn result(slot: usize, total: u32) -> PlayerResult {
-        PlayerResult {
-            slot,
-            voice: 0,
-            difficulty: Difficulty::Medium,
-            outcome: Outcome {
-                total,
-                ..Outcome::default()
-            },
-            earned: Vec::new(),
-            highlight: None,
-        }
-    }
-
-    #[test]
-    fn only_profiles_with_points_are_saved_and_judged() {
-        let mut records = Records::default();
-        let mika = records.new_profile("Mika", 8);
-        records.profiles.push(mika);
-        records.performances.push(Performance {
-            profile_id: 1,
-            song_hash: "song".to_owned(),
-            score: 4000,
-            difficulty: Difficulty::Medium,
-            voice: 0,
-            players: 1,
-            outcome: Outcome::default(),
-            sung_at: 1,
-        });
-        let results = Results {
-            players: vec![result(0, 5000), result(1, 9000), result(2, 0)],
-            teams: None,
-        };
-        let seats = [
-            Some(Seat::Profile(1)),
-            Some(Seat::Guest),
-            Some(Seat::Profile(1)),
-            None,
-        ];
-        let judged = judge(&records, &results, &seats, "song", 99);
-        assert_eq!(judged.improved, [Some(1000), None, None]);
-        assert_eq!(judged.personal_best, [true, false, false]);
-        assert!(judged.song_record);
-        assert_eq!(judged.performances.len(), 1);
-        assert_eq!(judged.performances[0].score, 5000);
-        assert_eq!(judged.performances[0].players, 3);
-        // The guest's 9000 can be saved later; the silent mic's can't.
-        assert_eq!(judged.guests[1].as_ref().map(|p| p.score), Some(9000));
-        assert!(judged.guests[2].is_none());
-        // `sing`: no seats, nothing saved.
-        let judged = judge(&records, &results, &[None; 4], "song", 99);
-        assert!(judged.performances.is_empty() && !judged.song_record);
-    }
-}
-
 /// The sound effects' stream, opened on the "Output" setting's device and
 /// again when that changes. One that won't open is reported once and the
 /// game goes on without (rule 5).
@@ -2020,5 +1959,66 @@ fn flow_step(screen: &Showing) -> u8 {
         Showing::Singing(_) => 3,
         Showing::Results(_, _) => 4,
         Showing::WiiSetup(..) => 3,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scoring::Outcome;
+    use crate::screens::sing::PlayerResult;
+
+    fn result(slot: usize, total: u32) -> PlayerResult {
+        PlayerResult {
+            slot,
+            voice: 0,
+            difficulty: Difficulty::Medium,
+            outcome: Outcome {
+                total,
+                ..Outcome::default()
+            },
+            earned: Vec::new(),
+            highlight: None,
+        }
+    }
+
+    #[test]
+    fn only_profiles_with_points_are_saved_and_judged() {
+        let mut records = Records::default();
+        let mika = records.new_profile("Mika", 8);
+        records.profiles.push(mika);
+        records.performances.push(Performance {
+            profile_id: 1,
+            song_hash: "song".to_owned(),
+            score: 4000,
+            difficulty: Difficulty::Medium,
+            voice: 0,
+            players: 1,
+            outcome: Outcome::default(),
+            sung_at: 1,
+        });
+        let results = Results {
+            players: vec![result(0, 5000), result(1, 9000), result(2, 0)],
+            teams: None,
+        };
+        let seats = [
+            Some(Seat::Profile(1)),
+            Some(Seat::Guest),
+            Some(Seat::Profile(1)),
+            None,
+        ];
+        let judged = judge(&records, &results, &seats, "song", 99);
+        assert_eq!(judged.improved, [Some(1000), None, None]);
+        assert_eq!(judged.personal_best, [true, false, false]);
+        assert!(judged.song_record);
+        assert_eq!(judged.performances.len(), 1);
+        assert_eq!(judged.performances[0].score, 5000);
+        assert_eq!(judged.performances[0].players, 3);
+        // The guest's 9000 can be saved later; the silent mic's can't.
+        assert_eq!(judged.guests[1].as_ref().map(|p| p.score), Some(9000));
+        assert!(judged.guests[2].is_none());
+        // `sing`: no seats, nothing saved.
+        let judged = judge(&records, &results, &[None; 4], "song", 99);
+        assert!(judged.performances.is_empty() && !judged.song_record);
     }
 }

@@ -279,7 +279,7 @@ impl Playback {
     /// How long the audio is, once the decoder thread knows.
     pub fn duration_s(&self) -> Option<f64> {
         let ms = self.shared.duration_ms.load(Ordering::Acquire);
-        (ms > 0).then(|| ms as f64 / 1000.0)
+        (ms > 0).then_some(ms as f64 / 1000.0)
     }
 
     /// How often the decoder fell behind. Should stay at 0.
