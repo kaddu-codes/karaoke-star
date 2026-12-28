@@ -168,6 +168,8 @@ pub fn word(en: &str) -> Option<&'static str> {
         "Confirm and back trade places" => "Bestätigen und Zurück tauschen die Plätze",
         "Plain is easiest on slow computers" => "Schlicht schont langsame Computer",
         "Makes lyrics easier to read" => "Macht den Text leichter lesbar",
+        "Colours from the cover" => "Farben vom Cover",
+        "The visualiser matches each song" => "Die Visualisierung passt zu jedem Lied",
         "Fullscreen" => "Vollbild",
         "F11 also switches it" => "F11 schaltet es auch um",
         "Show on" => "Zeigen auf",

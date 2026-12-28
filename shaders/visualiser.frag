@@ -9,7 +9,9 @@ layout(set = 2, binding = 0) uniform sampler2D picture;
 layout(location = 0) out vec4 out_color;
 
 void main() {
-    vec3 light = texture(picture, v_uv).rgb;
+    // A kick pulls the whole picture closer for a moment.
+    vec2 uv = (v_uv - 0.5) * (1.0 - 0.045 * m.hits.x) + 0.5;
+    vec3 light = texture(picture, uv).rgb;
 
     float bars = share(BARS);
     int bar = bar_at(v_uv);
@@ -26,7 +28,7 @@ void main() {
         }
         float soft = fwidth(v_uv.y) / BARS_HEIGHT;
         float body = 1.0 - smoothstep(level - soft, level + soft, up);
-        light += color * body * (0.30 + 0.60 * up) * strength * bars;
+        light += color * body * (0.30 + 0.60 * up + 0.25 * m.hits.x) * strength * bars;
         float cap = 1.0 - smoothstep(0.004, 0.004 + soft, abs(up - peak - 0.012));
         light += mix(color, vec3(1.0), 0.4) * cap * step(0.01, peak) * strength * bars;
     }

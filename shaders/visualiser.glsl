@@ -4,13 +4,18 @@
 
 const int WAVE = 256;
 const int BANDS = 48;
+const int BURSTS = 4;
+const int SPARKS = 24;
 
 layout(set = 3, binding = 0) uniform Music {
-    vec4 now;     // song time in seconds, width over height, beat, brightness
+    vec4 now;     // how far it has travelled, width over height, energy, brightness
     vec4 scene;   // the scene, the next one, how far that has faded in
     vec4 parts;   // bass, middle and treble, 0 to 1
+    vec4 hits;    // kick, snare and hi-hat: 1 as one lands, then fading
     vec4 colors[3];
     vec4 ground;
+    vec4 bursts[BURSTS]; // fireworks: where, age (0 to 1), a random number
+    vec4 sparks[SPARKS]; // where, how bright, colour
     vec4 wave[WAVE / 4];
     vec4 bands[BANDS / 4];
     vec4 peaks[BANDS / 4];
@@ -20,9 +25,13 @@ const float PI = 3.14159265;
 
 // The numbers of the scenes.
 const int SMOKE = 0;
-const int TUNNEL = 1;
-const int FLOWER = 2;
-const int BARS = 3;
+const int ORBITS = 1;
+const int BARS = 2;
+const int AURORA = 3;
+const int TUNNEL = 4;
+const int FIREWORKS = 5;
+const int FLOWER = 6;
+const int SPIRAL = 7;
 
 // How much of a scene is showing.
 float share(int which) {
@@ -38,6 +47,14 @@ float wave_at(float x) {
     int i = int(at);
     int j = min(i + 1, WAVE - 1);
     return mix(m.wave[i / 4][i % 4], m.wave[j / 4][j % 4], fract(at));
+}
+
+// The bars' heights as a smooth line, at x from 0 to 1.
+float band_near(float x) {
+    float at = clamp(x, 0.0, 1.0) * float(BANDS - 1);
+    int i = int(at);
+    int j = min(i + 1, BANDS - 1);
+    return mix(m.bands[i / 4][i % 4], m.bands[j / 4][j % 4], fract(at));
 }
 
 // The theme's three colours, one flowing into the next and round again.

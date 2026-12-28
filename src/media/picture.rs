@@ -8,7 +8,10 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 
 use anyhow::{Context, Result};
+use image::DynamicImage;
 use image::imageops::FilterType;
+
+use crate::palette::{self, Palette};
 
 /// Same cap as video: SPEC section 5.
 const MAX_WIDTH: u32 = 1920;
@@ -16,6 +19,8 @@ const MAX_HEIGHT: u32 = 1080;
 /// A blurred cover is made this small first: blurring is then quick, and
 /// the GPU's smooth scaling can't show any blockiness through the blur.
 const BLURRED_WIDTH: u32 = 256;
+/// Enough of a cover to find its colours.
+const COLORS_SIZE: u32 = 96;
 /// Blur radii are given at the 1280-wide design size.
 const DESIGN_WIDTH: f32 = 1280.0;
 
@@ -44,15 +49,20 @@ pub enum Look {
     Blurred(f32),
 }
 
-/// Loads a picture. The file's real format wins over its extension, since
+/// Opens an image. The file's real format wins over its extension, since
 /// covers named `.jpg` are often PNGs.
-pub fn load(path: &Path, look: Look) -> Result<Picture> {
-    let image = image::ImageReader::open(path)
+fn open(path: &Path) -> Result<DynamicImage> {
+    image::ImageReader::open(path)
         .with_context(|| format!("could not open {}", path.display()))?
         .with_guessed_format()
         .with_context(|| format!("could not read {}", path.display()))?
         .decode()
-        .with_context(|| format!("{} is not a picture we can read", path.display()))?;
+        .with_context(|| format!("{} is not a picture we can read", path.display()))
+}
+
+/// Loads a picture.
+pub fn load(path: &Path, look: Look) -> Result<Picture> {
+    let image = open(path)?;
     let image = match look {
         Look::Sharp if image.width() > MAX_WIDTH || image.height() > MAX_HEIGHT => {
             image.resize(MAX_WIDTH, MAX_HEIGHT, FilterType::Triangle)
@@ -75,11 +85,25 @@ pub fn load(path: &Path, look: Look) -> Result<Picture> {
 
 /// Loads a picture on a worker thread. The answer arrives on the receiver.
 pub fn load_in_background(path: PathBuf, look: Look) -> Receiver<Result<Picture>> {
+    in_background(move || load(&path, look))
+}
+
+/// The colours of a cover (`palette::of_cover`), found on a worker thread.
+pub fn colors_in_background(path: PathBuf) -> Receiver<Result<Option<Palette>>> {
+    in_background(move || {
+        let small = open(&path)?.thumbnail(COLORS_SIZE, COLORS_SIZE);
+        Ok(palette::of_cover(&small.into_rgba8()))
+    })
+}
+
+fn in_background<T: Send + 'static>(
+    job: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Receiver<Result<T>> {
     let (sender, receiver) = mpsc::channel();
     let spawned = std::thread::Builder::new()
         .name("picture loader".into())
         .spawn(move || {
-            let _ = sender.send(load(&path, look));
+            let _ = sender.send(job());
         });
     if let Err(error) = spawned {
         // The sender went with the closure; make a new pair to report it.

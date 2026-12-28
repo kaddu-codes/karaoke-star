@@ -202,15 +202,29 @@ pub struct Look {
     pub syllables_on_notes: Option<bool>,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Video {
     pub background: Mode,
+    /// The visualiser takes its colours from the song's cover.
+    pub cover_colors: bool,
     /// Percent; `None`: the theme's own.
     pub dimming: Option<u8>,
     pub fullscreen: bool,
     /// The monitor's name; `None`: wherever the window opens.
     pub monitor: Option<String>,
+}
+
+impl Default for Video {
+    fn default() -> Self {
+        Video {
+            background: Mode::default(),
+            cover_colors: true,
+            dimming: None,
+            fullscreen: false,
+            monitor: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -519,6 +533,7 @@ mod tests {
         all.look.sparkles = SparkleLevel::Subtle;
         all.look.syllables_on_notes = Some(true);
         all.video.background = Mode::Plain;
+        all.video.cover_colors = false;
         all.video.dimming = Some(35);
         all.video.monitor = Some("HDMI-A-1".to_owned());
         all.sound.output = Some("USB Audio".to_owned());

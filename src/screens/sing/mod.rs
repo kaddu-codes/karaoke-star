@@ -27,6 +27,8 @@ use crate::gpu::text::{Text, TextBlock, TextStyle};
 use crate::input::glyphs::{Glyph, Symbols};
 use crate::input::{Action, Press};
 use crate::library::thumbs::Picture;
+use crate::media::picture;
+use crate::palette::Palette;
 use crate::scoring::highlights::{self, Highlight};
 use crate::scoring::{Difficulty, Outcome, Score, Sheet};
 use crate::screens::covers::Covers;
@@ -49,6 +51,8 @@ use background::{Background, BackgroundFiles, Mode};
 use pause::{Choice, MenuOptions, Outcome as MenuOutcome, PauseMenu, Values};
 use singers::{Sung, SungBlock, lanes};
 use std::collections::BTreeMap;
+use std::sync::mpsc::Receiver;
+use tracing::warn;
 
 /// Someone about to sing: from the players screen, or the `sing` command.
 pub struct SingerSetup {
@@ -116,6 +120,8 @@ pub struct SingSettings {
     /// Percent.
     pub dimming: u8,
     pub sparkles: SparkleLevel,
+    /// The visualiser takes its colours from the song's cover.
+    pub cover_colors: bool,
     pub large: bool,
     pub syllables: bool,
     pub scoring: bool,
@@ -138,6 +144,7 @@ impl Default for SingSettings {
             background: Mode::Video,
             dimming: 50,
             sparkles: SparkleLevel::Full,
+            cover_colors: true,
             large: false,
             syllables: false,
             scoring: true,
@@ -282,6 +289,15 @@ fn draw_pops(
     }
 }
 
+/// How many of the visualiser's sparks the "Sparkles" setting leaves.
+fn spark_share(level: SparkleLevel) -> f32 {
+    match level {
+        SparkleLevel::Full => 1.0,
+        SparkleLevel::Subtle => 1.0 / 3.0,
+        SparkleLevel::Off => 0.0,
+    }
+}
+
 /// A short message at the top right.
 struct Notice {
     text: String,
@@ -335,6 +351,8 @@ pub struct SingScreen {
     skip_caps: KeyCaps,
     background: Background,
     visualiser: Visualiser,
+    /// The cover's colours for it, until they are found.
+    cover_colors: Option<Receiver<anyhow::Result<Option<Palette>>>>,
     /// This frame's video frame, picture or visualiser, chosen in `update`.
     backdrop: Option<Backdrop>,
     notice: Option<Notice>,
@@ -436,10 +454,16 @@ impl SingScreen {
 
         let mut sparkles = Sparkles::default();
         sparkles.set_level(settings.sparkles);
-        let visualiser = Visualiser::new(theme.visualiser.clone(), &song.title);
+        let mut visualiser = Visualiser::new(theme.visualiser.clone(), &song.title);
+        visualiser.set_sparks(spark_share(settings.sparkles));
+        let cover_colors = cover
+            .clone()
+            .filter(|_| settings.cover_colors)
+            .map(picture::colors_in_background);
         SingScreen {
             background,
             visualiser,
+            cover_colors,
             backdrop: None,
             notice: None,
             singers,
@@ -740,6 +764,7 @@ impl SingScreen {
         if values.sparkles != s.sparkles {
             s.sparkles = values.sparkles;
             self.sparkles.set_level(values.sparkles);
+            self.visualiser.set_sparks(spark_share(values.sparkles));
             self.background
                 .set_moving(values.sparkles != SparkleLevel::Off);
         }
@@ -762,13 +787,18 @@ impl SingScreen {
     fn choose_backdrop(&mut self) {
         // Asked in any case: this also notices a video that won't play.
         self.backdrop = self.background.backdrop_at(self.video_s());
+        if let Some(found) = self.cover_colors.as_ref().and_then(|c| c.try_recv().ok()) {
+            self.cover_colors = None;
+            match found {
+                Ok(Some(palette)) => self.visualiser.set_colors(palette),
+                Ok(None) => {}
+                Err(error) => warn!("no colours from the cover: {error:#}"),
+            }
+        }
         if self.background.is_visualiser() {
             let t = self.position_s;
-            let beat = self.playback.beat_before(t);
             let playback = &self.playback;
-            let frame = self
-                .visualiser
-                .at(t, beat, |out| playback.sound_around(t, out));
+            let frame = self.visualiser.at(t, |out| playback.sound_around(t, out));
             self.backdrop = Some(Backdrop::Visualiser(frame));
         }
     }

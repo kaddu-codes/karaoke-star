@@ -90,6 +90,7 @@ src/
   scoring/           hits, points, stars, highlights                  (pure)
   search/            normalising, romanising, matching, sorting       (pure)
   visualiser.rs      the visualiser: spectrum, waveform and scenes for its shaders (pure)
+  palette.rs         the visualiser's colours from a song's cover (pure)
   clock.rs           song position derived from the audio device
   media/             FFmpeg: audio decoder, video decoder
   audio/             output mixer, sound effects player, beat finder, the visualiser's tap, microphone capture, pitch workers
@@ -204,13 +205,15 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 
 **Background modes:** Video, Visualiser, Picture (`#BACKGROUND`, else a blurred cover), Plain (theme colour). In Video, a song without a video, or with one that can't be played, shows the visualiser; with sparkles off, where nothing should move by itself, it shows the picture. Until a video starts, the picture shows. Unless Video is on, the video file is not opened at all, except when it supplies the sound. `V` cycles the modes during a song, skipping a mode the song has no files for, and Visualiser where Video already shows it. The choice can be remembered per song.
 
-**Visualiser:** moving shapes made from the music, in the manner of the media players of the early 2000s. Four scenes take turns, 26 s each with a 4 s fade, starting with one picked by the song's title: smoke (the waveform across the screen), tunnel (a ring), flower (six petals) and bars (a spectrum with falling peaks). Each step draws the last picture again, zoomed, turned and faded, with the music on top: that makes the trails.
+**Visualiser:** moving shapes made from the music, in the manner of the media players of the early 2000s. Eight scenes take turns, 26 s each with a 4 s fade, starting with one picked by the song's title: smoke (the waveform across the screen), orbits (ten comets, each with its part of the sound), bars (a spectrum with falling peaks), aurora (three curtains of light), tunnel (a ring), fireworks, flower (six petals) and spiral (three arms). Each step draws the last picture again, zoomed, turned and faded, with the music on top: that makes the trails.
 
 - It follows the audio clock: the decoder thread keeps the last 2 s of decoded music (the first track's), and the main thread looks at the 43 ms around the song's position. The audio callback has no part in it.
 - It moves in steps of 1/60 s of song time, at most 4 per frame drawn, so it looks the same on any display and stands still when the song is paused.
-- It adapts to how loud the song is. The beat (`audio/beats.rs`) pushes the trails outwards; it never flashes the screen.
+- It answers to the music: hits of the kick, snare and hi-hat, each heard as a jump above the average of its part of the sound, measured against the biggest jumps of late; and the energy, how loud the song is now beside its loudest. A kick pushes the trails outwards and the picture closer, and sends up a firework. Everything moves slower and smaller in quiet parts. The screen never flashes as a whole.
+- Hits throw sparks off the scene's own shapes, in its colours and with its trails. The sparkles setting decides how many: all, a third or none.
 - Trails are drawn at 1024x576 in 16-bit floats, the bars at the window's own size. Dimming works as on a video, and it is calmer behind the lyrics.
 - Colours and brightness are theme data (`[visualiser]`). No gold: that means golden notes.
+- With "Colours from the cover" on (the default), the colours are the song's cover's: its three strongest that are clearly different. White and grey count as colours, so a black-and-white cover gives white and grey light. Black can't shine: a cover with much of it gives a black ground, any other a very dark shade of its strongest colour. Hues are made equally vivid and bright, and gold moves to orange or lime. A cover with fewer than three gives shades of its own, never hues it doesn't have. A missing or unreadable cover keeps the theme's colours. It is read on a worker thread.
 - A GPU that can't draw it gets the plain background and one log line.
 
 **Lead-in:** the first note always comes at least 3 s after singing starts, so singers see it coming. A song whose first note (of any part, at or after `#START`) is sooner gets silence first: the mixer plays it like the music and the clock runs from below the start, so notes, lyrics, mics and scoring follow the audio clock as always. The video holds its first frame until the music begins. "Restart song" gives the lead-in again. The song list's preview and `play` have none.
@@ -420,7 +423,7 @@ Changes apply at once. Each section has its own reset. Look and Video show a liv
 
 - A section with more rows than fit scrolls to keep the focused row in view.
 - **Look:** theme, sparkles (full, subtle: a third of them, off), text and bar size (Large: lyrics, names and note bars 1.25 times, the theme's `large_scale`), syllables on notes
-- **Video:** background, dimming, fullscreen (F11 anywhere), monitor. The monitor applies to fullscreen; a window is placed on it only where the desktop allows (X11, not Wayland)
+- **Video:** background, dimming, colours from the cover (on/off, for the visualiser), fullscreen (F11 anywhere), monitor. The monitor applies to fullscreen; a window is placed on it only where the desktop allows (X11, not Wayland)
 - **Sound:** output (System, or a named one; an unplugged one stays on the list and plays on the system's), music, original singer, same loudness (on/off), preview on/off and volume, sound effects volume (default 70%, 0 is off)
 - **Microphones:** the mics are open while this section shows, off ones too. First what is for all mics: "Test mics" (section 6), and, only when two mics have the same name, "Swap the two identical mics". Then a card per mic, in the order the system lists them (so a card doesn't move while you change it), with a stripe of its player colour, soft for a mic that is off: "P1 · " and its name, a level meter in the player's colour (-60 dB to 0 dB) with a mark for how loud a voice must be, and a sensitivity slider (60% is the pitch detector's -40 dB; each 20% more hears 10 dB quieter). Sensitivity is kept by mic name. Under it, **Player**: P1 to P4 or Off, kept by mic name. Choosing a player that another mic has gives that mic this one's old player; Off means never used (a laptop's own mic, a webcam's), even when plugged in later. A mic with no player chosen takes the first one free, in the order the system lists them. Under that, the mic's delay, 0–500 ms in 5 ms steps, default 120, with what the last "Test mics" found for it in place of the help ("Not tested yet" before).
 - **Singing:** scoring, scroll speed, difficulty for guests. Scoring off: no live scores, nothing saved, and the results show "Thanks for singing!" with names only

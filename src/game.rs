@@ -198,6 +198,7 @@ impl Session {
             background: s.video.background,
             dimming: s.video.dimming.unwrap_or(self.theme.defaults.video_dim),
             sparkles: s.look.sparkles,
+            cover_colors: s.video.cover_colors,
             large: s.look.large,
             syllables: s
                 .look

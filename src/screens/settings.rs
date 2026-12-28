@@ -107,6 +107,7 @@ enum RowId {
     Syllables,
     Background,
     Dimming,
+    CoverColors,
     Fullscreen,
     Monitor,
     Output,
@@ -394,6 +395,12 @@ fn rows(section: Section, s: &Settings, facts: &Facts) -> Vec<Row> {
                     i32::from(s.video.dimming.unwrap_or(facts.theme_dimming)),
                     DIMMING_MOST,
                 ),
+            ),
+            row(
+                RowId::CoverColors,
+                COVER_COLORS,
+                COVER_COLORS_HELP,
+                Control::Switch(s.video.cover_colors),
             ),
             row(
                 RowId::Fullscreen,
@@ -697,6 +704,7 @@ fn store(s: &mut Settings, facts: &Facts, id: RowId, control: &Control) {
             s.video.background = BACKGROUNDS[pick(control).min(BACKGROUNDS.len() - 1)].0
         }
         RowId::Dimming => s.video.dimming = Some(percent),
+        RowId::CoverColors => s.video.cover_colors = on,
         RowId::Fullscreen => s.video.fullscreen = on,
         RowId::Monitor => s.video.monitor = name(control),
         RowId::Output => s.sound.output = name(control),
@@ -2574,6 +2582,11 @@ mod tests {
         go.extend([held(Action::Right); 20]);
         send(&mut s, &mut text, &go);
         assert_eq!(s.settings().video.dimming, Some(80));
+        // Colours from the cover: on until switched off.
+        assert!(s.settings().video.cover_colors);
+        let flip = [press(Action::Down), press(Action::Confirm)];
+        send(&mut s, &mut text, &flip);
+        assert!(!s.settings().video.cover_colors);
         // The monitor: "Any", then the names.
         send(
             &mut s,
