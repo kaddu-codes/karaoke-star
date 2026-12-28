@@ -44,6 +44,7 @@ use crate::ui::neon;
 use crate::ui::records::{self, Spin};
 use crate::ui::text_cache::TextCache;
 use crate::ui::widgets::{self, ButtonKind};
+use crate::visualiser::Visualiser;
 use background::{Background, BackgroundFiles, Mode};
 use pause::{Choice, MenuOptions, Outcome as MenuOutcome, PauseMenu, Values};
 use singers::{Sung, SungBlock, lanes};
@@ -333,7 +334,8 @@ pub struct SingScreen {
     skip_labels: TextCache,
     skip_caps: KeyCaps,
     background: Background,
-    /// This frame's video frame or picture, chosen in `update`.
+    visualiser: Visualiser,
+    /// This frame's video frame, picture or visualiser, chosen in `update`.
     backdrop: Option<Backdrop>,
     notice: Option<Notice>,
     singers: Vec<Singer>,
@@ -427,14 +429,17 @@ impl SingScreen {
         let background = Background::new(
             files,
             settings.background,
+            settings.sparkles != SparkleLevel::Off,
             sing.cover_blur,
             video_time(&song, start_s),
         );
 
         let mut sparkles = Sparkles::default();
         sparkles.set_level(settings.sparkles);
+        let visualiser = Visualiser::new(theme.visualiser.clone(), &song.title);
         SingScreen {
             background,
+            visualiser,
             backdrop: None,
             notice: None,
             singers,
@@ -579,7 +584,7 @@ impl SingScreen {
         if self.state == State::Playing && self.playback.is_finished() {
             return Next::Results;
         }
-        self.backdrop = self.background.backdrop_at(self.video_s());
+        self.choose_backdrop();
 
         if let Some(notice) = &mut self.notice {
             notice.left_s -= dt;
@@ -735,6 +740,8 @@ impl SingScreen {
         if values.sparkles != s.sparkles {
             s.sparkles = values.sparkles;
             self.sparkles.set_level(values.sparkles);
+            self.background
+                .set_moving(values.sparkles != SparkleLevel::Off);
         }
         if values.original_singer != s.original_singer {
             s.original_singer = values.original_singer;
@@ -748,7 +755,22 @@ impl SingScreen {
             self.jumped(self.playback.now_s());
         }
         // The backdrop of the new mode, while paused.
+        self.choose_backdrop();
+    }
+
+    /// What goes behind the notes at this position.
+    fn choose_backdrop(&mut self) {
+        // Asked in any case: this also notices a video that won't play.
         self.backdrop = self.background.backdrop_at(self.video_s());
+        if self.background.is_visualiser() {
+            let t = self.position_s;
+            let beat = self.playback.beat_before(t);
+            let playback = &self.playback;
+            let frame = self
+                .visualiser
+                .at(t, beat, |out| playback.sound_around(t, out));
+            self.backdrop = Some(Backdrop::Visualiser(frame));
+        }
     }
 
     /// The settings, once the pause menu (or `V`) changed them: to save.
@@ -920,7 +942,7 @@ impl SingScreen {
         covers: &mut Covers,
     ) {
         let t = self.notes_s();
-        // Behind everything: the video or picture, dimmed so the notes and
+        // Behind everything: the video, visualiser or picture, dimmed so the notes and
         // lyrics stay readable.
         list.backdrop = self.backdrop.clone();
         if list.backdrop.is_some() {

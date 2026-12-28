@@ -1,5 +1,5 @@
-//! The singing screen's background: a video frame or a picture, drawn over
-//! the whole window before everything else. SPEC section 5.
+//! The singing screen's background: a video frame, a picture or the
+//! visualiser, drawn over the whole window before everything else. SPEC section 5.
 //!
 //! Video frames arrive as three planes (Y, U, V). They go to the GPU as
 //! they are, and `shaders/video.frag` turns them into RGB with the video's
@@ -17,9 +17,13 @@ use sdl3::gpu::{
 };
 use sdl3::video::Window;
 
+use tracing::warn;
+
+use super::visualiser::Visuals;
 use super::{write_transfer, write_transfer_parts};
 use crate::media::picture::Picture;
 use crate::media::video::VideoFrame;
+use crate::visualiser;
 
 const VERTEX_SHADER: &[u8] = include_bytes!("../../shaders/backdrop.vert.spv");
 const VIDEO_SHADER: &[u8] = include_bytes!("../../shaders/video.frag.spv");
@@ -34,20 +38,16 @@ const PLANE_ALIGN: usize = 16;
 pub enum Backdrop {
     Video(Arc<VideoFrame>),
     Picture(Arc<Picture>),
+    Visualiser(Arc<visualiser::Frame>),
 }
 
 impl Backdrop {
-    fn id(&self) -> u64 {
-        match self {
-            Backdrop::Video(frame) => frame.id,
-            Backdrop::Picture(picture) => picture.id,
-        }
-    }
-
     fn aspect(&self) -> f32 {
         match self {
             Backdrop::Video(frame) => frame.aspect,
             Backdrop::Picture(picture) => picture.aspect(),
+            // Drawn for the window's own shape.
+            Backdrop::Visualiser(_) => 0.0,
         }
     }
 }
@@ -106,17 +106,24 @@ pub(super) enum Pending {
 pub(super) struct Backdrops {
     video: Option<VideoTextures>,
     picture: Option<PictureTexture>,
+    /// `None` if this GPU can't draw it: the background is then plain.
+    visuals: Option<Visuals>,
     video_pipeline: GraphicsPipeline,
     picture_pipeline: GraphicsPipeline,
 }
 
 impl Backdrops {
     pub(super) fn new(device: &Device, window: &Window) -> Result<Backdrops> {
+        let screen = device.get_swapchain_texture_format(window);
+        let visuals = Visuals::new(device, window)
+            .inspect_err(|error| warn!("no visualiser: {error:#}"))
+            .ok();
         Ok(Backdrops {
+            visuals,
             video: None,
             picture: None,
-            video_pipeline: create_pipeline(device, window, VIDEO_SHADER, 3, 1)?,
-            picture_pipeline: create_pipeline(device, window, PICTURE_SHADER, 1, 0)?,
+            video_pipeline: create_pipeline(device, screen, VIDEO_SHADER, 3, 1)?,
+            picture_pipeline: create_pipeline(device, screen, PICTURE_SHADER, 1, 0)?,
         })
     }
 
@@ -128,7 +135,8 @@ impl Backdrops {
         backdrop: Option<&Backdrop>,
     ) -> Result<Option<Pending>> {
         match backdrop {
-            None => Ok(None),
+            // The visualiser is drawn on the GPU: nothing to upload.
+            None | Some(Backdrop::Visualiser(_)) => Ok(None),
             Some(Backdrop::Video(frame)) => {
                 if self.video.as_ref().is_some_and(|v| v.frame_id == frame.id) {
                     return Ok(None);
@@ -151,6 +159,7 @@ impl Backdrops {
                 let texture = create_texture(
                     device,
                     TextureFormat::R8g8b8a8Unorm,
+                    TextureUsage::SAMPLER,
                     picture.width,
                     picture.height,
                 )?;
@@ -197,9 +206,27 @@ impl Backdrops {
                 .build()
                 .context("could not create the video upload buffer")?;
             self.video = Some(VideoTextures {
-                y: create_texture(device, TextureFormat::R8Unorm, frame.width, frame.height)?,
-                u: create_texture(device, TextureFormat::R8Unorm, cw, ch)?,
-                v: create_texture(device, TextureFormat::R8Unorm, cw, ch)?,
+                y: create_texture(
+                    device,
+                    TextureFormat::R8Unorm,
+                    TextureUsage::SAMPLER,
+                    frame.width,
+                    frame.height,
+                )?,
+                u: create_texture(
+                    device,
+                    TextureFormat::R8Unorm,
+                    TextureUsage::SAMPLER,
+                    cw,
+                    ch,
+                )?,
+                v: create_texture(
+                    device,
+                    TextureFormat::R8Unorm,
+                    TextureUsage::SAMPLER,
+                    cw,
+                    ch,
+                )?,
                 transfer,
                 width: frame.width,
                 height: frame.height,
@@ -212,6 +239,26 @@ impl Backdrops {
         self.video
             .as_mut()
             .ok_or_else(|| anyhow!("video textures missing")) // Impossible: set above.
+    }
+
+    /// Draws the visualiser's next steps, if it is the backdrop. After the
+    /// copies and before the window's own pass.
+    pub(super) fn advance(
+        &mut self,
+        device: &Device,
+        command_buffer: &CommandBuffer,
+        sampler: &Sampler,
+        backdrop: Option<&Backdrop>,
+        target: (f32, f32),
+    ) {
+        if let (Some(Backdrop::Visualiser(frame)), Some(visuals)) = (backdrop, &mut self.visuals)
+            && let Err(error) =
+                visuals.advance(device, command_buffer, sampler, frame, target.0 / target.1)
+        {
+            // Not worth stopping the song for, or trying again.
+            warn!("no visualiser: {error:#}");
+            self.visuals = None;
+        }
     }
 
     /// Copies what `prepare` wrote into the textures.
@@ -302,23 +349,31 @@ impl Backdrops {
                 );
                 command_buffer.push_vertex_uniform_data(0, &crop);
             }
+            Backdrop::Visualiser(frame) => {
+                if let Some(visuals) = &self.visuals {
+                    let aspect = target.0 / target.1;
+                    visuals.draw(pass, command_buffer, sampler, frame, aspect);
+                }
+                return;
+            }
         }
         pass.draw_primitives(6, 1, 0, 0);
     }
 
     /// True if `backdrop` is the one on the GPU, so it can be drawn.
     pub(super) fn has(&self, backdrop: &Backdrop) -> bool {
-        let id = backdrop.id();
         match backdrop {
-            Backdrop::Video(_) => self.video.as_ref().is_some_and(|v| v.frame_id == id),
-            Backdrop::Picture(_) => self.picture.as_ref().is_some_and(|p| p.id == id),
+            Backdrop::Video(frame) => self.video.as_ref().is_some_and(|v| v.frame_id == frame.id),
+            Backdrop::Picture(picture) => self.picture.as_ref().is_some_and(|p| p.id == picture.id),
+            Backdrop::Visualiser(frame) => self.visuals.as_ref().is_some_and(|v| v.has(frame)),
         }
     }
 }
 
-fn create_texture(
+pub(super) fn create_texture(
     device: &Device,
     format: TextureFormat,
+    usage: TextureUsage,
     width: u32,
     height: u32,
 ) -> Result<Texture<'static>> {
@@ -327,7 +382,7 @@ fn create_texture(
             TextureCreateInfo::new()
                 .with_type(TextureType::_2D)
                 .with_format(format)
-                .with_usage(TextureUsage::SAMPLER)
+                .with_usage(usage)
                 .with_width(width.max(1))
                 .with_height(height.max(1))
                 .with_layer_count_or_depth(1)
@@ -336,9 +391,10 @@ fn create_texture(
         .context("could not create a background texture")
 }
 
-fn create_pipeline(
+/// A pipeline drawing one quad over a whole target of `format`.
+pub(super) fn create_pipeline(
     device: &Device,
-    window: &Window,
+    format: TextureFormat,
     fragment_code: &[u8],
     samplers: u32,
     fragment_uniforms: u32,
@@ -359,8 +415,7 @@ fn create_pipeline(
         .build()
         .context("could not load a background fragment shader")?;
     // Opaque: no blending needed.
-    let targets =
-        [ColorTargetDescription::new().with_format(device.get_swapchain_texture_format(window))];
+    let targets = [ColorTargetDescription::new().with_format(format)];
     device
         .create_graphics_pipeline()
         .with_vertex_shader(&vertex)

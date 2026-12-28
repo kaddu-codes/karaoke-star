@@ -31,6 +31,7 @@ pub mod testsong;
 pub mod theme;
 pub mod tune;
 pub mod ui;
+pub mod visualiser;
 pub mod widgets_demo;
 
 /// The app's name, used for the window title. SPEC section 1.

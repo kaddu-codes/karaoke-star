@@ -11,6 +11,7 @@ pub fn word(en: &str) -> Option<&'static str> {
         "Skip intro" => "Intro überspringen",
         "Skip outro" => "Outro überspringen",
         "Background: video" => "Hintergrund: Video",
+        "Background: visualiser" => "Hintergrund: Visualisierung",
         "Background: picture" => "Hintergrund: Bild",
         "Background: plain" => "Hintergrund: schlicht",
         "This song's video can't be played." => {
@@ -118,6 +119,7 @@ pub fn word(en: &str) -> Option<&'static str> {
         "Restart song" => "Lied neu starten",
         "Quit to songs" => "Zurück zu den Liedern",
         "Background" => "Hintergrund",
+        "Visualiser" => "Visualisierung",
         "Picture" => "Bild",
         "Plain" => "Schlicht",
         "Dimming" => "Abdunkeln",

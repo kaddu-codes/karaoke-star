@@ -56,6 +56,7 @@ pub fn part(number: u8) -> String {
 }
 
 pub const BACKGROUND_VIDEO: &str = "Background: video";
+pub const BACKGROUND_VISUALISER: &str = "Background: visualiser";
 pub const BACKGROUND_PICTURE: &str = "Background: picture";
 pub const BACKGROUND_PLAIN: &str = "Background: plain";
 pub const VIDEO_BROKEN: &str = "This song's video can't be played.";
@@ -386,6 +387,7 @@ pub const RESUME: &str = "Resume";
 pub const RESTART_SONG: &str = "Restart song";
 pub const QUIT_TO_SONGS: &str = "Quit to songs";
 pub const BACKGROUND: &str = "Background";
+pub const VISUALISER: &str = "Visualiser";
 pub const PICTURE: &str = "Picture";
 pub const PLAIN: &str = "Plain";
 pub const DIMMING: &str = "Dimming";

@@ -12,6 +12,7 @@ use tracing::{debug, warn};
 
 use super::beats::{Beat, BeatFinder};
 use super::shared::Shared;
+use super::tap::Tap;
 use crate::media::audio::{AudioDecoder, OUTPUT_CHANNELS, OUTPUT_RATE};
 
 pub enum Command {
@@ -45,6 +46,8 @@ struct Track {
     source_done: bool,
     /// The first track's beat, found as it is decoded.
     beats: Option<(BeatFinder, Sender<Beat>)>,
+    /// The first track's sound goes here too, for the visualiser.
+    tap: Option<Arc<Tap>>,
 }
 
 pub struct Settings {
@@ -55,6 +58,8 @@ pub struct Settings {
     pub lead_s: f64,
     /// Where the first track's beat goes, each time it is found again.
     pub beats: Sender<Beat>,
+    /// Where the first track's sound goes, for the visualiser.
+    pub tap: Arc<Tap>,
 }
 
 /// The thread's body. Returns when told to stop or when the main thread
@@ -67,6 +72,7 @@ pub fn run(
 ) {
     let end_frame = settings.end_s.map(seconds_to_frame);
     let mut beats = Some(settings.beats);
+    let mut tap = Some(settings.tap);
     let mut tracks: Vec<Track> = sources
         .into_iter()
         .map(|source| {
@@ -86,6 +92,7 @@ pub fn run(
                 next_frame: 0,
                 source_done: false,
                 beats: beats.take().map(|send| (BeatFinder::new(0), send)),
+                tap: tap.take(),
             }
         })
         .collect();
@@ -237,6 +244,9 @@ fn pump(track: &mut Track, end_frame: Option<u64>) -> bool {
             && let Some(beat) = finder.push(&track.pending)
         {
             let _ = send.send(beat);
+        }
+        if let Some(tap) = &track.tap {
+            tap.push(track.next_frame, &track.pending);
         }
         track.next_frame += frames;
     }

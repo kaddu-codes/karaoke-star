@@ -15,6 +15,7 @@ pub mod mic_clock;
 mod mixer;
 pub mod pitch;
 mod shared;
+mod tap;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -34,6 +35,7 @@ use decode::{Command, Settings, TrackSource};
 use mixer::{Mixer, MixerTrack, SdlMixer};
 pub use shared::Role;
 use shared::Shared;
+use tap::Tap;
 
 /// Each track's ring holds this much audio. The decoder thread wakes every
 /// few milliseconds, so half a second is plenty of margin.
@@ -71,6 +73,8 @@ pub struct Playback {
     /// The music's beat, found by the decoder as it goes.
     beats: Receiver<beats::Beat>,
     beat: Option<beats::Beat>,
+    /// The music as decoded, for the visualiser.
+    tap: Arc<Tap>,
     /// Seconds of silence played before `start_s` (the lead-in). The frames
     /// the mixer counts run this far ahead of song time, so they never go
     /// below zero.
@@ -177,11 +181,13 @@ impl Playback {
 
         let (commands, receiver) = mpsc::channel();
         let (beat_sender, beats) = mpsc::channel();
+        let tap = Arc::new(Tap::new());
         let settings = Settings {
             start_s,
             end_s,
             lead_s,
             beats: beat_sender,
+            tap: Arc::clone(&tap),
         };
         let thread_shared = Arc::clone(&shared);
         let decoder_thread = std::thread::Builder::new()
@@ -204,6 +210,7 @@ impl Playback {
             clock: SmoothClock::new(),
             beats,
             beat: None,
+            tap,
             lead_s,
         })
     }
@@ -256,6 +263,12 @@ impl Playback {
             self.beat = Some(beat);
         }
         self.beat.map(|beat| beat.last_before(t))
+    }
+
+    /// Fills `out` with the music (mono) around song time `t`: silence
+    /// where there is none, or none decoded yet.
+    pub fn sound_around(&self, t: f64, out: &mut [f32]) {
+        self.tap.around(t, out);
     }
 
     /// True once every track has played to its end (or to `#END`).

@@ -205,7 +205,7 @@ pub struct DrawList {
     pub width: f32,
     pub height: f32,
     pub clear: Rgba,
-    /// A video frame or picture behind everything, filling the window.
+    /// A video frame, picture or the visualiser behind everything, filling the window.
     pub backdrop: Option<Backdrop>,
     /// Thumbnails to put in the cover texture this frame.
     pub cover_uploads: Vec<CoverUpload>,

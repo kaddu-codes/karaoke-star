@@ -89,9 +89,10 @@ src/
   song/              UltraStar parser, beat timing, voices            (pure)
   scoring/           hits, points, stars, highlights                  (pure)
   search/            normalising, romanising, matching, sorting       (pure)
+  visualiser.rs      the visualiser: spectrum, waveform and scenes for its shaders (pure)
   clock.rs           song position derived from the audio device
   media/             FFmpeg: audio decoder, video decoder
-  audio/             output mixer, sound effects player, beat finder, microphone capture, pitch workers
+  audio/             output mixer, sound effects player, beat finder, the visualiser's tap, microphone capture, pitch workers
   sound.rs           which sound effect goes with what, and the built-in sounds (pure)
   tune.rs            a song's notes in seconds, for the start screen (pure)
   gpu/               device, pipelines, texture atlas, text, particles
@@ -201,7 +202,16 @@ note_start       = GAP / 1000 + start_beat * seconds_per_beat
 - Hide the decoder behind a small interface: `open`, `seek`, `frame_at(time)`.
 - If the codec is missing, use the fallback and say once which codec is missing and that RPM Fusion has it.
 
-**Background modes:** Video, Picture (`#BACKGROUND`, else a blurred cover), Plain (theme colour). Unless Video is on, the video file is not opened at all, except when it supplies the sound. `V` cycles Video, Picture and Plain during a song, skipping a mode the song has no files for. The choice can be remembered per song.
+**Background modes:** Video, Visualiser, Picture (`#BACKGROUND`, else a blurred cover), Plain (theme colour). In Video, a song without a video, or with one that can't be played, shows the visualiser; with sparkles off, where nothing should move by itself, it shows the picture. Until a video starts, the picture shows. Unless Video is on, the video file is not opened at all, except when it supplies the sound. `V` cycles the modes during a song, skipping a mode the song has no files for, and Visualiser where Video already shows it. The choice can be remembered per song.
+
+**Visualiser:** moving shapes made from the music, in the manner of the media players of the early 2000s. Four scenes take turns, 26 s each with a 4 s fade, starting with one picked by the song's title: smoke (the waveform across the screen), tunnel (a ring), flower (six petals) and bars (a spectrum with falling peaks). Each step draws the last picture again, zoomed, turned and faded, with the music on top: that makes the trails.
+
+- It follows the audio clock: the decoder thread keeps the last 2 s of decoded music (the first track's), and the main thread looks at the 43 ms around the song's position. The audio callback has no part in it.
+- It moves in steps of 1/60 s of song time, at most 4 per frame drawn, so it looks the same on any display and stands still when the song is paused.
+- It adapts to how loud the song is. The beat (`audio/beats.rs`) pushes the trails outwards; it never flashes the screen.
+- Trails are drawn at 1024x576 in 16-bit floats, the bars at the window's own size. Dimming works as on a video, and it is calmer behind the lyrics.
+- Colours and brightness are theme data (`[visualiser]`). No gold: that means golden notes.
+- A GPU that can't draw it gets the plain background and one log line.
 
 **Lead-in:** the first note always comes at least 3 s after singing starts, so singers see it coming. A song whose first note (of any part, at or after `#START`) is sooner gets silence first: the mixer plays it like the music and the clock runs from below the start, so notes, lyrics, mics and scoring follow the audio clock as always. The video holds its first frame until the music begins. "Restart song" gives the lead-in again. The song list's preview and `play` have none.
 
@@ -526,6 +536,7 @@ The game was built in this order. Each milestone ended with something to try.
 | 11 | Arcade theme, start screen, travelling crown, polish | Themes switch live. Budgets are met |
 | 12 | Packaging | Installs with an icon and menu entry: Fedora, Arch, Debian, AppImage and Windows, built by GitHub Actions (section 2, Packaging) |
 | 13 | Pointing: Wii Remote with sensor bar, and the mouse (section 11) | Every menu screen can be used by pointing, with a remote or a mouse |
+| 14 | Visualiser for songs without a video (section 5) | It moves with the music in every theme, and notes and lyrics stay easy to read |
 
 Milestones 2 to 4 carried the most risk, sync and video, so they came before the menus.
 

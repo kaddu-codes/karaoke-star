@@ -137,6 +137,11 @@ perfect_x = 400
 crown_width = 24          # before the last winner's name
 crown_gap = 8
 
+[visualiser]                   # behind the notes of songs without a video
+colors = ["#ff4a2e", "#c02f8f", "#1fa7a0"]   # no gold: that means golden notes
+ground = "#1a0806"
+brightness = 0.8
+
 [results]
 scene = [
   { kind = "arch", centre = [640, 552], radii = [506, 483, 460, 437, 414, 391], colors = ["#ff4d4d", "#ff9a3c", "#ffd84d", "#4fe08a", "#3fc3ff", "#8f7bff"], width = 14, glow = 12, core = "#ffffff26", core_width = 2, opacity = 0.32 },

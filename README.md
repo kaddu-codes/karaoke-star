@@ -7,6 +7,7 @@ A lightweight karaoke game that plays your [UltraStar](https://usdx.eu/format/) 
 ## What it does
 
 - **Plays UltraStar songs** (`.txt` with audio, cover, background and video), with notes and lyrics locked to the music.
+- **A visualiser** for songs without a video: shapes and colours that move with the music, like the media players of the Windows XP days.
 - **Up to four singers**, each with their own mic, colour and difficulty (Easy, Medium or Hard). Duets give each part its own lane.
 - **Scores the singing** from the pitch you hit, with golden notes, stars, highlights and a crown for the winner. Profiles keep personal bests and each song's record.
 - **Controller first.** Every screen works with a PlayStation, Xbox, Nintendo, Steam or Wii controller, and the buttons on screen look like the ones in your hands. A keyboard works too.

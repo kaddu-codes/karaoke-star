@@ -8,6 +8,7 @@ pub mod atlas;
 pub mod backdrop;
 pub mod draw;
 pub mod text;
+mod visualiser;
 
 use std::ffi::CStr;
 
@@ -164,7 +165,9 @@ impl Gpu {
         // The transfer buffers must live until the work is submitted.
         let _staged = self.copy_in(&command_buffer, list, &uploads)?;
         match command_buffer.wait_and_acquire_swapchain_texture(window) {
-            Ok(Some(swapchain)) => self.draw_into(&command_buffer, &swapchain, list)?,
+            Ok(Some(swapchain)) => {
+                self.draw_into(&command_buffer, &swapchain, list)?;
+            }
             // No swapchain image, for example while the window is minimised.
             // The copies above still have to happen, so submit anyway.
             Ok(None) => {}
@@ -280,7 +283,7 @@ impl Gpu {
 
     /// One render pass of `list` into `target`.
     fn draw_into(
-        &self,
+        &mut self,
         command_buffer: &sdl3::gpu::CommandBuffer,
         target: &Texture<'_>,
         list: &DrawList,
@@ -292,6 +295,14 @@ impl Gpu {
             .with_load_op(LoadOp::CLEAR)
             .with_store_op(StoreOp::STORE)
             .with_clear_color(to_sdl_color(list.clear))];
+        // The visualiser draws into its own textures first.
+        self.backdrops.advance(
+            &self.device,
+            command_buffer,
+            &self.sampler,
+            list.backdrop.as_ref(),
+            (screen[0], screen[1]),
+        );
         let pass = self
             .device
             .begin_render_pass(command_buffer, &targets, None)

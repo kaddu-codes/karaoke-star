@@ -297,8 +297,9 @@ const SPARKLE_LEVELS: [(SparkleLevel, &str); 3] = [
     (SparkleLevel::Off, strings::SPARKLES_OFF),
 ];
 const SIZES: [(bool, &str); 2] = [(false, strings::TEXT_NORMAL), (true, strings::TEXT_LARGE)];
-const BACKGROUNDS: [(Mode, &str); 3] = [
+const BACKGROUNDS: [(Mode, &str); 4] = [
     (Mode::Video, strings::VIDEO),
+    (Mode::Visualiser, strings::VISUALISER),
     (Mode::Picture, strings::PICTURE),
     (Mode::Plain, strings::PLAIN),
 ];
@@ -2247,6 +2248,31 @@ fn draw_cycle(
     }
 }
 
+/// The visualiser in the preview: its bars, standing still.
+fn draw_preview_bars(list: &mut DrawList, theme: &Theme, rect: Rect) {
+    const BARS: usize = 24;
+    let look = &theme.visualiser;
+    let radius = theme.widgets.preview_radius;
+    let ground = Shape::rounded(look.ground, radius);
+    list.rect(rect.x, rect.y, rect.w, rect.h, &ground);
+    let step = rect.w * 0.88 / BARS as f32;
+    let floor = rect.y + rect.h * 0.80;
+    for i in 0..BARS {
+        let part = i as f32 / BARS as f32;
+        // Like music: taller at the low end, and uneven.
+        let height = (0.50 - 0.25 * part) * (0.65 + 0.35 * (i as f32 * 1.9).sin()) * rect.h;
+        let [a, b, c] = look.colors;
+        let color = if part < 0.5 {
+            a.mixed(b, part * 2.0)
+        } else {
+            b.mixed(c, part * 2.0 - 1.0)
+        };
+        let x = rect.x + rect.w * 0.06 + i as f32 * step;
+        let bar = Shape::filled(color.faded(0.8 * look.brightness));
+        list.rect(x, floor - height, step * 0.78, height, &bar);
+    }
+}
+
 /// A small drawing of the singing screen with these settings: background,
 /// dimming, sparkles, text size and syllables, in the theme's colours. The
 /// notes and words are made up (`strings::PREVIEW_*`).
@@ -2281,10 +2307,15 @@ fn draw_preview(
         rect.h,
         &Shape::rounded(sing.background, radius),
     );
-    // Video and Picture: the selected song's cover stands in for both.
-    if settings.video.background != Mode::Plain
+    let mode = settings.video.background;
+    let mut covered = false;
+    if mode == Mode::Visualiser {
+        draw_preview_bars(list, &theme, rect);
+        covered = true;
+    } else if mode != Mode::Plain
         && let Some(slot) = cover
     {
+        // Video and Picture: the selected song's cover stands in for both.
         let side = rect.h;
         list.cover(
             (rect.x + (rect.w - side) / 2.0, rect.y, side, side),
@@ -2292,6 +2323,9 @@ fn draw_preview(
             0.0,
             1.0,
         );
+        covered = true;
+    }
+    if covered {
         let dim = settings.video.dimming.unwrap_or(facts.theme_dimming);
         let dim = f32::from(dim.min(100)) / 100.0;
         list.rect(
@@ -2537,11 +2571,7 @@ mod tests {
             &[press(Action::NextTab), press(Action::Confirm)],
         );
         assert_eq!(s.current(), Section::Video);
-        send(
-            &mut s,
-            &mut text,
-            &[press(Action::Right), press(Action::Right)],
-        );
+        send(&mut s, &mut text, &[press(Action::Right); 3]);
         assert_eq!(s.settings().video.background, Mode::Plain);
         // Dimming starts at the theme's 50 and stops at 80.
         let mut go = vec![press(Action::Down), press(Action::Right)];

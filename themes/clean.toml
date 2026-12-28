@@ -131,6 +131,11 @@ perfect_x = 400
 crown_width = 24          # before the last winner's name
 crown_gap = 8
 
+[visualiser]                   # behind the notes of songs without a video
+colors = ["#19b8b0", "#3d74ff", "#a04dff"]   # no gold: that means golden notes
+ground = "#070d18"
+brightness = 0.9
+
 [results]
 title_y = 20
 title_size = 42

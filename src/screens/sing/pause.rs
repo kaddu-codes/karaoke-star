@@ -75,7 +75,7 @@ const CONTROLS: [Control; 5] = [
     Control::Singer,
     Control::Timing,
 ];
-const BACKGROUNDS: [Mode; 3] = [Mode::Video, Mode::Picture, Mode::Plain];
+const BACKGROUNDS: [Mode; 4] = [Mode::Video, Mode::Visualiser, Mode::Picture, Mode::Plain];
 const SPARKLES: [SparkleLevel; 3] = [SparkleLevel::Full, SparkleLevel::Subtle, SparkleLevel::Off];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,7 +308,8 @@ impl PauseMenu {
         match control {
             Control::Background => {
                 let at = BACKGROUNDS.iter().position(|m| *m == v.background);
-                let next = ui::step(at.unwrap_or(0) as i32, by, 1, 0, 2);
+                let last = BACKGROUNDS.len() as i32 - 1;
+                let next = ui::step(at.unwrap_or(0) as i32, by, 1, 0, last);
                 next.map(|i| v.background = BACKGROUNDS[i as usize])
                     .is_some()
             }
@@ -421,6 +422,7 @@ impl PauseMenu {
             .collect(),
             backgrounds: [
                 strings::tr(strings::VIDEO),
+                strings::tr(strings::VISUALISER),
                 strings::tr(strings::PICTURE),
                 strings::tr(strings::PLAIN),
             ]
@@ -883,7 +885,7 @@ mod tests {
         send(&mut m, &[press(Action::Up)]);
         assert_eq!(m.focus, Focus::Control(Control::Background));
         assert_eq!(send(&mut m, &[press(Action::Right)]), Outcome::Changed);
-        assert_eq!(m.values().background, Mode::Picture);
+        assert_eq!(m.values().background, Mode::Visualiser);
         m.lay_out(&mut text);
         // Down to the lyric timing: 25 ms steps either way.
         send(&mut m, &[press(Action::Down); 4]);

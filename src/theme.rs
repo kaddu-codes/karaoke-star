@@ -103,6 +103,7 @@ pub struct Theme {
     pub sparkles: Sparkles,
     pub defaults: Defaults,
     pub sing: Sing,
+    pub visualiser: Visualiser,
     pub results: Results,
     pub widgets: Widgets,
     pub songs: Songs,
@@ -731,6 +732,18 @@ pub struct Defaults {
     pub syllable_weight: u16,
     pub syllable_gap: f32,
     pub syllable: Rgba,
+}
+
+/// The visualiser behind the notes of songs without a video.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Visualiser {
+    /// Its light flows from one to the next and round again.
+    pub colors: [Rgba; 3],
+    /// Behind the light: dark, as light is added to it.
+    pub ground: Rgba,
+    /// 1 is normal.
+    pub brightness: f32,
 }
 
 /// The singing screen's layout. Positions are in pixels on the 1280x720
